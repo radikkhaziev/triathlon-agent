@@ -64,6 +64,9 @@ STRAIN_PCT_HARD = 85.0
 # independent samples — any week with load yields ~7 non-zero strain days, so
 # this gate is satisfied by ≈8 weeks of training, which is the intent.
 STRAIN_HISTORY_MIN_DAYS = 56
+# Percentile bands always use a full year of history, for any viewed period:
+# the zone must not change with the chart range or between API surfaces.
+STRAIN_HISTORY_DAYS = 365
 
 
 # Zone ids ("calm" | "building" | "overload") are returned as bare strings by
@@ -327,6 +330,7 @@ __all__ = [
     "MONOTONY_CAP",
     "MONOTONY_CAUTION",
     "MONOTONY_DANGER",
+    "STRAIN_HISTORY_DAYS",
     "STRAIN_HISTORY_MIN_DAYS",
     "STRAIN_PCT_CALM",
     "STRAIN_PCT_HARD",
