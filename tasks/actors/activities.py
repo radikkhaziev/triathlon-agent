@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +46,6 @@ from data.hrv_activity import (
 from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError, IntervalsSyncClient
 from data.intervals.dto import ActivityDTO
 from data.metrics import recompute_today_loads_sync
-from data.ml.noise_classifier import classify_activity_row
 from data.utils import HRV_ELIGIBLE_TYPES
 from mcp_server.tools.progress import compute_activity_comparison_sync
 from tasks.actors.athlets import actor_update_zones
@@ -667,40 +666,6 @@ def actor_update_activity_details(
         if not result.is_changed and not force:
             return
 
-        activity_row: Activity = session.get(Activity, result.row.activity_id)
-
-        # Defense-in-depth tenant guard — same pattern as `_actor_send_activity_notification`
-        # below (~line 488). `session.get(Activity, ...)` is a PK-only lookup, so a forged /
-        # replayed Dramatiq message with another tenant's activity_id would land us reading
-        # the wrong tenant's thresholds + computing classification under their context.
-        # `set_noise_classification`'s WHERE-clause guard prevents the WRITE, but the work
-        # leading up to it would still leak. Bail out early instead.
-        if activity_row is None or activity_row.user_id != user.id:
-            logger.warning(
-                "noise classify: tenant mismatch or missing row "
-                "(activity_id=%s dispatched_for_user=%d activity_owner=%s) — skip",
-                activity_id,
-                user.id,
-                getattr(activity_row, "user_id", None),
-            )
-            return
-
-        # Webhook-time noise classification (Phase 1.6, ML_RACE_PROJECTION_SPEC §6.4).
-        # Persisted reason replaces train-time live-check in race_features.py. Always
-        # stamp scored_at — None reason means "checked, signal kept" (distinct from
-        # NULL+NULL "not classified yet"). Use user.id (dispatched tenant) consistently —
-        # invariant is enforced by the guard above.
-        thresholds = AthleteSettings.get_thresholds(user.id, session=session)
-        reason = classify_activity_row(activity_row, result.row, thresholds)
-        Activity.set_noise_classification(
-            user.id,
-            activity_row.id,
-            reason=reason,
-            scored_at=datetime.now(timezone.utc),
-            session=session,
-        )
-        session.commit()
-
     pipeline(
         [
             _actor_download_fit_file.message(user=user, activity_id=activity_id, force=force),
@@ -711,7 +676,7 @@ def actor_update_activity_details(
         ]
     ).run()
 
-    actor_after_activity_update.send(user=user, dt=activity_row.start_date_local)
+    actor_after_activity_update.send(user=user, dt=activity.start_date_local)
 
 
 @dramatiq.actor(queue_name="default")

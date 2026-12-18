@@ -8,7 +8,7 @@
 > остаётся deferred — schema на месте, новые webhooks пишут все поля; старые
 > строки остаются NULL до отдельного backfill-PR (см. §6, §10).
 >
-> Прямой enabler для `ML_HRV_PREDICTION_SPEC.md` §5 и `ML_RACE_PROJECTION_SPEC.md` §6.
+> Изначально — enabler для `ML_HRV_PREDICTION_SPEC.md` §5 и `ML_RACE_PROJECTION_SPEC.md` §6; обе спеки retired 2026-12, данные остаются.
 
 **Related / code truth:**
 
@@ -84,7 +84,7 @@ Intervals.icu webhooks доставляют **~30 полей на activity** и 
 
 Webhook'и стабильно пишут **с 2026-04-11**; активности до этой даты имеют NULL в новых колонках. Backfill **ещё не прогнан** — описание стратегии сохранено для будущего PR.
 
-Что бэкфилить (приоритеты): weather (outdoor-only, критично для Run race-projection + HRV heat_stress), TRIMP / rolling FTP / w_prime / p_max / CTL-ATL snapshots (дёшево, в том же REST response), MMP model (один snapshot через `actor_sync_athlete_settings`). Опционально / по стоимости API-calls: `carbs_used` (до апреля 2026 скорее пусто), `achievements_json` (retroactive PRs — только последние 6 мес = train-set HRV-модели), warmup/cooldown/polarization (не срочно).
+Приоритеты составлены под ML-модели, удалённые в 2026-12; перед backfill их надо пересмотреть. Что бэкфилить: weather (outdoor-only, было критично для Run race-projection + HRV heat_stress), TRIMP / rolling FTP / w_prime / p_max / CTL-ATL snapshots (дёшево, в том же REST response), MMP model (один snapshot через `actor_sync_athlete_settings`). Опционально / по стоимости API-calls: `carbs_used` (до апреля 2026 скорее пусто), `achievements_json` (retroactive PRs — только последние 6 мес = train-set HRV-модели), warmup/cooldown/polarization (не срочно).
 
 Механика: новый CLI `backfill-webhook-data <user_id> [--period 2Y] [--fields ...]` → итерация по `activities` → `GET /api/v1/athlete/{athlete_id}/activity/{id}` → patch `activity_details` + upsert `activity_weather`. Rate-limit 10 req/s. Owner (~900 activities) ≈ 90s, разовый прогон.
 

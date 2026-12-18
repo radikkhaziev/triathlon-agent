@@ -54,25 +54,6 @@ class TestCreateSchedulerJobConfig:
         assert job.coalesce is True
 
     @pytest.mark.asyncio
-    async def test_ml_retrain_job_has_misfire_grace_and_coalesce(self):
-        """Issue #348: renamed from `scheduler_progression_model_job` →
-        `scheduler_ml_retrain_job` after queue isolation. Slot moved from
-        Sun 16:00 → Sun 03:00 Belgrade. Misfire grace + coalesce preserved.
-        """
-        from bot.scheduler import create_scheduler
-
-        scheduler = await create_scheduler()
-        job = scheduler.get_job("scheduler_ml_retrain_job")
-        assert job is not None
-        assert job.misfire_grace_time == 7200
-        assert job.coalesce is True
-        # Sun 03:00 Belgrade
-        # Robust lookup by field name (APScheduler field order may shift across versions)
-        fields_by_name = {f.name: str(f) for f in job.trigger.fields}
-        assert fields_by_name["day_of_week"] == "sun"
-        assert fields_by_name["hour"] == "3"
-
-    @pytest.mark.asyncio
     async def test_high_frequency_jobs_keep_default_misfire(self):
         """Wellness / activities cron run every 10–30 min, so a missed tick
         is recovered by the next one — they do NOT need a grace window.

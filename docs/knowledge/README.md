@@ -12,4 +12,4 @@ Theoretical foundations behind the triathlon agent's algorithms and metrics. Ext
 | [fitness-fatigue-model.md](fitness-fatigue-model.md) | ESS/Banister impulse-response model, recovery score formula, calibration |
 | [hrv.md](hrv.md) | HRV analysis (Flatt & Esco baseline), RHR, recovery scoring, DFA physiology |
 | [ramp-test-protocols.md](ramp-test-protocols.md) | Bike/swim ramp-test protocols, HRVT1/HRVT2 detection, tier confidence system |
-| [training-data-hygiene.md](training-data-hygiene.md) | Noise tags, R² floors, ML-input filtering, scheduler cadence for clean training data |
+| [training-data-hygiene.md](training-data-hygiene.md) | How to log clean training data; the ML parts (noise tags, R² floors) are retired |

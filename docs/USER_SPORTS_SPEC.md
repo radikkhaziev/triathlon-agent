@@ -7,6 +7,8 @@
 
 **Status:** Phase 1+2+3 приземлены 2026-05-08. Phase 4 (Swim ramp + detection routing) gated на `docs/RAMP_TEST_SWIM_SPEC.md`.
 
+> Условные Ride-блоки недельного отчёта (`_show_ride_progression`, `{format_sections_tail}`) удалены 2026-12 вместе с progression model: теперь шесть секций для любого набора видов спорта. Упоминания ниже — история.
+
 **Anchors in code (source of truth, not the spec):**
 
 | Слой | Файл |
@@ -16,7 +18,7 @@
 | Frontend gate | `webapp/src/App.tsx`, `webapp/src/components/SportsPicker.tsx`, `webapp/src/pages/Settings.tsx` |
 | Sport mapping | `data/sport_map.py` (`INTERVALS_TO_LOWER` / `LOWER_TO_INTERVALS` / `RAMP_PRIORITY` / `RAMP_SUPPORTED_INTERVALS`) |
 | Morning report ramp filter | `tasks/utils.py:user_ramp_sports`, called from `tasks/actors/reports.py` |
-| Prompt integration | `bot/prompts.py` (`_format_sports`, `_primary_sport`, `_show_ride_progression`, `_zones_block(sports=...)`) |
+| Prompt integration | `bot/prompts.py` (`_format_sports`, `_primary_sport`, `_zones_block(sports=...)`) |
 | Migration | `migrations/versions/y5f6a7b8c9d0_replace_primary_sport_with_sports_jsonb.py` |
 | Tests | `tests/db/test_athlete_settings.py`, `tests/api/test_auth_me.py`, `tests/api/test_sports_endpoint.py`, `tests/tasks/test_ramp_suggestion.py`, `tests/bot/test_prompts_zones.py` |
 

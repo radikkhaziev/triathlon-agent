@@ -96,7 +96,7 @@ Taper planner — все фазы (1–5) в проде (см. `docs/TAPER_PLANN
 - **Детерминированный core** — `data/metrics.py:build_taper_plan` считает посуточные TSS-таргеты + проекцию формы на день гонки по EWMA-рекурсии из этой доки (grid-search по длине/τ_taper). `confidence="early"` >21д до гонки скрывает таргеты/проекцию.
 - **MCP tool** — `get_taper_plan(goal_id?, race_date?, race_distance_class?)` (`mcp_server/tools/taper.py`) + **`GET /api/taper-plan`** — оба через общий resolver `data/taper_service.py:get_taper_plan_for_user`.
 - **Webapp** — stepped budget line / window tint / RACE-флаг + race-day TSB landing-dot на LoadDetail TSS-чарте.
-- **Прочее, что было раньше:** система **блокирует** ramp-test в окне ≤14 дней до гонки (`tasks/utils.py`, `PEAK_TAPER_DAYS=14`); Mode 2 race-projection грубо допускает `ATL ≈ 0.95·CTL` на день гонки.
+- **Прочее, что было раньше:** система **блокирует** ramp-test в окне ≤14 дней до гонки (`tasks/utils.py`, `PEAK_TAPER_DAYS=14`).
 - **Race-plan и утренний отчёт** — детерминированный блок `taper` в `race_plans` JSONB (`data/race_plan_service.py:build_race_plan`) и строка с TSS-таргетом дня (`tasks/actors/reports.py:_taper_report_line`).
 - **Потребление этой доки:** методбаза за `build_taper_plan` (пять рычагов, длительность по событию) + reference для разработчиков. В промпты knowledge-доки пока не инжектятся.
 

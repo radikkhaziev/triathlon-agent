@@ -21,8 +21,6 @@ dependencies = [
     "asyncpg>=0.29.0",
     "fitparse>=0.6.0",
     "numpy>=1.26.0",
-    "scipy>=1.12.0",
-    "pandas>=2.2.0",
     "psycopg2-binary>=2.9.0",
     "jinja2>=3.1.0",
     "mcp[cli] (>=1.30.0)",
@@ -32,16 +30,6 @@ dependencies = [
     "sentry-sdk[fastapi,dramatiq]>=2.19.0",
     "psutil (>=7.2.2,<8.0.0)",
     "babel (>=2.18.0,<3.0.0)",
-    # xgboost-cpu — XGBoost team's CPU-only build. Same `import xgboost` API,
-    # drops the ~200MB `nvidia-nccl-cu12` transitive dep that xgboost 3.2.0+
-    # added for Linux multi-GPU training. ml-worker runs CPU-only
-    # (--threads 1 --processes 1), so NCCL is dead weight that was timing
-    # out the Docker build on PyPI download. Linux-only: xgboost-cpu ships
-    # no macOS wheels, so on darwin we use stock xgboost (bundles libomp,
-    # has no nccl dep on macOS anyway) to avoid a from-source cmake build.
-    "xgboost-cpu (>=3.2.0,<4.0.0) ; sys_platform == 'linux'",
-    "xgboost (>=3.2.0,<4.0.0) ; sys_platform == 'darwin'",
-    "shap (>=0.51.0,<0.52.0)",
     "Pillow (>=13.0.0)",
 ]
 

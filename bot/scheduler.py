@@ -15,8 +15,6 @@ from tasks.actors import (
     actor_compose_user_evening_report,
     actor_compose_weekly_report,
     actor_publish_weekly_changelog,
-    actor_retrain_progression_model,
-    actor_retrain_race_models,
     actor_send_onboarding_hey,
     actor_send_pre_race_plan_push,
     actor_snapshot_endurance_scores_all_users,
@@ -70,34 +68,13 @@ async def scheduler_weekly_report_job(athletes: list[UserDTO]) -> None:
     logger.info("Dispatched weekly report for %d athletes", len(athletes))
 
 
-@with_athletes
-async def scheduler_ml_retrain_job(athletes: list[UserDTO]) -> None:
-    """Retrain weekly ML models (progression + race-projection) for all athletes.
-
-    Dispatches to the isolated `ml_retrain` queue (issue #348) — processed by
-    a dedicated single-threaded `ml-worker` container (`--threads 1 --processes 1`)
-    so XGBoost CPU spikes don't compete with the default worker (Telegram /
-    wellness / webhooks). Worker pulls FIFO one-by-one — no parallel CPU spike
-    by construction; explicit `delay` would just idle the worker waiting for
-    the next message's visibility timestamp, so we send without delays.
-
-    Race retrain shares the slot but has its own actor — `InsufficientDataError`
-    in race-train doesn't poison progression's run (and vice versa).
-    """
-    for a in athletes:
-        actor_retrain_progression_model.send(user=a, sport="Ride")
-        actor_retrain_race_models.send(user=a)
-    logger.info("Dispatched progression + race-model retraining for %d athletes", len(athletes))
-
-
 async def scheduler_deactivate_inactive_users_job() -> None:
     """Flip dormant users to ``is_active=False`` to stop morning-report token
     spend on accounts that haven't touched the bot or webapp in 30 days.
 
     Reversible — users return to active state on next /start (via
     ``set_active_by_chat_id``). See ``User.deactivate_stale`` for the SQL.
-    Daily 04:00 Belgrade — quiet window between ML retrain (Sun 03:00) and
-    the first morning-wellness fetch (~04:00).
+    Daily 04:00 Belgrade — quiet night window.
     """
     ids = await User.deactivate_stale(threshold_days=30)
     if ids:
@@ -295,16 +272,7 @@ async def create_scheduler() -> AsyncIOScheduler:
         coalesce=True,
     )
 
-    scheduler.add_job(
-        scheduler_ml_retrain_job,
-        trigger=CronTrigger(day_of_week="sun", hour=3, minute=0, timezone=settings.TIMEZONE),
-        id="scheduler_ml_retrain_job",
-        misfire_grace_time=7200,
-        coalesce=True,
-    )
-
-    # Daily stale-user deactivation — 04:00 Belgrade, quiet window between ML
-    # retrain (Sun 03:00) and the first morning-wellness fetch (~04:00).
+    # Daily stale-user deactivation — 04:00 Belgrade, quiet night window.
     scheduler.add_job(
         scheduler_deactivate_inactive_users_job,
         trigger=CronTrigger(hour=4, minute=0, timezone=settings.TIMEZONE),

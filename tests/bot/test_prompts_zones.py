@@ -9,6 +9,7 @@ Covers:
 - Phase-2 wiring: full prompt builders inject the Sports: line correctly.
 """
 
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -19,7 +20,6 @@ from bot.prompts import (
     _pct_ranges,
     _pct_ranges_from_hr,
     _primary_sport,
-    _show_ride_progression,
     _zones_block,
     get_system_prompt_v2,
     get_system_prompt_weekly,
@@ -450,37 +450,6 @@ class TestPrimarySport:
         assert _primary_sport(["swim", "run"]) == "run"
 
 
-class TestShowRideProgression:
-    """Phase 3: weekly prompt's Ride-only blocks (progression call,
-    ML insights section) gate on this helper."""
-
-    def test_none_shows_for_legacy_compat(self):
-        assert _show_ride_progression(None) is True
-
-    def test_triathlete_shows(self):
-        assert _show_ride_progression(["swim", "ride", "run"]) is True
-
-    def test_cyclist_only_shows(self):
-        assert _show_ride_progression(["ride"]) is True
-
-    def test_runner_only_hides(self):
-        assert _show_ride_progression(["run"]) is False
-
-    def test_swimmer_only_hides(self):
-        assert _show_ride_progression(["swim"]) is False
-
-    def test_run_swim_hides(self):
-        assert _show_ride_progression(["run", "swim"]) is False
-
-    def test_empty_list_treated_as_none_for_legacy_compat(self):
-        """USER_SPORTS_SPEC code-review H1 (Phase 3 round): empty-list and
-        NULL must agree. Diverging once produced "Sports: all" + zero zones
-        in the chat tail (Phase 2 H1) — same drift here would render the
-        weekly profile-line as "Sports: all" but drop the Ride-progression
-        instruction. Both branches must collapse to legacy "render all"."""
-        assert _show_ride_progression([]) is True
-
-
 class TestPhase3PromptIntegration:
     """End-to-end: morning + weekly templates honour user.sports.
 
@@ -537,66 +506,32 @@ class TestPhase3PromptIntegration:
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='run')" in out
 
-    def test_weekly_runner_only_drops_ride_progression_step(self):
-        """No Ride in user.sports → no `get_progression_analysis(sport='Ride')`
-        instruction (the call would query nothing useful) and no ML insights
-        section (would just say 'no data').
+    @pytest.mark.parametrize(
+        ("sports", "primary"),
+        [(["run"], "run"), (["ride"], "ride"), (["swim", "ride", "run"], "run"), (None, "run")],
+    )
+    def test_weekly_sections_and_steps_are_consecutive(self, sports, primary):
+        """Same six sections and eight steps for any set of sports: Claude renumbers
+        the visible output, so a gap would confuse readers in Telegram."""
+        with (
+            patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(sports)),
+            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+        ):
+            out = get_system_prompt_weekly(user_id=1, language="ru")
+        assert f"get_polarization_index(sport='{primary}')" in out
+        steps, sections = out.split("## Формат ответа")
+        assert re.findall(r"^(\d+)\. ", steps, re.M) == [str(i) for i in range(1, 9)]
+        assert re.findall(r"^(\d+)\. ", sections, re.M) == [str(i) for i in range(1, 7)]
 
-        Tightened to assert the Ride-tagged step specifically — a future
-        Phase 4 could add `get_progression_analysis(sport='Run')` for runners
-        and we don't want this test to silently rebroaden."""
+    def test_weekly_race_readiness_line_keeps_literal_placeholders(self):
+        """The line template must reach Claude with single braces after `.format()`."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
             patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
         ):
             out = get_system_prompt_weekly(user_id=1, language="ru")
-        assert "get_polarization_index(sport='run')" in out
-        assert "get_progression_analysis(sport='Ride')" not in out
-        assert "**ML insights** (Ride)" not in out
-
-    def test_weekly_runner_only_has_consecutive_numbering(self):
-        """USER_SPORTS_SPEC code-review H2 (Phase 3): without the
-        rebuild-by-branch trick, non-Ride users saw `1,2,3,4,6,7` (gap
-        at 5) in the format-section list. Claude tends to renumber the
-        rendered output and a "section 5 missing" jump confuses users
-        in Telegram. Assert non-Ride athletes get 1-6 sequential."""
-        with (
-            patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
-        ):
-            out = get_system_prompt_weekly(user_id=1, language="ru")
-        # Six-section run: ML insights branch is dropped, Наблюдение
-        # promotes to 5, План на неделю to 6.
-        assert "5. 🔍 **Наблюдение**" in out
-        assert "6. 📅 **План на неделю**" in out
-        # No gap and no leftover 7-section numbering.
-        assert "7. 📅" not in out
-        assert "6. 🔍" not in out
-
-    def test_weekly_cyclist_keeps_ride_progression_step(self):
-        with (
-            patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["ride"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
-        ):
-            out = get_system_prompt_weekly(user_id=1, language="ru")
-        assert "get_polarization_index(sport='ride')" in out
-        assert "get_progression_analysis(sport='Ride')" in out
-        assert "ML insights" in out
-
-    def test_weekly_triathlete_unchanged_regression(self):
-        """Triathlete keeps both Ride-progression call and ML insights —
-        legacy hardcoded shape preserved."""
-        with (
-            patch(
-                "bot.prompts.AthleteSettings.get_thresholds",
-                return_value=self._thr(["swim", "ride", "run"]),
-            ),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
-        ):
-            out = get_system_prompt_weekly(user_id=1, language="ru")
-        assert "get_polarization_index(sport='run')" in out
-        assert "get_progression_analysis(sport='Ride')" in out
-        assert "ML insights" in out
+        assert "🏁 {event} ({event_date}): CTL {current_ctl} из {target_ctl} ({pct}%), {weeks_remaining} нед." in out
+        assert "get_taper_plan(goal_id=...)" in out
 
     def test_weekly_by_sport_breakdown_lists_user_sports(self):
         """Section 1 hint includes the athlete's actual sports list so
