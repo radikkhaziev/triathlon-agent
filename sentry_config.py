@@ -28,6 +28,18 @@ SENSITIVE_KEYS = {
     "fact",
 }
 
+# Frame vars that hold MCP tool arguments (FastMCP internals + our tool params).
+# Matched exactly: as substrings these names would redact unrelated keys.
+SENSITIVE_EXACT_KEYS = {
+    "arguments",
+    "arguments_to_validate",
+    "arguments_pre_parsed",
+    "arguments_parsed_dict",
+    "arguments_parsed_model",
+    "kwargs",
+    "note",
+}
+
 # Defence-in-depth for issue #147: scrub credential-shaped substrings inside
 # free-form text fields (exception values, log messages, breadcrumb messages).
 # These fire even if the structured-dict scrubber misses — e.g. when dramatiq
@@ -57,6 +69,9 @@ _SENSITIVE_TG_BOT_TOKEN = re.compile(r"(bot\d+:)[A-Za-z0-9_-]{30,}")
 # Pydantic's SecretStr already masks via repr(), but catch the rare case of a
 # custom repr or manual unwrap leaking a SecretStr('realvalue') literal.
 _SENSITIVE_SECRETSTR = re.compile(r"SecretStr\(\s*['\"][^'\"]+['\"]\s*\)")
+# Pydantic puts the rejected input into the error text, e.g. a whole fact when
+# Claude calls ``save_fact`` without ``topic``.
+_PYDANTIC_INPUT = re.compile(r"input_value=.*?(?=, input_type=)", re.DOTALL)
 
 # Cheap pre-check: if none of these markers appear anywhere in the serialized
 # event, there is no credential-shaped substring to redact and we can skip the
@@ -87,6 +102,7 @@ _CREDENTIAL_MARKERS: tuple[str, ...] = (
     "jwt",
     "secretstr(",
     "api.telegram.org",
+    "input_value=",
 )
 
 
@@ -98,6 +114,7 @@ def _scrub_text(text):
     text = _SENSITIVE_BEARER.sub(rf"\1{_REDACT}", text)
     text = _SENSITIVE_TG_BOT_TOKEN.sub(rf"\1{_REDACT}", text)
     text = _SENSITIVE_SECRETSTR.sub(f"SecretStr({_REDACT})", text)
+    text = _PYDANTIC_INPUT.sub(f"input_value={_REDACT}", text)
     return text
 
 
@@ -117,6 +134,7 @@ def _before_send(event, hint):
     """
     if _event_has_credential_markers(event):
         _walk_strings(event)
+    _drop_mcp_arguments(event)
 
     for section in ("extra", "contexts"):
         data = event.get(section, {})
@@ -142,6 +160,40 @@ def _before_send(event, hint):
             if frame.get("vars"):
                 _scrub_dict(frame["vars"])
 
+    return event
+
+
+# sentry-sdk's MCPIntegration (auto-enabled) copies every tool argument into
+# span data, even with ``send_default_pii=False``.
+_MCP_ARGUMENT_PREFIX = "mcp.request.argument."
+
+
+def _drop_mcp_arguments(event) -> None:
+    trace = event.get("contexts", {}).get("trace", {})
+    for node in (trace, *event.get("spans", [])):
+        data = node.get("data")
+        if isinstance(data, dict):
+            for key in [k for k in data if k.startswith(_MCP_ARGUMENT_PREFIX)]:
+                del data[key]
+
+
+def _before_send_transaction(event, hint):
+    """Scrub traces. Sentry does not pass transactions through ``before_send``.
+
+    A trace needs timings, not content: request bodies (chat messages, wellness
+    webhooks), query strings (OAuth ``code``), actor arguments and MCP tool
+    arguments are dropped. Credentials are redacted in headers, span
+    descriptions and URLs, e.g. the bot token in ``api.telegram.org`` calls.
+    """
+    request = event.get("request", {})
+    request.pop("data", None)
+    request.pop("query_string", None)
+    _scrub_dict(request.get("headers", {}))
+    event.get("contexts", {}).get("dramatiq", {}).pop("data", None)
+    _drop_mcp_arguments(event)
+
+    if _event_has_credential_markers(event):
+        _walk_strings(event)
     return event
 
 
@@ -184,7 +236,7 @@ def _walk_strings(node) -> None:
 def _scrub_dict(d: dict):
     """Redact values whose keys match sensitive patterns."""
     for key in list(d.keys()):
-        if any(s in key.lower() for s in SENSITIVE_KEYS):
+        if key in SENSITIVE_EXACT_KEYS or any(s in key.lower() for s in SENSITIVE_KEYS):
             d[key] = "[REDACTED]"
         elif isinstance(d[key], dict):
             _scrub_dict(d[key])
@@ -213,6 +265,7 @@ def init_sentry():
         release=settings.SENTRY_RELEASE or None,
         traces_sampler=_traces_sampler,
         before_send=_before_send,
+        before_send_transaction=_before_send_transaction,
         integrations=[
             StarletteIntegration(),
             FastApiIntegration(transaction_style="endpoint"),

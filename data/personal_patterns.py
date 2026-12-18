@@ -116,9 +116,6 @@ async def compute_personal_patterns(user_id: int, days_back: int = 90) -> dict:
                 "avg_delta": round(sum(deltas) / len(deltas), 1),
             }
 
-    skipped_deltas = [r.recovery_delta or 0 for r in complete if r.compliance == "skipped"]
-    trained_deltas = [r.recovery_delta or 0 for r in complete if r.compliance != "skipped"]
-
     return {
         **counts,
         "recovery_response_by_category": recovery_response,
@@ -126,6 +123,4 @@ async def compute_personal_patterns(user_id: int, days_back: int = 90) -> dict:
         "recovery_intensity_matrix": recovery_intensity_matrix,
         "compliance_rates": compliance_rates,
         "hrv_sensitivity": hrv_sensitivity,
-        "skipped_avg_delta": round(sum(skipped_deltas) / max(len(skipped_deltas), 1), 1),
-        "trained_avg_delta": round(sum(trained_deltas) / max(len(trained_deltas), 1), 1),
     }

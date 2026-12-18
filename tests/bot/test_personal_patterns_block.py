@@ -29,10 +29,8 @@ def _full_patterns_dict() -> dict:
         "compliance_rates": {
             "followed_original": {"count": 25, "pct": 71.4},
             "followed_adapted": {"count": 7, "pct": 20.0},
-            "skipped": {"count": 3, "pct": 8.6},
+            "modified": {"count": 3, "pct": 8.6},
         },
-        "skipped_avg_delta": 8.0,
-        "trained_avg_delta": -1.5,
     }
 
 
@@ -57,8 +55,6 @@ class TestRenderPersonalPatterns:
         assert "followed_original: 71.4% (n=25)" in out
         # Recovery × max-zone
         assert "good: Z2 +5.0 (n=12), Z3 +2.5 (n=8)" in out
-        # Rest vs training
-        assert "skipped avg +8.0, trained avg -1.5" in out
 
     def test_skips_empty_sections(self):
         minimal = {
@@ -68,8 +64,6 @@ class TestRenderPersonalPatterns:
             "recovery_intensity_matrix": {},
             "compliance_rates": {},
             "hrv_sensitivity": {},
-            "skipped_avg_delta": None,
-            "trained_avg_delta": None,
         }
         out = _render_personal_patterns(minimal, language="ru")
         # Heading is the only line — no empty section headers leak through
