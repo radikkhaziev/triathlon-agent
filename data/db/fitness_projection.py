@@ -99,18 +99,3 @@ class FitnessProjection(Base):
             conditions.append(cls.date <= newest)
         result = session.execute(select(cls).where(*conditions).order_by(cls.date))
         return list(result.scalars().all())
-
-    def sport_info_by_type(self, sport_type: str, key: str) -> float | None:
-        """Read a single field from the per-sport projection array.
-
-        Intervals.icu ships ``sportInfo`` as ``[{type, eftp, wPrime, pMax}, ...]``;
-        callers want a typed scalar. Returns ``None`` if column is empty (pre-
-        migration row), sport type absent, or field missing.
-        """
-        if not self.sport_info:
-            return None
-        for entry in self.sport_info:
-            if entry.get("type") == sport_type:
-                value = entry.get(key)
-                return float(value) if value is not None else None
-        return None

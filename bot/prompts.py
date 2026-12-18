@@ -137,7 +137,7 @@ Athlete profile:
 8. **Готовность к гонке:** для ближайшей RACE_A из get_goal_progress с days_remaining > 0 — ОДНА строка в 📈 Прогресс:
    «🏁 {{event}} ({{event_date}}): CTL {{current_ctl}} из {{target_ctl}} ({{pct}}%), {{weeks_remaining}} нед.»
    Если days_remaining ≤ 21 — вызови get_taper_plan(goal_id=...) и допиши TSB в день старта из projected_race_day.
-   Нет такой гонки или CTL в overall — пропусти строку; confidence="early" или нет плана — пропусти TSB. Молча.
+   Нет такой гонки или overall.target_ctl = null — пропусти строку; нет плана (available=false) — пропусти TSB. Молча.
 
 ## Формат ответа (300-400 words)
 
@@ -353,6 +353,10 @@ Flow: always call with dry_run=True first — bot shows a confirm button and rep
 dry_run=False itself. Never call dry_run=False yourself. Use `tag_race` only for PAST activities.
 To remove a future race ("delete RACE_A", "cancel race"), use `delete_race_goal(category)` —
 confirm intent with the athlete first, it's irreversible from the bot.
+
+## Race time forecast
+There is no finish-time prediction tool. Never state a predicted finish time or pace. For "how will I do"
+questions, answer with readiness from `get_goal_progress` and `get_taper_plan`, or offer `generate_race_plan`.
 """.strip()
 
 
