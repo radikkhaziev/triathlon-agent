@@ -34,7 +34,6 @@
 - `get_efficiency_trend` — последние 5 похожих, медиана decoupling
 - `get_workout_compliance` — план vs факт
 - `get_thresholds_history` — drift зон
-- `get_race_projection` — прогноз времени на целевую дистанцию (ML)
 - `get_training_load` + `predict_ctl` — где это на decay-кривой к гонке
 - `get_personal_patterns` — индивидуальные ритмы восстановления
 - `athlete_goals` — целевая race + целевое время
@@ -63,7 +62,7 @@
 **Webapp (primary surface):**
 - Блок «AI-разбор» на странице `/activity/:id` с рендером `activity.ai_recommendation` + meta (timestamp, model_version если будет).
 - Inline-таблица «Похожие сессии» из `find_similar_activities` — это и есть «другие данные» в callback'е.
-- Sparkline-блок из `get_workout_progress_summary` (decoupling history, EF history, race projection delta).
+- Sparkline-блок из `get_workout_progress_summary` (decoupling history, EF history).
 - Sentinel-aware UI: `__generating__` → spinner с текстом «Готовим разбор», NULL → «Разбор для этой сессии не сгенерирован» (с owner-кнопкой «Перегенерировать»).
 - Кнопка «🔁 Перегенерировать» — owner only в Phase 1, rate-limit 1/час/activity.
 
@@ -285,13 +284,11 @@ async def get_workout_progress_summary(
     - hr_at_pace_history: HR at the reference activity's avg pace, week-by-week
       (skipped for Ride — uses power_at_hr instead)
     - threshold_drift: { current_lthr, measured_lthr_p7d, current_ftp, measured_ftp_p7d }
-    - race_projection_delta: { sport, distance, prediction_now, prediction_4w_ago, delta_sec }
-      from get_race_projection (ML), only when active RACE_A goal exists
     - sample_size: count of source activities in the window
     """
 ```
 
-**Почему в Phase 1, а не отрезать через комбинацию tools:** если Claude собирает sparkline руками из `get_efficiency_trend` + `get_thresholds_history` + `get_race_projection`, он добавит ошибки на склейке (разные окна, разные единицы, путает медиану и среднее). Один детерминированный tool с готовым свёрнутым объектом — дешевле (1 round-trip вместо 3) и надёжнее (нет LLM-математики). Тесты покрывают именно склейку, а не текст.
+**Почему в Phase 1, а не отрезать через комбинацию tools:** если Claude собирает sparkline руками из `get_efficiency_trend` + `get_thresholds_history`, он добавит ошибки на склейке (разные окна, разные единицы, путает медиану и среднее). Один детерминированный tool с готовым свёрнутым объектом — дешевле (1 round-trip вместо 2) и надёжнее (нет LLM-математики). Тесты покрывают именно склейку, а не текст.
 
 ---
 
@@ -755,13 +752,11 @@ POST_WORKOUT_TOOLS = [
     "get_workout_progress_summary",    # ← Phase 1, sparkline-ready
     # фоновые тренды (для перекрёстной проверки и редких запросов)
     "get_efficiency_trend",
-    "get_progression_analysis",
     # пороги и drift
     "get_thresholds_history",
     "get_zones",
     # цель и projection
     "get_goal_progress",
-    "get_race_projection",
     # контекст нагрузки
     "get_training_load",
     "predict_ctl",
@@ -1062,7 +1057,7 @@ Rate-limit: 1/час/(activity_id, user_id) — Redis INCR+EXPIRE.
 
 - [ ] **PW-1 — Колонки + миграция.** `activities.ai_recommendation` Text + `ai_recommendation_generated_at` TIMESTAMPTZ + `ai_signal_reason` VARCHAR(40) + partial index `ix_activities_user_signal_reason_date` + Alembic. Все три колонки в одной миграции — `ai_signal_reason` нужен для cooldown с первого дня (см. §4 + §13).
 - [ ] **PW-2 — `find_similar_activities` MCP tool.** В `mcp_server/tools/activities.py`. Unit-тесты на match-логику: `dominant_zone_share ≥ 0.5`, MIXED-fallback, IF-bucket, TSB-bucket, **IF-boundary tolerance ±0.03** (см. §3 — кандидат с IF 0.66 при reference 0.62 должен проходить), **zone-match disabled для buckets `tempo`/`threshold`/`vo2`** (strength-сессия в tempo bucket принимает MIXED-кандидатов из того же IF-bucket'а).
-- [ ] **PW-3 — `get_workout_progress_summary` MCP tool.** Sparkline-ready объект (decoupling/EF history, threshold drift, race projection delta). Unit-тесты на свёртку, не на текст.
+- [ ] **PW-3 — `get_workout_progress_summary` MCP tool.** Sparkline-ready объект (decoupling/EF history, threshold drift). Unit-тесты на свёртку, не на текст.
 - [ ] **PW-4 — `get_static_system_prompt_post_workout` + `build_post_workout_user_prompt` + `POST_WORKOUT_TOOLS`.** В `bot/prompts.py` и `tasks/tools.py`. Drift-тест против упоминаний tool'ов в промпте.
 - [ ] **PW-5 — `MCPTool.generate_post_workout_report_via_mcp(activity_id)`.** Зеркало `generate_morning_report_via_mcp`. Unit-тесты на retry/timeout.
 - [ ] **PW-6 — `actor_compose_post_workout_report` + cost-gate + dispatch в pipeline.** Sentinel-pattern, env-флаг + allowlist. Late-FIT bug fix: backfill detection через `now() - last_synced_at < 24h`, **не** `start_date_local == today`.

@@ -768,7 +768,7 @@ function BikeReadinessCard() {
 // ---------------------------------------------------------------------------
 // 3d. Marathon Shape — Runalyze-style basic-endurance metric. Computation
 //     ported from Progress.tsx's `MarathonShapeWidget`; rendered as a Halo
-//     card with an inline SVG MS-trend chart + predicted finish block.
+//     card with an inline SVG MS-trend chart.
 // ---------------------------------------------------------------------------
 type MSDistance = '10K' | 'HM' | 'Marathon'
 const MS_DISTANCES: MSDistance[] = ['10K', 'HM', 'Marathon']
@@ -777,26 +777,6 @@ const MS_DISTANCE_FACTORS: Record<MSDistance, { weekly: number; longjog: number 
   '10K': { weekly: 0.26, longjog: null },
   HM: { weekly: 0.57, longjog: 0.69 },
   Marathon: { weekly: 1.0, longjog: 1.0 },
-}
-const MS_WIDE_CI_THRESHOLD = 0.2
-const MS_EXTRAPOLATION_FACTOR = 1.3
-
-// `H:MM:SS` for ≥1h, `M:SS` otherwise.
-function formatHMS(sec: number): string {
-  if (!(sec > 0)) return '—'
-  const total = Math.round(sec)
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = total % 60
-  const ss = String(s).padStart(2, '0')
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
-}
-
-// `M:SS/km`.
-function formatPaceKm(secPerKm: number): string {
-  if (!(secPerKm > 0)) return '—'
-  const total = Math.round(secPerKm)
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}/km`
 }
 
 function MarathonShapeCard() {
@@ -854,18 +834,6 @@ function MarathonShapeCard() {
   const hasChart = shapeValues.some(v => v !== null)
   const maxShape = Math.max(required, ...shapeValues.filter((v): v is number => v != null), 1)
 
-  const predicted = data.predicted_times?.[distance] ?? null
-  const ciSpread = predicted
-    ? (predicted.total_sec_ci_high - predicted.total_sec_ci_low) / predicted.total_sec
-    : 0
-  const wideCi = !!(predicted && ciSpread > MS_WIDE_CI_THRESHOLD)
-  const selectedDistanceM = MS_DISTANCE_KM[distance] * 1000
-  const isExtrapolated = !!(
-    predicted &&
-    data.max_run_race_distance_m !== null &&
-    selectedDistanceM > data.max_run_race_distance_m * MS_EXTRAPOLATION_FACTOR
-  )
-
   return (
     <div className={CARD}>
       <div className="flex items-center text-[15px] font-semibold tracking-[-0.2px]">
@@ -912,44 +880,6 @@ function MarathonShapeCard() {
       ) : (
         <div className="mt-4 text-[13px] text-halo-ink-dim">
           {newest === null ? 'No data' : 'VO2max unavailable for the most recent week'}
-        </div>
-      )}
-
-      {/* Predicted block */}
-      {predicted && (
-        <div className="mt-4 border-t border-halo-border pt-3.5">
-          <div className={EYEBROW}>Predicted ({distance})</div>
-          <div className="mt-2 flex gap-8">
-            <div>
-              <div className="text-[12px] text-halo-ink-dim">Time</div>
-              <div className="mt-0.5 font-mono text-[18px] font-bold tracking-[-0.3px]">
-                {formatHMS(predicted.total_sec)}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-halo-ink-dim">
-                {formatHMS(predicted.total_sec_ci_low)} – {formatHMS(predicted.total_sec_ci_high)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[12px] text-halo-ink-dim">Pace</div>
-              <div className="mt-0.5 font-mono text-[18px] font-bold tracking-[-0.3px]">
-                {formatPaceKm(predicted.pace_sec_per_km)}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-halo-ink-dim">
-                {formatPaceKm(predicted.pace_ci_low)} – {formatPaceKm(predicted.pace_ci_high)}
-              </div>
-            </div>
-          </div>
-          {wideCi && (
-            <div className="mt-2 text-[11px] italic text-halo-ink-dim">
-              Model uncertainty high — limited race history; bands will tighten as more data arrives.
-            </div>
-          )}
-          {isExtrapolated && data.max_run_race_distance_m !== null && (
-            <div className="mt-2 text-[11px] italic text-halo-ink-dim">
-              Extrapolated — your longest race is {(data.max_run_race_distance_m / 1000).toFixed(1)} km;
-              the {distance} prediction goes beyond your training distribution.
-            </div>
-          )}
         </div>
       )}
 

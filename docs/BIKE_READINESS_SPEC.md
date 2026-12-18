@@ -16,6 +16,8 @@
 
 **No industry precedent → no synthetic combo.** В велоспорте нет общепринятой «Bike Shape %» метрики (Runalyze явно отказался, TrainingPeaks/Intervals/Xert — тоже). Поэтому мы **не изобретаем weighted-combo формулу** с весами «пальцем в небо». Вместо этого виджет показывает **три well-validated independent signal'а** (CTL_bike, longest ride duration, decoupling) с traffic-light verdict-логикой — mirror практический pattern Joel Filliol / Coggan style readiness assessment, не новый index.
 
+> **Phase 1.5 отменена:** ML race projection удалена 2026-12, см. `docs/IMPLEMENTATION_STATUS.md`. Абзац ниже — история.
+
 **Phase 1.5 единственный value-add — ML Predicted Power.** Симметрично Marathon Shape §1: за base readiness берём industry-best multi-signal pattern, добавляем сверху ML inference как value-add. Bike-leg pacing band («target 240W, CI 230-250W») actionable для race-day — это и есть наша инновация над industry baseline.
 
 Decision rule для будущих изменений: «если найдём industry precedent (Runalyze добавит bike, или Coggan published explicit formula) — фиксим в сторону upstream. До тех пор — three signals stay independent, no synthetic».
@@ -396,7 +398,7 @@ Pure-формул в этой спеке нет (всё распадается �
 | Phase | Scope | Status |
 |---|---|---|
 | **1** | `GET /api/bike-readiness` endpoint + `BikeReadinessWidget` (verdict + chart + 3 signal cards + EF trend sub-line) + integration-тесты | ✅ done — BR-1…BR-4 landed 2026-05-15 |
-| **1.5** | ML Predicted Power block (`predict_splits_with_ci(sport='ride')` integration + Redis cache + uncertainty-aware UI) | 🔵 pending — depends on Phase 1 |
+| **1.5** | ML Predicted Power block (`predict_splits_with_ci(sport='ride')` integration + Redis cache + uncertainty-aware UI) | ❌ cancelled 2026-12 — ML race projection removed |
 
 **Ordering:** Phase 1 ships first (core 3-signal readiness widget). Phase 1.5 добавляет Predicted Power block поверх — mirror MS Phase 1 → 1.5 history. Если 1.5 запустить до 1.5 — predicted без verdict не имеет actionable context.
 
@@ -423,7 +425,9 @@ Phase 2 — только если явный запрос:
 - [x] Tenant isolation: `user_id` фильтр на activities + activity_details + wellness, регрессионный `test_per_user_scoping`.
 - [x] Durability сигнал считается через `compute_efficiency_trend(sport='bike', strict_filter=True)` — `is_valid_for_decoupling` НЕ дублируется в `dashboard.py`, переиспользуется existing pipeline.
 
-### Phase 1.5 — ML Predicted Power
+### Phase 1.5 — ML Predicted Power (отменена)
+
+> ML race projection удалена 2026-12, см. `docs/IMPLEMENTATION_STATUS.md`.
 
 - [ ] `/api/bike-readiness` response расширен `predicted_power: {Olympic, "70.3", IM}` с `watts` + `watts_ci_low/high` для каждой дистанции.
 - [ ] Cold-start (`ModelNotTrained`) / below-acceptance / отсутствие ride-модели → соответствующая дистанция = `null`, остальные могут быть filled. Никаких 500-ок.
@@ -444,7 +448,7 @@ Phase 2 — только если явный запрос:
 - [x] **BR-3 — Integration tests.** 12 тестов в `tests/api/test_dashboard.py::TestBikeReadiness` + 3 helper-level regression tests в `tests/mcp/test_efficiency_trend.py` (race-exclusion in `compute_efficiency_trend`, since `strict_filter=True` alone wasn't dropping `is_race=True` activities — affects BR-1, `/api/progress`, and the AI MCP tool).
 - [x] **BR-4 — Empty/edge states.** «Not enough data» при insufficient signals, «No bike rides last 28 days» при пустом окне, «No valid rides» при NULL decoupling, chart hidden при полностью пустом `sport_info.ride`. Verified by `test_no_sport_info_returns_null_ctl` + `test_no_valid_rides_returns_null_decoupling`.
 
-### Phase 1.5 punch-list
+### Phase 1.5 punch-list (отменена)
 
 - [ ] **BR-5 — Endpoint extension.** `/api/bike-readiness` вызывает `predict_splits_with_ci(user_id, mode='today', race_date=today_iso, race_distance_ride_m=X)` для 40000 / 90000 / 180000 м sequentially (sync `_predict_one` inside — gather не даёт parallelism, см. MS §13 «Latency»). Try/except каждый — `ModelNotTrained` / `ModelBelowAcceptance` → null для дистанции. ~80 строк mirror'я MS pattern.
 - [ ] **BR-6 — Response types + widget Predicted block.** `BikeReadinessResponse.predicted_power` + types в `webapp/src/api/types.ts`. Widget рендерит Power + CI под header'ом badge'а. Wide-CI footnote при spread > 20%.
@@ -453,7 +457,9 @@ Phase 2 — только если явный запрос:
 
 ---
 
-## 13. ML-based power prediction (Phase 1.5)
+## 13. ML-based power prediction (Phase 1.5) — отменена
+
+> ML race projection удалена 2026-12, см. `docs/IMPLEMENTATION_STATUS.md`. Раздел — история.
 
 ### Зачем
 

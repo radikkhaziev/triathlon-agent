@@ -865,28 +865,9 @@ export interface MarathonShapeWeek {
   shape_pct: number | null
 }
 
-// Phase 1.5 — ML-predicted finish time + pace per distance. Each value is
-// either a full envelope or null (cold-start / below-acceptance / ML failure).
-// See spec §13.
-export interface MarathonShapePredicted {
-  total_sec: number
-  total_sec_ci_low: number
-  total_sec_ci_high: number
-  pace_sec_per_km: number
-  pace_ci_low: number
-  pace_ci_high: number
-}
-
 export interface MarathonShapeResponse {
   weeks: MarathonShapeWeek[]
   current_components: (MarathonShapeComponents & { vo2max: number }) | null
-  predicted_times: Record<'10K' | 'HM' | 'Marathon', MarathonShapePredicted | null>
-  // Longest Run-race distance (meters) in the user's history. Null if no Run
-  // races logged. Used by the widget to flag ML predictions that extrapolate
-  // outside the training distribution — XGBoost can't extrapolate beyond seen
-  // distances, so e.g. Marathon prediction is unreliable for users with no
-  // races > 30 km.
-  max_run_race_distance_m: number | null
 }
 
 // Bike Readiness — 3-signal (Volume / Long ride / Durability) bike-leg

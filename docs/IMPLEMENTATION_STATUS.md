@@ -11,6 +11,21 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## ML features removed (2026-12-18)
+
+Удалены progression model, race projection и noise classifier: модели не работали на данных одного атлета. Стоимость сервера причиной не была.
+
+- **Progression model:** 446 запусков у 26 пользователей, средний R² отрицательный у всех. Порога качества не было, и SHAP-факторы этих моделей попадали в недельный отчёт как совет.
+- **Race projection:** 50 моделей у 33 пользователей. Порог качества в коде проходили Run 8 из 24, Ride 12 из 19, Swim 2 из 7; планку из спеки §12.3 — 4 модели Ride и ни одной Run или Swim. Run у владельца — MAE 32 с/км, около ±11 минут на полумарафоне.
+- **Noise classifier:** `activities.noise_reason` читала только race projection.
+- **Убрано:** `data/ml/`, MCP-инструменты `get_progression_analysis` и `get_race_projection`, cron `scheduler_ml_retrain_job`, очередь `ml_retrain` и контейнер `ml-worker`, команды CLI `train-race-models` и `classify-noise`, блок «Predicted» и ключи `predicted_times` / `max_run_race_distance_m` в `/api/marathon-shape`, зависимости `xgboost`, `shap`, `scipy`, `pandas`.
+- **Недельный отчёт:** секции «🧠 ML insights» нет. Вместо прогноза времени — строка готовности к ближайшей RACE_A: CTL против цели, а ближе 21 дня ещё TSB в день старта из `get_taper_plan`.
+- **Migration** `b9c0d1e2f3a4`: удаляет `progression_model_runs` и `activities.noise_reason` / `noise_scored_at`. `downgrade` возвращает их пустыми.
+- **Не тронуто:** `predict_ctl`, `fitness_projection`, Marathon Shape, taper planner, race plan.
+- Спеки `ML_RACE_PROJECTION_SPEC.md`, `TRAINING_PROGRESSION_SPEC.md`, `ML_HRV_PREDICTION_SPEC.md` остаются как история.
+
+---
+
 ## Training Strain in `get_training_load` (2026-12-18)
 
 Бот видит монотонность и состав недели в чате, в утреннем и недельном отчётах. Отдельного инструмента нет: блок `strain` добавлен в `get_training_load`, который уже входит в `core`, `MORNING_TOOLS` и `WEEKLY_TOOL_NAMES`. Миграций нет, формулы и пороги не менялись.
@@ -272,6 +287,8 @@ Spec: `docs/HUMANGO_ENRICHMENT_SPEC.md`.
 
 ## ML race projection — Phase 1 (2026-05-11)
 
+> **Removed 2026-12-18** — see «ML features removed» above. The text below is history.
+
 Per-discipline regression model (Run/Ride/Swim) that turns current/projected wellness state into race-day splits with 90% confidence intervals. Spec: `docs/ML_RACE_PROJECTION_SPEC.md`.
 
 - **Schema:** migration `b8c9d0e1f2a3` adds `fitness_projection.sport_info JSONB NULL`. Webhook FITNESS_UPDATED ships `sportInfo` array with future-projected per-sport `{eftp, wPrime, pMax}` — Mode 2 reads `current_eftp` at race date from this column. Pre-migration rows stay NULL; refresh-driven backfill via webhook cadence (no actor needed).
@@ -343,8 +360,7 @@ Project had three near-duplicate CTL "when will I hit target" projectors driftin
 
 ### What's NOT consolidated
 
-- **`get_race_projection`** is a separate, ML-based race-day **splits** projection (not CTL ETA). Different question, different model. Kept distinct on purpose — see `docs/ML_RACE_PROJECTION_SPEC.md` and the section above.
-- **`fitness_projection` table** (Intervals.icu webhook) is the upstream Banister curve consumed by `get_race_projection` Mode 2. Not a competing projector — it ships future CTL/ATL/eFTP that our ML uses as input.
+- **`fitness_projection` table** (Intervals.icu webhook) is the upstream Banister curve, read by the race-plan service. Not a competing projector — it ships future CTL/ATL/eFTP.
 
 ---
 

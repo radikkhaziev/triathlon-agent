@@ -3,20 +3,19 @@ import code
 import re
 import time
 from calendar import monthrange
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 import httpx
 import sentry_sdk
 from sqlalchemy import select
 
 from config import settings
-from data.db import Activity, ActivityDetail, AthleteSettings, User, Wellness, get_session, get_sync_session
+from data.db import Activity, User, Wellness, get_session, get_sync_session
 from data.db.dto import UserDTO
 from data.endurance_score_service import recompute_and_upsert as _recompute_endurance_score
 from data.garmin import importer as garmin_importer
 from data.garmin.parser import GarminExportParser
 from data.intervals.client import IntervalsAccessError, IntervalsSyncClient
-from data.ml.noise_classifier import classify_activity_row
 from tasks.actors.activities import actor_delete_activity, actor_fetch_user_activities
 from tasks.actors.wellness import actor_user_wellness
 from tasks.dto import local_today
@@ -129,15 +128,6 @@ def main() -> None:
         help="Override weekly idempotency — publish a second Discussion this week.",
     )
 
-    p_trm = sub.add_parser(
-        "train-race-models",
-        help="Train race-projection models (Run/Ride/Swim) for one user. "
-        "Saves joblib bundles to static/models/race_{user_id}_{discipline}.joblib. "
-        "Logs MAE/R² per discipline; disciplines with <30 examples are skipped. "
-        "See docs/ML_RACE_PROJECTION_SPEC.md §12.",
-    )
-    p_trm.add_argument("user_id", type=int)
-
     p_rsl = sub.add_parser(
         "recalc-sport-load",
         help="Backfill per-sport CTL+ATL across all active athletes for the last N days. "
@@ -180,22 +170,6 @@ def main() -> None:
         help="Print scope (users × days) without writing",
     )
 
-    p_cn = sub.add_parser(
-        "classify-noise",
-        help="Backfill activities.noise_reason for Run activities — Phase 1.6 "
-        "(see docs/ML_RACE_PROJECTION_SPEC.md §6.4). Idempotent: re-running "
-        "updates noise_scored_at + reason; rows untouched if classifier output "
-        "matches existing reason. Without --user-id: iterates active athletes.",
-    )
-    p_cn.add_argument("--user-id", type=int, default=None, help="Specific user; default: all active athletes")
-    p_cn.add_argument(
-        "--since-days",
-        type=int,
-        default=365,
-        help="Window in days (default: 365, matches RACE_FEATURE_WINDOW_DAYS)",
-    )
-    p_cn.add_argument("--dry-run", action="store_true", help="Count without writing")
-
     p_pda = sub.add_parser(
         "prune-deleted-activities",
         help="List activities that the athlete deleted in Intervals.icu but we still keep (issue #519). "
@@ -231,12 +205,8 @@ def main() -> None:
         _create_weekly_report_all()
     elif args.command == "publish-changelog":
         _publish_changelog(force=args.force)
-    elif args.command == "train-race-models":
-        _train_race_models(args.user_id)
     elif args.command == "backfill-endurance-scores":
         _backfill_endurance_scores(user_id=args.user_id, days=args.days, force=args.force, dry_run=args.dry_run)
-    elif args.command == "classify-noise":
-        _classify_noise(user_id=args.user_id, since_days=args.since_days, dry_run=args.dry_run)
     elif args.command == "recalc-sport-load":
         _recalc_sport_load(user_id=args.user_id, days=args.days, dry_run=args.dry_run)
     elif args.command == "prune-deleted-activities":
@@ -916,24 +886,6 @@ def _publish_changelog(*, force: bool = False) -> None:
     print(f"publish_weekly_changelog(force={force}) → {result}")
 
 
-def _train_race_models(user_id: int) -> None:
-    """Train race-projection models for one user — three disciplines sequentially."""
-    from data.ml.race_features import InsufficientDataError
-    from data.ml.race_train import train_user_model
-
-    for discipline in ("run", "ride", "swim"):
-        try:
-            result = train_user_model(user_id, discipline)
-            print(
-                f"  {discipline:5s}: n={result['n_examples']:4d}  "
-                f"MAE={result['mae']:.3f}  R²={result['r2']:+.3f}  → {result['model_path']}"
-            )
-        except InsufficientDataError as e:
-            print(f"  {discipline:5s}: skip — {e}")
-        except Exception as e:
-            print(f"  {discipline:5s}: FAILED — {type(e).__name__}: {e}")
-
-
 def _recalc_sport_load(*, user_id: int | None, days: int, dry_run: bool) -> None:
     """Backfill per-sport CTL+ATL for the last `days` days across active athletes.
 
@@ -1093,103 +1045,6 @@ def _backfill_endurance_scores(*, user_id: int | None, days: int, force: bool, d
         f"\ntotal: {grand['computed']} written, {grand['skipped']} skipped, "
         f"{grand['errors']} errors, runtime {mm}m {ss:02d}s"
     )
-
-
-def _classify_noise(*, user_id: int | None, since_days: int, dry_run: bool) -> None:
-    """Backfill `activities.noise_reason` over a window — Phase 1.6 (§6.4).
-
-    Idempotent: re-running over the same window with the same rules is a no-op
-    on rows whose classification didn't change. Per-user errors → sentry +
-    continue (don't fail the batch on one bad user).
-    """
-    cutoff_iso = (date.today() - timedelta(days=since_days)).isoformat()
-
-    with get_sync_session() as session:
-        if user_id is not None:
-            user_ids = [user_id]
-        else:
-            user_ids = [
-                row[0] for row in session.execute(select(User.id).where(User.is_active.is_(True)).order_by(User.id))
-            ]
-
-    if not user_ids:
-        print("No active athletes found")
-        return
-
-    grand_total = {"changed": 0, "unchanged": 0, "walk": 0, "jog": 0, "clean": 0}
-
-    for uid in user_ids:
-        try:
-            stats = _classify_noise_for_user(uid, cutoff_iso=cutoff_iso, dry_run=dry_run)
-        except Exception as e:
-            sentry_sdk.capture_exception(e)
-            print(f"user {uid:>4}: FAILED — {type(e).__name__}: {e}")
-            continue
-
-        print(
-            f"user {uid:>4}: scanned={stats['scanned']:>4}  "
-            f"changed={stats['changed']:>3}  unchanged={stats['unchanged']:>3}  "
-            f"walk={stats['walk']:>3}  jog={stats['jog']:>3}  clean={stats['clean']:>4}"
-        )
-        for key in grand_total:
-            grand_total[key] += stats.get(key, 0)
-
-    if len(user_ids) > 1:
-        suffix = " (dry-run, no writes)" if dry_run else ""
-        print(
-            f"\ntotal: changed={grand_total['changed']}  unchanged={grand_total['unchanged']}  "
-            f"walk={grand_total['walk']}  jog={grand_total['jog']}  clean={grand_total['clean']}{suffix}"
-        )
-
-
-def _classify_noise_for_user(user_id: int, *, cutoff_iso: str, dry_run: bool) -> dict[str, int]:
-    """Walk an athlete's Run activities ≥ cutoff_iso, write noise_reason changes."""
-    stats = {"scanned": 0, "changed": 0, "unchanged": 0, "walk": 0, "jog": 0, "clean": 0}
-
-    with get_sync_session() as session:
-        thresholds = AthleteSettings.get_thresholds(user_id, session=session)
-        # Phase 1.6 scope: Run only. Other types pass-through but we don't
-        # bother loading them — minimizes I/O on Ride-heavy datasets.
-        rows = session.execute(
-            select(Activity, ActivityDetail)
-            .join(ActivityDetail, ActivityDetail.activity_id == Activity.id, isouter=True)
-            .where(
-                Activity.user_id == user_id,
-                Activity.type == "Run",
-                Activity.start_date_local >= cutoff_iso,
-            )
-            .order_by(Activity.start_date_local)
-        ).all()
-
-        now = datetime.now(timezone.utc)
-        for activity, detail in rows:
-            stats["scanned"] += 1
-            if detail is None:
-                # No activity_details synced — can't classify (zones/distance missing).
-                continue
-            reason = classify_activity_row(activity, detail, thresholds)
-            if reason == "run_walk":
-                stats["walk"] += 1
-            elif reason == "run_recovery_jog":
-                stats["jog"] += 1
-            else:
-                stats["clean"] += 1
-
-            if reason == activity.noise_reason and activity.noise_scored_at is not None:
-                stats["unchanged"] += 1
-                continue
-            stats["changed"] += 1
-            if not dry_run:
-                Activity.set_noise_classification(user_id, activity.id, reason=reason, scored_at=now, session=session)
-
-        # Single commit per user — set_noise_classification doesn't commit
-        # internally (Copilot #360 #3 fix), so on a 500-activity user this is
-        # 1 round-trip vs 500. dry_run skips the writes entirely so commit is
-        # a no-op there.
-        if not dry_run:
-            session.commit()
-
-    return stats
 
 
 def _shell() -> None:

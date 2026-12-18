@@ -26,7 +26,6 @@ from .garmin import (  # noqa
     GarminTrainingReadiness,
 )
 from .hrv import HrvAnalysis, PaBaseline, RhrAnalysis  # noqa
-from .progression import ProgressionModelRun  # noqa
 from .race_plan import RacePlan  # noqa
 from .race_plan_compliance import RacePlanCompliance  # noqa
 from .tracking import ApiUsageDaily, IqosDaily, MoodCheckin, StarTransaction  # noqa

@@ -1,5 +1,7 @@
 # Training Progression Model
 
+> **Retired 2026-12.** Код, таблица и MCP-инструмент удалены: средний R² отрицательный у всех пользователей. Причины и цифры — `docs/IMPLEMENTATION_STATUS.md`, «ML features removed». Текст ниже — история.
+
 **Status:** ✅ Phase 1 (POC) + Phase 2 (Production) + Phase 3 (Coaching integration) shipped 2026-04-19. **Ride only** — Run/Swim не прошли validation.
 
 Target: Δ EF (weekly efficiency factor change) — отвечает на «какие паттерны тренировок двигают форму». Сосед: `#63` (recovery prediction, 1-day target), `#64`/`ML_RACE_PROJECTION_SPEC` (race splits, 2-5 month target). Общая инфра — `data/ml/`, SHAP, feature store, polarization helper.

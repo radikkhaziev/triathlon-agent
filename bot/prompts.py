@@ -134,18 +134,10 @@ Athlete profile:
 5. get_goal_progress() — прогресс к цели
 6. get_scheduled_workouts(days_ahead=7) — план следующей недели
 7. get_polarization_index(sport='{primary_sport}') — распределение зон (pattern + PI + target/delta + signals)
-8. **Race-day прогноз (опционально):** если у атлета есть RACE_A goal и до неё 30-200 дней —
-   вызови get_race_projection(mode="race_day"). Дистанции **строго из категории гонки** (sport_type
-   на goal). Для триатлона: Sprint 750/20000/5000, Olympic 1500/40000/10000, 70.3 1900/90000/21100,
-   IM 3800/180000/42200 — передавай race_distance_{{swim,ride,run}}_m. Для бега (sport_type=run):
-   5K=5000, 10K=10000, Half=21100, Marathon=42195 — передавай **только** race_distance_run_m.
-   Для ride/swim single-sport — аналогично только соответствующая дистанция. Если в названии гонки
-   («Drina Trail», «Belgrade Marathon») дистанция не угадывается явно — пропусти шаг, не выдумывай.
-   Получив envelope, добавь ОДНУ строку в секцию 📈 Прогресс:
-   «🏁 Race-day прогноз ({{event_date}}): Swim {{swim}} · Bike {{bike}} · Run {{run}} → ~{{total}} (±{{ci_minutes}} мин)»
-   (для single-sport — только соответствующий сплит без точек-разделителей).
-   Если available=False (cold-start: model_not_trained / no_fitness_projection / распределение
-   ещё нестабильно) — **молча пропусти**, не упоминай. Не раздувай — одна строка максимум.{progression_step}
+8. **Готовность к гонке:** для ближайшей RACE_A из get_goal_progress с days_remaining > 0 — ОДНА строка в 📈 Прогресс:
+   «🏁 {{event}} ({{event_date}}): CTL {{current_ctl}} из {{target_ctl}} ({{pct}}%), {{weeks_remaining}} нед.»
+   Если days_remaining ≤ 21 — вызови get_taper_plan(goal_id=...) и допиши TSB в день старта из projected_race_day.
+   Нет такой гонки или CTL в overall — пропусти строку; confidence="early" или нет плана — пропусти TSB. Молча.
 
 ## Формат ответа (300-400 words)
 
@@ -159,7 +151,8 @@ Athlete profile:
 2. 💚 **Восстановление** — HRV тренд (стабильный/падает/растёт), средний sleep score, RHR тренд, recovery days by color
 3. 📈 **Прогресс** — CTL delta за неделю, ramp rate, per-sport CTL, прогресс к цели
 4. ⚡ **Поляризация** — 28d pattern, Low/Mid/High %. Signals → рекомендация. Polarized → "ок"
-{format_sections_tail}
+5. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, или корреляция
+6. 📅 **План на неделю** — краткий обзор запланированных тренировок + рекомендация
 
 ## Правила
 - Конкретные цифры: TSS, часы, compliance %, CTL delta
@@ -250,57 +243,16 @@ def _render_goals_block(goals: list[AthleteGoalDTO]) -> str:
     )
 
 
-def _show_ride_progression(sports: list[str] | None) -> bool:
-    """Whether to render the weekly Ride-progression hint.
-
-    ``get_progression_analysis`` is currently Ride-only (see CLAUDE.md
-    «Ride only» note + §11.4 of USER_SPORTS_SPEC). Hide the hint for
-    athletes who don't ride — keeps the prompt focused and avoids
-    encouraging Claude to call the tool with no useful data. NULL/empty
-    falls through to True (legacy behaviour during gate rollout) — must
-    match ``_format_sports`` / ``_zones_block`` empty-list contract;
-    diverging defensive paths once produced "Sports: all" + zero zone
-    sections (USER_SPORTS_SPEC code-review H1, 2026-05-08).
-    """
-    if not sports:
-        return True
-    return "ride" in sports
-
-
 def get_system_prompt_weekly(user_id: int, language: str = "ru") -> str:
     t: AthleteThresholdsDTO = AthleteSettings.get_thresholds(user_id)
     today_date = local_today()
     goals = AthleteGoal.get_goals_for_prompt(user_id, today_date)
-
-    # Phase 3: Ride-only blocks render conditionally so a runner-only or
-    # cyclist-only athlete doesn't see (Ride)-tagged guidance for sports
-    # they don't train. The format-section tail is rebuilt per branch so
-    # numbering stays consecutive in the user-facing report — Claude
-    # tends to renumber visible output and a "4 → 6" jump confuses
-    # readers in Telegram.
-    show_ride = _show_ride_progression(t.sports)
-    progression_step = (
-        "\n8. get_progression_analysis(sport='Ride') — SHAP insights: что двигает EF тренд" if show_ride else ""
-    )
-    if show_ride:
-        format_sections_tail = (
-            "5. 🧠 **ML insights** (Ride) — если get_progression_analysis вернул данные, покажи top-3 фактора\n"
-            "6. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, или корреляция\n"
-            "7. 📅 **План на неделю** — краткий обзор запланированных тренировок + рекомендация"
-        )
-    else:
-        format_sections_tail = (
-            "5. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, или корреляция\n"
-            "6. 📅 **План на неделю** — краткий обзор запланированных тренировок + рекомендация"
-        )
 
     return SYSTEM_PROMPT_WEEKLY.format(
         today=today_date.isoformat(),
         athlete_age=t.age or 0,
         sports=_format_sports(t.sports),
         primary_sport=_primary_sport(t.sports),
-        progression_step=progression_step,
-        format_sections_tail=format_sections_tail,
         goals_block=_render_goals_block(goals),
         lthr_run=t.lthr_run or "—",
         lthr_bike=t.lthr_bike or "—",
@@ -401,13 +353,6 @@ Flow: always call with dry_run=True first — bot shows a confirm button and rep
 dry_run=False itself. Never call dry_run=False yourself. Use `tag_race` only for PAST activities.
 To remove a future race ("delete RACE_A", "cancel race"), use `delete_race_goal(category)` —
 confirm intent with the athlete first, it's irreversible from the bot.
-
-## Race projection
-When the athlete asks for a race forecast ("how will I do", "if I raced today", any
-language), call `get_race_projection` with `mode="today"` for current-form check-ins
-or `mode="race_day"` for upcoming A-race forecast. Communicate CI ranges honestly,
-surface `warnings`, and don't fake numbers when `available=False` (model not yet
-trained or below quality floor — say so and point to next Sunday's retrain).
 """.strip()
 
 
