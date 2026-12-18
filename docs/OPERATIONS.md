@@ -61,6 +61,7 @@ POST /api/intervals/webhook              — Intervals.icu push webhooks: secret
 GET  /api/auth/backfill-status           — cursor-based progress of the OAuth bootstrap backfill (status/cursor_dt/progress_pct/chunks_done), tenant-scoped. `last_error` is sanitized to an allowlist (EMPTY_INTERVALS / watchdog_exhausted / OAuth revoked / internal)
 POST /api/auth/retry-backfill            — manual re-run of OAuth bootstrap. Dual cooldown: 7d after completed+data, 1h after EMPTY_INTERVALS, immediate for failed; plus 1h per-user anti-spam rate limit. 409 if already running, 429 with Retry-After on cooldown/rate-limit
 GET  /api/changelog/latest               — latest weekly Discussion (`{url, title, published_at}` or 404). 1h in-process cache (200 + 404). 503+`Retry-After:300` on GitHub-side failure. `require_viewer` (demo can read). See `docs/WEEKLY_CHANGELOG_SPEC.md`
+GET  /widget.json                        — public, no auth: owner's load, week target/forecast, 7-day recap, plan for the iPhone widget. 5-min in-process cache. 404 if `WIDGET_ENABLED=false`, 503 (not cached) without an owner or yesterday's CTL/ATL
 GET  /health
 POST /telegram/webhook                  — webhook mode only
 POST /mcp                               — MCP (Streamable HTTP, Bearer auth)
@@ -71,6 +72,15 @@ GET  /static/workouts/{date}-{slug}.html — generated workout HTML (StaticFiles
 **Dashboard API** (real per-user, in `api/routers/dashboard.py`): `/api/training-load`, `/api/activities`, `/api/recovery-trend`, `/api/weekly-recap`, `/api/goal` (`{has_goal: false}` when no active race; React hides the Goal tab in that case). Activities/recap drop sports that don't normalize to Swim/Ride/Run (yoga, hike, weights → not on the chart and excluded from week TSS). Still mock in `api/dashboard_routes.py`: `/api/dashboard` (legacy, no current consumer after Today page removal), `/api/jobs/morning-report`.
 
 **Auth:** Two methods in `Authorization` header — Telegram initData (HMAC-SHA256, 15-min freshness) or `Bearer <jwt>`. Demo mode: `POST /api/auth/demo` (public passwordless mint, gated by `DEMO_ENABLED`, per-IP rate limit, 24h TTL) → JWT with `purpose=demo` claim, resolved to owner's User with virtual `role="demo"` (read-only, mutation endpoints blocked via `require_athlete`). Resolves to `User` object via `get_current_user()`. Dependencies: `require_viewer` (any authenticated user), `require_athlete` (active + athlete_id, blocks demo), `require_owner`. `get_data_user_id(user)` always returns `user.id`. API DTOs centralized in `api/dto.py`.
+
+**iPhone widget** (`GET /widget.json`, `api/routers/widget.py` + `data/widget_service.py`): weekly CTL targets come only from a hand-edited file on the `static_data` volume, `/app/static/widget/plan.json` (`goal`, `shares`, `weeks[]` with `sunday` + `ctl` / `ride` / `run` / `swim`). The file survives a deploy, is returned as is in `plan`, and is also public at `/static/widget/plan.json`. `WIDGET_ENABLED=false` closes only the route: to hide the plan too, delete the file. To add or replace it:
+
+```bash
+python3 -m json.tool plan.json > /dev/null   # a broken file gives plan: null and tss_per_day: null
+docker exec src-api-1 mkdir -p /app/static/widget
+docker cp plan.json src-api-1:/app/static/widget/plan.json
+curl https://bot.endurai.me/widget.json       # the change is visible within 5 minutes
+```
 
 ---
 
