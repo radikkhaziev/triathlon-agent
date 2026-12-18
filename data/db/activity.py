@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    delete,
     func,
     select,
     update,
@@ -34,6 +35,7 @@ from tasks.dto import ORMDTO, DateDTO
 
 from .common import Session
 from .decorator import dual, with_session, with_sync_session
+from .workout import TrainingLog
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +153,49 @@ class Activity(Base):
         session.execute(stmt)
         session.commit()
         return [aid for aid in incoming_ids if aid not in existing_ids]
+
+    @classmethod
+    @with_sync_session
+    def delete_for_user(cls, user_id: int, activity_id: str, *, session: Session) -> date | None:
+        """Delete an activity with its derived rows. Returns its date, None if nothing was deleted.
+
+        Weather and achievements go by FK cascade. An activity with a ``Race``
+        is kept: the race row holds data the athlete typed in.
+
+        The training log matches each plan to one activity. If the deleted one
+        held the plan, its unplanned same-sport siblings are dropped as well, so
+        ``actor_fill_training_log`` can match the plan to the remaining copy.
+        """
+        row = session.execute(
+            select(cls).where(cls.user_id == user_id, cls.id == activity_id).with_for_update()
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        if session.execute(select(Race.id).where(Race.activity_id == activity_id)).first():
+            logger.warning("Activity %s of user %d has a race, not deleted", activity_id, user_id)
+            return None
+
+        dt, sport = row.start_date_local, row.type
+        # By activity, not by date: the log keeps the old date when the activity is moved.
+        own = list(
+            session.scalars(
+                select(TrainingLog).where(TrainingLog.user_id == user_id, TrainingLog.actual_activity_id == activity_id)
+            )
+        )
+        siblings = []
+        if any(log.source != "none" for log in own):
+            siblings = [
+                log
+                for log in TrainingLog.get_for_date(user_id, dt, session=session)
+                if log not in own and log.actual_activity_id and log.actual_sport == sport and log.source == "none"
+            ]
+        for log in own + siblings:
+            session.delete(log)
+        for model in (ActivityDetail, ActivityHrv):
+            session.execute(delete(model).where(model.activity_id == activity_id))
+        session.delete(row)
+        session.commit()
+        return date.fromisoformat(dt)
 
     @classmethod
     @with_sync_session

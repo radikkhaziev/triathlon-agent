@@ -2,7 +2,7 @@
 
 > Реальная форма каждого webhook event type от Intervals.icu. Cookbook описывает типы, но не shape payload'ов; всё ниже снято с живого трафика (2026-04-15/16).
 
-**Status:** ✅ 10 из 10 event types исследованы, 9 обрабатываются; `ACTIVITY_DELETED` пропускается намеренно.
+**Status:** ✅ 10 из 10 event types исследованы и обрабатываются.
 **Код:** `POST /api/intervals/webhook` → `api/routers/intervals/webhook.py` (таблица `dispatchers` в `_handle_webhook_event`), модели — `IntervalsWebhookPayload` / `IntervalsWebhookEvent` в `api/dto.py`.
 **Monitoring:** parse/drift ошибки — только в лог; в Sentry идут исключения диспатчеров.
 
@@ -42,7 +42,7 @@
 | `ACTIVITY_ANALYZED` | ACTIVITY | `_dispatch_activity_updated` | то же |
 | `ACTIVITY_ACHIEVEMENTS` | ACTIVITY | `_dispatch_achievements` | `ActivityAchievement.save_bulk` + `ActivityDetail.patch` → Telegram |
 | `APP_SCOPE_CHANGED` | — | `_dispatch_scope_changed` | обновить `intervals_oauth_scope` или `clear_oauth_tokens()` |
-| `ACTIVITY_DELETED` | ACTIVITY | — | не обрабатывается |
+| `ACTIVITY_DELETED` | ACTIVITY | `_dispatch_activity_deleted` | `actor_delete_activity`: удалить нашу копию и пересчитать день |
 | `CALENDAR_EVENT_UPDATED`, `CALENDAR_EVENT_DELETED` | CALENDAR | — | deprecated, не включены |
 | `CHAT_UPDATE` | CHATS | — | не включён, не нужен |
 
@@ -110,7 +110,7 @@ Sample: A.6. Приходит примерно через 60 секунд пос
 
 #### ACTIVITY_DELETED
 
-Остаётся только stub: `id`, `icu_athlete_id`, `source` и нулевые / `false` поля; имени, типа и даты нет. Следом приходит `FITNESS_UPDATED` с кривой без этой активности.
+Остаётся только stub: `id`, `icu_athlete_id`, `source` и нулевые / `false` поля; имени, типа и даты нет. Следом приходит `FITNESS_UPDATED` с кривой без этой активности. Чаще всего так атлет убирает дубль (одна тренировка с часов и из Zwift), поэтому наша копия удаляется (#519). Активность с записью в `races` остаётся.
 
 #### SPORT_SETTINGS_UPDATED
 

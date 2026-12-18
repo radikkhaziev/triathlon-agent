@@ -934,6 +934,20 @@ class TestHandleWebhookEvent:
             mock_dispatch.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_activity_deleted_is_dropped_on_our_side(self):
+        """Athletes delete duplicates in Intervals — our copy must go too (issue #519)."""
+        event = _make_event(ACTIVITY_DELETED_EVENT)
+        with (
+            patch("api.routers.intervals.webhook.User") as mock_user_cls,
+            patch("api.routers.intervals.webhook.actor_delete_activity") as mock_actor,
+        ):
+            mock_user_cls.get_by_athlete_id = AsyncMock(return_value=_make_orm_user_mock())
+            await _handle_webhook_event(event)
+        kwargs = mock_actor.send.call_args.kwargs
+        assert kwargs["user"].id == 1
+        assert kwargs["activity_id"] == "i317960-2026-04-16-abc123"
+
+    @pytest.mark.asyncio
     async def test_activity_analyzed_dispatched_as_update(self):
         """Manual TSS edit in Intervals fires ACTIVITY_ANALYZED — must be saved."""
         event = _make_event({**ACTIVITY_UPLOADED_EVENT, "type": "ACTIVITY_ANALYZED"})

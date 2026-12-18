@@ -9,6 +9,7 @@ import tasks.middleware  # noqa: F401 — ensure Pydantic encoder is active befo
 from tasks.broker import broker  # noqa: F401 — ensure broker is configured before actor discovery
 
 from .activities import (  # noqa: F401
+    actor_delete_activity,
     actor_fetch_user_activities,
     actor_rename_activity,
     actor_send_achievement_notification,

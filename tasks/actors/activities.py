@@ -61,8 +61,11 @@ from tasks.formatter import (
 from tasks.tools import TelegramTool
 
 from .common import actor_after_activity_update, is_user_dormant
+from .training_log import actor_fill_training_log_post
 
 logger = logging.getLogger(__name__)
+
+_FIT_DIR = Path("static/fit-files")
 
 # Defensive cap on parsed RR samples in `_actor_post_process_fit_file` —
 # ~28h at avg 120 bpm, well past any real activity. Vectorized DFA handles
@@ -122,9 +125,8 @@ def _actor_download_fit_file(
             logger.debug("No FIT file for activity %s, skipping", activity_id)
             return
 
-        fit_dir = Path("static/fit-files")
-        fit_dir.mkdir(parents=True, exist_ok=True)
-        fit_path = fit_dir / f"{activity_id}.fit"
+        _FIT_DIR.mkdir(parents=True, exist_ok=True)
+        fit_path = _FIT_DIR / f"{activity_id}.fit"
         try:
             fit_path.write_bytes(fit_bytes)
         except OSError as e:
@@ -275,7 +277,9 @@ def _actor_post_process_fit_file(
         ).model_dump()
 
     with get_sync_session() as session:
-        activity: Activity = session.get(Activity, activity_id)
+        activity: Activity | None = session.get(Activity, activity_id)
+        if activity is None or activity.user_id != user.id:  # deleted while the FIT file was being parsed
+            return
 
         baseline_pa: float | None = PaBaseline.get_average(
             user=user,
@@ -399,7 +403,9 @@ def _actor_update_analityc_tables(
         return
 
     with get_sync_session() as session:
-        activity: Activity = session.get(Activity, activity_id)
+        activity: Activity | None = session.get(Activity, activity_id)
+        if activity is None or activity.user_id != user.id:  # deleted while the FIT file was being parsed
+            return
 
         if resultDTO.pa_baseline_data:
             pa = resultDTO.pa_baseline_data
@@ -649,6 +655,9 @@ def actor_update_activity_details(
         return
 
     with get_sync_session() as session:
+        activity = session.get(Activity, activity_id)
+        if activity is None or activity.user_id != user.id:  # deleted before the details arrived
+            return
         result: ORMDTO = ActivityDetail.save(
             activity_id,
             detail_data,
@@ -703,6 +712,42 @@ def actor_update_activity_details(
     ).run()
 
     actor_after_activity_update.send(user=user, dt=activity_row.start_date_local)
+
+
+@dramatiq.actor(queue_name="default")
+@validate_call
+def actor_delete_activity(user: UserDTO, activity_id: str) -> None:
+    """Drop an activity the athlete deleted in Intervals.icu and recompute its day (issue #519).
+
+    Deletes only after Intervals.icu confirms with a 404: a forged webhook or an
+    incomplete activity list must not cost the athlete data.
+    """
+    try:
+        with IntervalsSyncClient.for_user(user) as client:
+            remote = client.get_activity_detail(activity_id)
+    except IntervalsAccessError as e:
+        logger.info("Skipping deletion of activity %s for user %d: %s", activity_id, user.id, e)
+        return
+    if remote is not None:
+        logger.warning("Activity %s of user %d still exists in Intervals.icu, not deleted", activity_id, user.id)
+        return
+
+    dt = Activity.delete_for_user(user.id, activity_id)
+    if dt is None:
+        logger.info("Activity %s of user %d: nothing deleted", activity_id, user.id)
+        return
+    logger.info("Deleted activity %s of user %d (%s)", activity_id, user.id, dt)
+
+    actor_after_activity_update.send(user=user, dt=dt)
+    today = local_today()
+    if dt < today:
+        # POST is written by the next day's run; wait for the log refill above.
+        actor_fill_training_log_post.send_with_options(
+            kwargs={"user": user, "dt": dt + timedelta(days=1)}, delay=60 * 1000
+        )
+        actor_after_activity_update.send(user=user, dt=today)
+    actor_snapshot_endurance_scores.send(user_id=user.id)
+    (_FIT_DIR / f"{activity_id}.fit").unlink(missing_ok=True)
 
 
 @dramatiq.actor(queue_name="default")

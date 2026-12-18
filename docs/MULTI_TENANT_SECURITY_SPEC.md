@@ -217,6 +217,7 @@ Schema: 39 tables, 34 with `user_id` FK (начато миграциями `2686
   - **Tenant existence guard:** `Activity.exists_for_user(user_id=user.id, activity_id=str(activity_id))` перед `save_bulk`.
   - **Telegram notification остаётся за guard'ом** — `TelegramTool(user=user_dto)` + `_suppress`-gate (T18) tenant-scoped.
   - **Idempotency:** `UNIQUE(user_id, activity_id, achievement_id)` + `ON CONFLICT DO NOTHING`.
+- **`ACTIVITY_DELETED` (#519):** `Activity.delete_for_user` ищет строку по `user_id` + `id`, чужую активность не удалит. Поддельное событие о своей активности тоже безвредно: `actor_delete_activity` удаляет только после 404 от Intervals.icu.
 - **Not covered:** per-tenant webhook signing — Phase 2 follow-up.
 
 ---
