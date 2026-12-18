@@ -211,7 +211,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 `bot/prompts.py` разбит на два строительных блока:
 
 - `get_static_system_prompt() -> str` — публичный аксессор приватной `_STATIC_PROMPT_CHAT` (cache segment #1).
-- `render_athlete_block(user_id, language, *, include_facts=True) -> str` — динамический хвост: athlete profile + goal + (опционально) facts. **Единственный reader** активных фактов в codebase'е.
+- `render_athlete_block(user_id, language, *, include_facts=True) -> str` — динамический хвост: athlete profile + goal + выполненные тренировки за 3 дня (#487) + (опционально) facts. **Единственный reader** активных фактов в codebase'е.
 
 `get_system_prompt_chat(user)` остаётся public API бота и склеивает их. Morning report / evening report / любой другой код, которому в будущем захочется подмешать факты, импортирует `render_athlete_block` напрямую — не дублирует SQL в `tasks/actors/reports.py`.
 
@@ -271,7 +271,7 @@ cached_system = [
 **Поведение с двумя маркерами:**
 
 - `static_prompt` хэшируется до маркера #1 → кэш **вечный** относительно изменений facts (пока не правим сам шаблон промпта).
-- `dynamic_tail` — свой кэш, тухнет только при `save_fact` / `deactivate_fact` / смене `goal`.
+- `dynamic_tail` — свой кэш, тухнет при `save_fact` / `deactivate_fact` / смене `goal` и при новой или обновлённой активности за последние 3 дня (#487).
 - `save_fact` инвалидирует ровно хвост (~240 tok); статика (~780 tok) остаётся горячей.
 
 **Эффект:**
