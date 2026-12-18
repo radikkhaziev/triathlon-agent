@@ -16,6 +16,7 @@ from config import settings
 from data.db import Activity, ActivityAchievement, ActivityDetail, ActivityWeather, User, UserDTO, get_session
 from data.intervals.dto import ActivityDTO, SportSettingsDTO, WellnessDTO
 from tasks.actors import (
+    actor_delete_activity,
     actor_rename_activity,
     actor_save_fitness_projection,
     actor_send_achievement_notification,
@@ -324,6 +325,13 @@ async def _dispatch_activity_updated(user: UserDTO, event: IntervalsWebhookEvent
     await Activity.save_bulk(user.id, [dto])
 
 
+def _dispatch_activity_deleted(user: UserDTO, event: IntervalsWebhookEvent) -> None:
+    """Drop our copy. The payload is a stub: only ``id`` is usable."""
+    activity_id = (event.activity or {}).get("id")
+    if activity_id:
+        actor_delete_activity.send(user=user, activity_id=str(activity_id))
+
+
 # ---------------------------------------------------------------------------
 # Main webhook handler
 # ---------------------------------------------------------------------------
@@ -398,6 +406,7 @@ async def _handle_webhook_event(event: IntervalsWebhookEvent) -> None:
         # Manual TSS edit / re-analyze in Intervals UI fires ACTIVITY_ANALYZED
         # (not ACTIVITY_UPDATED) with the recalculated icu_training_load.
         "ACTIVITY_ANALYZED": lambda: _dispatch_activity_updated(user_dto, event),
+        "ACTIVITY_DELETED": lambda: _dispatch_activity_deleted(user_dto, event),
     }
     dispatcher = dispatchers.get(normalized_type)
     if dispatcher is not None:
@@ -418,7 +427,8 @@ async def intervals_webhook(request: Request) -> dict:
     FITNESS_UPDATED → save projection + write today's CTL/ATL into wellness,
     ACTIVITY_ACHIEVEMENTS → Telegram notification,
     ACTIVITY_UPLOADED → direct save + ``actor_update_activity_details``,
-    ACTIVITY_UPDATED / ACTIVITY_ANALYZED → direct save only.
+    ACTIVITY_UPDATED / ACTIVITY_ANALYZED → direct save only,
+    ACTIVITY_DELETED → ``actor_delete_activity``.
     """
 
     try:

@@ -45,9 +45,10 @@ Intervals.icu webhooks доставляют **~30 полей на activity** и 
 
 **Phase 2 (shipped):** `warmup_time_sec` / `cooldown_time_sec` / `polarization_index` в `activity_details`.
 
+**ACTIVITY_DELETED — удаляем у себя (2026-12-18, #519).** Раньше событие пропускали: история для ML, а расхождение с Intervals считали приемлемым. На проде атлеты так удаляют дубли (Garmin + Zwift), и одна тренировка учитывалась в нагрузке дважды. Теперь `actor_delete_activity` проверяет, что Intervals отвечает на эту активность 404, удаляет её с деталями, HRV, FIT-файлом и записью в `training_log` и пересчитывает день. Активность с записью в `races` остаётся. Старые записи убирает `cli prune-deleted-activities`.
+
 ### Non-goals — осознанные skip-решения (НЕ TODO)
 
-- **ACTIVITY_DELETED — deliberate skip.** Если атлет удалил activity в Intervals UI, у нас в `activities` она **остаётся**. Обоснование: полезная история для ML train-set'а; CTL-расхождение с Intervals приемлемо (мы считаем свои recovery-метрики поверх `icu_training_load`, не дублируем их). Webhook event приходит, dispatcher намеренно не подписан.
 - **ACTIVITY_ANALYZED — deliberate skip** (зафиксировано в `CLAUDE.md` Next Steps). Rare, только re-analysis уже-обработанной activity; данные уже captured через UPLOADED/UPDATED. Не стоит дублирующего write-path.
 - **`icu_rpe` auto-fill — не меняем, уже работает.** Telegram inline-кнопка RPE показывается только если `icu_rpe` пуст (атлет не rate'нул на часах) → auto-source уже first-class путь. Логика в `tasks/actors/activities.py` / `RPE_SPEC.md`.
 - **Отклонённые поля** (`skyline_chart_bytes`, `interval_summary` text, `stream_types`, `icu_intensity`, `session_rpe`, `strain_score`) — дубли/шум, см. `INTERVALS_WEBHOOKS_RESEARCH.md` секция «Что не записывать».
