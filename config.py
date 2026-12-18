@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     # api/deps.py:get_current_user).
     DEMO_ENABLED: bool = True
 
+    # Public `GET /widget.json` for the iPhone widget: the owner's aggregates,
+    # no auth. False = the route answers 404.
+    WIDGET_ENABLED: bool = True
+
     # Strava signature: auto-rename activities with AI-generated promo title/description.
     # Global kill-switch + per-user allowlist (CSV of user IDs). Both must pass for the
     # rename actor to dispatch. Allowlist exists because coaching-adjacent surfaces

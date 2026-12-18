@@ -588,7 +588,7 @@ def recompute_today_loads_sync(user_id: int, today: date_type | None = None) -> 
     return _project_loads_one_day(prev.ctl, prev.atl, tss_today)
 
 
-async def recompute_today_ramp(user_id: int, ctl_today: float) -> float | None:
+async def recompute_today_ramp(user_id: int, ctl_today: float, today: date_type | None = None) -> float | None:
     """Projected weekly ramp consistent with the de-planned today CTL.
 
     Intervals.icu's ``rampRate`` is the 7-day CTL change (``CTL_today − CTL_7d_ago``,
@@ -598,10 +598,11 @@ async def recompute_today_ramp(user_id: int, ctl_today: float) -> float | None:
     de-planned CTL/ATL/TSB shown next to it.
 
     `ctl_today` is the projected (de-planned) CTL from `recompute_today_loads`.
+    Pass the same `today` as there to avoid a midnight race; defaults to `local_today()`.
     Returns None if the 7-day-ago wellness row is missing — caller should fall
     back to the raw `ramp_rate` Intervals.icu reported.
     """
-    week_ago = local_today() - timedelta(days=7)
+    week_ago = (today or local_today()) - timedelta(days=7)
     prev = await Wellness.get(user_id, week_ago)
     if prev is None or prev.ctl is None:
         return None
