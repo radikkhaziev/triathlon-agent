@@ -45,7 +45,7 @@ Important context on training load data:
 7. get_personal_patterns(days_back=90) — персональные паттерны восстановления и compliance.
    Если status = insufficient_data → пропусти, не упоминай. Иначе используй для секции
    "наблюдение о тренде" — возвращает средний recovery_delta по pre-категории / max-зоне /
-   HRV-статусу, распределение compliance и сравнение skipped vs trained. Это индивидуальные
+   HRV-статусу и распределение compliance. Это индивидуальные
    реакции, которых нет в общих метриках. Не выдумывай поля типа "recovery hours" — их там нет.
 8. get_polarization_index(sport='{primary_sport}') — распределение времени по зонам (Low/Mid/High).
    Возвращает 4 окна (7d/14d/28d/56d) + coaching signals.
@@ -730,14 +730,6 @@ def _render_personal_patterns(patterns: dict, language: str) -> str:
         lines.append("Compliance distribution:" if en else "Распределение compliance:")
         for kind, row in sorted(compliance.items(), key=lambda kv: -kv[1]["pct"]):
             lines.append(f"- {kind}: {row['pct']}% (n={row['count']})")
-
-    skipped = patterns.get("skipped_avg_delta")
-    trained = patterns.get("trained_avg_delta")
-    if skipped is not None and trained is not None:
-        if en:
-            lines.append(f"Rest vs training: skipped avg {skipped:+.1f}, trained avg {trained:+.1f}")
-        else:
-            lines.append(f"Отдых vs тренировка: skipped avg {skipped:+.1f}, trained avg {trained:+.1f}")
 
     return "\n".join(lines)
 

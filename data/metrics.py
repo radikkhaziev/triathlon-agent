@@ -781,7 +781,6 @@ def combined_recovery_score(
     Missing signals are excluded and remaining weights renormalised.
 
     Modifiers:
-        sleep_start > 23:00  →  -10 pts
         CV 7d > 15%          →  -5 pts
     """
     rmssd_score = _STATUS_TO_SCORE.get(rmssd.status, 50)

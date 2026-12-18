@@ -61,7 +61,7 @@ Re-calibrate every 4-6 weeks via `scipy.optimize.minimize` against actual RMSSD.
 
 **Status → score:** green=100, yellow=65, red=20, insufficient_data=50
 
-**Modifiers:** late sleep (>23:00) −10, CV>15% −5, RMSSD declining → flag only
+**Modifiers:** CV>15% −5, RMSSD declining → flag only
 
 **Categories:** excellent >85, good 70-85, moderate 40-70, low <40
 

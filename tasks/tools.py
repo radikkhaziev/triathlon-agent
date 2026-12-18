@@ -279,7 +279,7 @@ MORNING_TOOLS = [
             "Compute personal recovery and compliance patterns from training log. "
             "Requires 30+ complete entries — returns insufficient_data otherwise. "
             "Returns avg recovery_delta bucketed by pre-recovery category, by max-zone, "
-            "by HRV status, plus compliance distribution and skipped vs trained averages — "
+            "by HRV status, plus compliance distribution — "
             "surfaces individual response patterns absent from generic metrics."
         ),
         "input_schema": {

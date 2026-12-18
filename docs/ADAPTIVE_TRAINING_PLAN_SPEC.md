@@ -189,7 +189,7 @@ Schema `training_log` (~30 полей: pre / actual / post + compliance + `race_
 
 Накопленные данные (≥30 записей) позволяют извлечь:
 
-1. **Recovery Response Model** — какой `recovery_delta` даёт нагрузка при данном `pre_recovery`. Пример: `pre=65, Z3 → -20`, `Z2 → +5`, `skipped → +15`.
+1. **Recovery Response Model** — какой `recovery_delta` даёт нагрузка при данном `pre_recovery`. Пример: `pre=65, Z3 → -20`, `Z2 → +5`.
 2. **Personal Adaptation Thresholds** — при каком `pre_recovery` атлет реально справляется с Z3+; порог может быть мягче дефолтного.
 3. **HRV Sensitivity** — насколько HRV yellow предсказывает плохой `recovery_delta`.
 4. **DFA Readiness Patterns** — `Ra < -5%` подряд + нагрузка vs отдых.
