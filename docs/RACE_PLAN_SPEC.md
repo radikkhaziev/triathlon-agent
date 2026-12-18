@@ -20,7 +20,7 @@
 | `migrations/versions/c3c3d4e5f6a7_add_race_plans.py` | `race_plans` schema |
 | `migrations/versions/aa7b8c9d0e1f_add_race_plan_compliance.py` | `race_plan_compliance` + `Race.carbs_consumed_g` |
 | `docs/MULTI_TENANT_SECURITY_SPEC.md` | T1 — `user_id`-scoped reads |
-| `docs/ML_RACE_PROJECTION_SPEC.md` | `fitness_projection` — race-day CTL/ATL/TSB |
+| `data/db/fitness_projection.py` | `fitness_projection` — race-day CTL/ATL/TSB |
 
 ---
 

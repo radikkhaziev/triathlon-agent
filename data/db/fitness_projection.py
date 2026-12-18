@@ -100,13 +100,6 @@ class FitnessProjection(Base):
         result = session.execute(select(cls).where(*conditions).order_by(cls.date))
         return list(result.scalars().all())
 
-    @classmethod
-    @dual
-    def get(cls, user_id: int, target_date: str, *, session: Session) -> FitnessProjection | None:
-        """Single-row lookup for a specific `(user_id, date)` — used by Mode 2 race projection."""
-        result = session.execute(select(cls).where(cls.user_id == user_id, cls.date == target_date))
-        return result.scalar_one_or_none()
-
     def sport_info_by_type(self, sport_type: str, key: str) -> float | None:
         """Read a single field from the per-sport projection array.
 

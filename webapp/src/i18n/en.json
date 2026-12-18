@@ -140,7 +140,7 @@
       "ef": "Efficiency Factor — speed (or power) per heartbeat. When it rises you're doing more work for the same effort: the aerobic engine is getting stronger. A single week is noisy — watch the multi-week trend.",
       "drift": "Each dot is one session's heart-rate drift — how much HR crept up for the same effort. Green — healthy. Amber — watch hydration and pacing. Red — fatigue, dehydration, or a fading aerobic base.",
       "bike_readiness": "Three signals that together say if you're bike-ready for the chosen distance: Volume (fitness vs target), Long ride (your longest recent ride), and Durability (how well HR holds on long rides). All three green — ready.",
-      "marathon_shape": "An overall score of how race-ready you are for the chosen road distance — from fitness, long-run capacity and durability. The predicted time comes from your training paces; its range narrows as you log more races."
+      "marathon_shape": "An overall score of how race-ready you are for the chosen road distance — from fitness, long-run capacity and durability."
     }
   },
   "history": {

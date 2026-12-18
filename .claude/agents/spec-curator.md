@@ -117,7 +117,6 @@ Walk every `docs/knowledge/*.md` file. For each:
 2. Cross-reference against:
    - `data/metrics.py` (recovery score, decoupling, HRV/RHR baselines)
    - `data/hrv_activity.py` (DFA α1, HRVT1/HRVT2)
-   - `data/ml/progression.py`
    - `BUSINESS_RULES.md`, `CLAUDE.md` "Implementation Status"
    - Recent specs (e.g. `DFA_REGRESSION_METHODOLOGY_SPEC.md`)
 3. Classify each claim:

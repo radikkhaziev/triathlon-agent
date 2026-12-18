@@ -14,7 +14,7 @@
 - В morning / weekly report как «3 из 5 длинных за месяц — metabolic erosion → проверь fueling».
 - В AI чат как фактический контекст через MCP tool `get_durability_trend`.
 - В webapp на `/activity/:id` — бейдж + объяснение что именно деградировало.
-- (Long-term) feed в race-projection model как фича.
+- (Long-term) feed в race-projection model как фича (модель удалена 2026-12).
 
 Каркас — Tymewear three-system framework (HR drift / V̇E / BR), переложенный на наши прокси (HR / power-or-pace / cadence + RPE + decoupling). Полный design — data model, dispatcher wiring, MCP tool, decision tree, четыре фазы — см. файл `docs/DURABILITY_CLASSIFIER_SPEC.md` в git history (revision до 2026-05-09 cleanup).
 

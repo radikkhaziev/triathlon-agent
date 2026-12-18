@@ -53,7 +53,6 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "get_weight_trend",
         "get_workout_compliance",
         "predict_ctl",
-        "get_race_projection",
         "get_races",
         "tag_race",
         "update_race",
@@ -63,7 +62,6 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "get_taper_plan",
         "get_weekly_summary",
         "get_polarization_index",
-        "get_progression_analysis",
     ],
     "admin": [
         "create_github_issue",

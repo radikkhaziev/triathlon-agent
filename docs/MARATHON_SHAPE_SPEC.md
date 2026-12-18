@@ -1,8 +1,8 @@
 # Marathon Shape — Runalyze-style basic endurance metric
 
-> Status: 🟢 **Phase 1 + 1.5 + 1.6 shipped** — full alignment with Runalyze upstream (2026-05-14). Issue: [#95](https://github.com/radikkhaziev/triathlon-agent/issues/95).
+> Status: 🟢 **Phase 1 + 1.6 live**, Phase 1.5 (ML predicted time) retired 2026-12 — full alignment with Runalyze upstream (2026-05-14). Issue: [#95](https://github.com/radikkhaziev/triathlon-agent/issues/95).
 >
-> Implementation is the source of truth. This spec retains: declarative stance, formulas, decisions log, distance factors, ML integration, out-of-scope boundary.
+> Implementation is the source of truth. This spec retains: declarative stance, formulas, decisions log, distance factors, out-of-scope boundary.
 
 ## 1. Declarative stance
 
@@ -10,7 +10,7 @@
 
 **Any divergence between our widget and Runalyze UI on the same input data is a bug**, not a design choice — fix toward Runalyze.
 
-**Our single value-add — §5 ML predicted time block.** Instead of porting Daniels' VDOT + empirical penalty, we use `predict_splits_with_ci` (XGBoost per-athlete, 90% CI, bias-corrected). Everything else (formulas, targets, scoring, UI %) mirrors Runalyze 1-to-1.
+Formulas, targets, scoring and UI % mirror Runalyze 1-to-1. We do not show a predicted finish time (§5).
 
 ## 2. Problem
 
@@ -87,7 +87,9 @@ After Phase 1.6:
 - **Scoring** (`shape_pct` formula) — correct, matches Runalyze PHP source. Untouched.
 - **UI presentation** — full Runalyze alignment via race inclusion, displayed long-run target, distance-adjusted Components.
 
-## 5. ML predicted time block (Phase 1.5)
+## 5. ML predicted time block (Phase 1.5) — retired
+
+> **Retired 2026-12.** The block, the cache and the ML pipeline are removed, with no replacement. See `docs/IMPLEMENTATION_STATUS.md`, «ML features removed». The text of this section is history.
 
 ### Why not Runalyze' VDOT
 
@@ -118,24 +120,22 @@ Redis cache (key `marathon_shape_pred:{user_id}:{today_iso}`, TTL to next local 
 | Run <13 km | Counted in `total_km_182d`, not in longjog scoring |
 | TreadmillRun / TrailRun / VirtualRun | Already normalized to `type='Run'` at ingestion (`data/utils.py` + `ActivityDTO` validator) |
 | All `shape_pct` NULL in 12-week chart | Chart hidden entirely |
-| Cold-start (no race history) — all `predicted_times` null | Block hidden, rest of widget unaffected |
 
 ## 7. Out of scope (permanent boundaries)
 
 - **MCP tool `get_marathon_shape`** — viewer-only widget, AI doesn't need it.
 - **Morning report / prompt enrichment integration** — separate decision after widget validation.
 - **Distance picker beyond 10K / HM / Marathon** — 70.3 run-leg = HM mathematically, IM-run = Marathon (formulas identical, no point duplicating). 5K / Ultra — only if explicitly requested.
-- **Daniels' VDOT port + Hannes Christiansen penalty** — see §5 rationale. Our ML pipeline supersedes.
+- **Daniels' VDOT port + Hannes Christiansen penalty** — a deterministic finish-time forecast is a separate task, not planned.
 - **Per-discipline shape for bike / swim** — Runalyze does run only. See [`BIKE_READINESS_SPEC.md`](BIKE_READINESS_SPEC.md) for bike side.
 - **Historical MS chart >12 weeks** — `weeks` param hard-capped at 24.
-- **Race-day prediction mode** — widget shows "current form", not "where I'll be on race day". `predict_splits_with_ci(mode='race_day')` belongs on race-prep page.
+- **Race-day prediction mode** — widget shows "current form", not "where I'll be on race day".
 
 ## 8. Related
 
 - [Runalyze BasicEndurance.php](https://github.com/Runalyze/Runalyze/blob/master/inc/core/Calculation/BasicEndurance.php) — upstream source of `shape_pct`, `target_weekly_km`, `target_longjog_km` formulas.
 - [Marathon Shape help article](https://runalyze.com/help/article/marathon-shape) — UI screenshots, formal "not scientifically based" disclaimer, distance-adjusted target examples.
 - `data/marathon_shape.py` — pure formulas, no IO.
-- `api/routers/dashboard.py` — `/api/marathon-shape` endpoint + `_compute_predicted_times` Redis cache wrapper.
-- `data/ml/race_predict.py:predict_splits_with_ci` — ML pipeline for Phase 1.5 Predicted time/pace.
+- `api/routers/dashboard.py` — `/api/marathon-shape` endpoint.
 - `webapp/src/pages/DashboardLoadTab.tsx` — `MarathonShapeCard` + `MS_DISTANCE_FACTORS` table + UI renderer.
 - [`BIKE_READINESS_SPEC.md`](BIKE_READINESS_SPEC.md) — bike parallel widget.

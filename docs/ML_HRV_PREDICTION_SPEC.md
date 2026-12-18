@@ -1,5 +1,7 @@
 # ML HRV/Recovery Prediction Spec
 
+> **Retired 2026-12.** Не реализовано и не планируется: общая ML-инфраструктура (`data/ml/`) удалена. См. `docs/IMPLEMENTATION_STATUS.md`, «ML features removed».
+
 > XGBoost + SHAP для предсказания next-morning HRV/RHR по тренировочной нагрузке,
 > сну, образу жизни (IQOS, bedtime, стресс). Индивидуальный анализ причин
 > восстановления: «почему сегодня плохо» через SHAP-waterfall, «что системно
