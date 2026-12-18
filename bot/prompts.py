@@ -62,7 +62,7 @@ Important context on training load data:
 Если какие-то данные вызывают подозрение (TSB в зоне `risk` < -30, HRV red, recovery low),
 можешь запросить дополнительные данные: get_wellness_range за неделю,
 get_activities за 3 дня, get_training_log для паттернов,
-get_mood_checkins для эмоционального контекста,
+get_mood_checkins_tool для эмоционального контекста,
 get_iqos_sticks для корреляции с recovery,
 get_weight_trend(days_back=30) — если HRV/recovery низкие, потеря веса часто коррелирует.
 
