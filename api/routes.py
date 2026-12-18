@@ -6,6 +6,7 @@ from api.routers.auth import router as auth_router
 from api.routers.intervals import router as intervals_router
 from api.routers.system import router as system_router
 from api.routers.wellness import router as wellness_router
+from api.routers.widget import router as widget_router
 from api.routers.workouts import router as workouts_router
 
 router = APIRouter()
@@ -17,3 +18,4 @@ router.include_router(wellness_router)
 router.include_router(workouts_router)
 router.include_router(activities_router)
 router.include_router(intervals_router)
+router.include_router(widget_router)

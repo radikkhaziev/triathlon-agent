@@ -597,3 +597,11 @@ class TestRecomputeTodayRamp:
         await _seed_wellness_at(2, _WEEK_AGO, ctl=10.0)
         monkeypatch.setattr(metrics, "local_today", lambda: _TODAY)
         assert await metrics.recompute_today_ramp(1, ctl_today=55.0) is None
+
+    async def test_explicit_today_pins_reference_day(self, monkeypatch):
+        """An explicit `today` wins over `local_today()` — no midnight race with the loads."""
+        from data import metrics
+
+        await _seed_wellness_at(1, _WEEK_AGO, ctl=50.0)
+        monkeypatch.setattr(metrics, "local_today", lambda: _TODAY + timedelta(days=1))
+        assert await metrics.recompute_today_ramp(1, ctl_today=55.5, today=_TODAY) == pytest.approx(5.5)

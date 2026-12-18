@@ -26,6 +26,7 @@ dist/
 # Generated workout card HTML files
 static/exercises/*.html
 static/workouts/*.html
+static/widget/
 
 # Downloaded fonts (fetched at build time)
 static/fonts/
