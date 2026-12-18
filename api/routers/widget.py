@@ -1,8 +1,8 @@
 """Public `GET /widget.json` — aggregates of the owner for the iPhone widget.
 
 No auth: the widget cannot hold a key or a token. The response has only
-aggregates (load, volume, plan), never HRV, sleep or weight. The cache and the
-lock limit the database work to one build per `CACHE_TTL_SEC`.
+aggregates (load, volume, training strain, plan), never HRV, sleep or weight.
+The cache and the lock limit the database work to one build per `CACHE_TTL_SEC`.
 """
 
 import asyncio

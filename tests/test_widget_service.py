@@ -187,6 +187,11 @@ class TestStrainBlock:
         """451.46 is 451, the same as in `recap7d.tss`, not 451.5 and then 452."""
         assert strain_block({FRIDAY: 451.46}, FRIDAY, 46.5, 59.1)["week_tss"] == 451
 
+    def test_week_delta_is_rounded_once(self):
+        """180.54 is 181; with the previous week rounded to 271.0 first it would be 180."""
+        block = strain_block(_last_days(270.96, 0, 0, 0, 0, 0, 0, 451.5), FRIDAY, 46.5, 59.1)
+        assert block["week_delta"] == 181
+
     @pytest.mark.parametrize(
         ("ctl", "atl", "ratio", "status"),
         [
