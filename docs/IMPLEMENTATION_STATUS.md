@@ -473,9 +473,9 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 ---
 
-## Webhook dispatchers — 8/10 implemented
+## Webhook dispatchers — 10/10 implemented
 
-`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED save-only path). Skipped: `ACTIVITY_DELETED`.
+`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED save-only path), `ACTIVITY_DELETED` (2026-12-18, #519: our copy is deleted).
 
 ### Strava signature (`actor_rename_activity`)
 

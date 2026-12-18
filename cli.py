@@ -15,8 +15,9 @@ from data.db.dto import UserDTO
 from data.endurance_score_service import recompute_and_upsert as _recompute_endurance_score
 from data.garmin import importer as garmin_importer
 from data.garmin.parser import GarminExportParser
+from data.intervals.client import IntervalsAccessError, IntervalsSyncClient
 from data.ml.noise_classifier import classify_activity_row
-from tasks.actors.activities import actor_fetch_user_activities
+from tasks.actors.activities import actor_delete_activity, actor_fetch_user_activities
 from tasks.actors.wellness import actor_user_wellness
 from tasks.dto import local_today
 from tasks.tools import TelegramTool
@@ -195,6 +196,15 @@ def main() -> None:
     )
     p_cn.add_argument("--dry-run", action="store_true", help="Count without writing")
 
+    p_pda = sub.add_parser(
+        "prune-deleted-activities",
+        help="List activities that the athlete deleted in Intervals.icu but we still keep (issue #519). "
+        "Dry run by default, --apply deletes them.",
+    )
+    p_pda.add_argument("--user-id", type=int, default=None, help="Specific user; default: all active athletes")
+    p_pda.add_argument("--days", type=int, default=90, help="Window in days (default: 90)")
+    p_pda.add_argument("--apply", action="store_true", help="Delete the listed activities")
+
     args = parser.parse_args()
 
     if args.command == "shell":
@@ -229,6 +239,8 @@ def main() -> None:
         _classify_noise(user_id=args.user_id, since_days=args.since_days, dry_run=args.dry_run)
     elif args.command == "recalc-sport-load":
         _recalc_sport_load(user_id=args.user_id, days=args.days, dry_run=args.dry_run)
+    elif args.command == "prune-deleted-activities":
+        _prune_deleted_activities(user_id=args.user_id, days=args.days, apply=args.apply)
 
 
 def _resolve_user(user_id: int) -> UserDTO:
@@ -335,6 +347,49 @@ def _sync_activities(user_id: int, period: str | None, force: bool = False) -> N
         )
 
     print(f"Queued: {len(days)} days (activities, {delay_per_day_ms // 1000}s apart)")
+
+
+def _prune_deleted_activities(*, user_id: int | None, days: int, apply: bool) -> None:
+    """Find activities missing from the Intervals.icu list and, with ``apply``, delete them.
+
+    One API request per athlete; the actor confirms each deletion with one more.
+    Deletions are queued 5 s apart, so two of them on the same day do not refill
+    the training log at once.
+    """
+    end = local_today()
+    start = end - timedelta(days=days)
+    users = [_resolve_user(user_id)] if user_id is not None else User.get_active_athletes()
+
+    total = 0
+    for u in users:
+        user = UserDTO.model_validate(u)
+        # DB first: an activity uploaded in between is then only in the API list.
+        with get_sync_session() as session:
+            ours = Activity.get_windowed(user.id, as_of=end, days=days, session=session)
+        if not ours:
+            continue
+        try:
+            with IntervalsSyncClient.for_user(user) as client:
+                remote_ids = {a.id for a in client.get_activities(oldest=start, newest=end)}
+        except IntervalsAccessError as e:
+            print(f"user {user.id}: skipped, no access to Intervals.icu ({e})")
+            continue
+        if not remote_ids:
+            print(f"user {user.id}: skipped, Intervals.icu returned no activities and we have {len(ours)}")
+            continue
+
+        gone = [a for a in ours if a.id not in remote_ids]
+        print(f"user {user.id}: {len(ours)} stored, {len(gone)} deleted in Intervals.icu")
+        for a in gone:
+            print(f"  {a.start_date_local} {a.type} {a.source} load={a.icu_training_load} {a.id}")
+            if apply:
+                actor_delete_activity.send_with_options(kwargs={"user": user, "activity_id": a.id}, delay=total * 5_000)
+            total += 1
+
+    if apply:
+        print(f"Queued {total} deletions. When they finish, run: recalc-sport-load --days {days + 1}")
+    else:
+        print(f"Dry run: {total} to delete, use --apply")
 
 
 def _sync_training_log(user_id: int, period: str | None) -> None:

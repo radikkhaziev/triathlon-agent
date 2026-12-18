@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from data.db import Activity, get_sync_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
 
@@ -291,6 +292,10 @@ class TestActorFetchActivityDetails:
         (plus an explicit session kwarg — the actor manages the session itself
         so it can ``session.get(Activity, ...)`` after the upsert)."""
         from tasks.actors.activities import actor_update_activity_details
+
+        with get_sync_session() as session:
+            session.add(Activity(id="i12345", user_id=1, start_date_local="2026-04-01", type="Run"))
+            session.commit()
 
         user = _user()
         detail_data = {"max_heartrate": 175, "icu_average_watts": 220}
@@ -624,19 +629,13 @@ class TestActorDownloadFitFile:
         with (
             patch("tasks.actors.activities.get_sync_session", return_value=mock_session),
             patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
-            patch("tasks.actors.activities.Path") as mock_path_cls,
+            patch("tasks.actors.activities._FIT_DIR", tmp_path / "fit-files"),
         ):
-            # Make Path("static/fit-files") return a tmp path
-            fit_dir = MagicMock()
-            fit_file = MagicMock()
-            mock_path_cls.return_value = fit_dir
-            fit_dir.__truediv__ = MagicMock(return_value=fit_file)
-            fit_file.__str__ = MagicMock(return_value="static/fit-files/i12345.fit")
-
             _actor_download_fit_file(user.model_dump(), activity_id="i12345")
 
-        fit_file.write_bytes.assert_called_once_with(b"FIT_DATA_BYTES")
-        assert activity.fit_file_path == "static/fit-files/i12345.fit"
+        fit_file = tmp_path / "fit-files" / "i12345.fit"
+        assert fit_file.read_bytes() == b"FIT_DATA_BYTES"
+        assert activity.fit_file_path == str(fit_file)
         mock_session.commit.assert_called_once()
 
     @pytest.mark.parametrize("activity_type", ["Ride", "Run"])
