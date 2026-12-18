@@ -3,7 +3,8 @@
 import asyncio
 import json
 import zoneinfo
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from api.routers import widget as widget_router
+from api.routers.dashboard import training_strain
 from api.routes import router as api_router
 from config import settings
 from data import widget_service
@@ -129,6 +131,15 @@ class TestPayload:
                     {"sport": "run", "seconds": 4859, "km": 12.5, "tss": 88},
                 ],
             },
+            "strain": {
+                "zone": "calm",
+                "gauge": {"source": "monotony", "value": 0.76, "lo": 1.5, "hi": 2.0, "max": 2.5},
+                "week_tss": 451,
+                "week_delta": -49,  # 500 TSS on 2026-12-11
+                "monotony": 0.76,
+                "acwr": 1.27,
+                "acwr_status": "sweet",
+            },
             "plan": PLAN,
         }
 
@@ -143,6 +154,7 @@ class TestPayload:
         payload = await build_widget_payload(1, NOW)
 
         assert payload["plan"] is None
+        assert payload["strain"] is None
         assert payload["week"]["tss_per_day"] is None
         assert payload["sports"] == {"swim": None, "ride": None, "run": 18.6}
         assert payload["recap7d"] == {"seconds": 0, "tss": 0, "ramp": None, "sports": []}
@@ -228,6 +240,32 @@ class TestPayload:
             row.user_id = 2
         await _seed(*foreign)
         assert await build_widget_payload(1, NOW) == before
+
+    async def test_strain_matches_the_webapp_card(self):
+        """Same zone, bands and volume as `/api/training-strain` on a long history."""
+        activities = []
+        for i in range(100):
+            activity = _activity(f"a{i}", 18, "Run" if i % 2 else "Other", 3600, 30.0 + (i * 37) % 90)
+            activity.start_date_local = (NOW.date() - timedelta(days=i + i // 5)).isoformat()
+            activities.append(activity)
+        await _seed(_wellness(17, ctl=46.0, atl=57.7), *activities)
+
+        payload = await build_widget_payload(1, NOW)
+        with patch("api.routers.dashboard.local_today", return_value=NOW.date()):
+            card = (await training_strain(period="1m", user=SimpleNamespace(id=1, role="owner")))["current"]
+
+        strain = payload["strain"]
+        assert card["bands"]["source"] == "percentile"
+        assert strain["gauge"]["source"] == "strain"
+        assert strain["zone"] == card["zone"]
+        assert strain["monotony"] == card["monotony"]
+        assert (strain["gauge"]["value"], strain["gauge"]["lo"], strain["gauge"]["hi"]) == (
+            card["strain"],
+            card["bands"]["calm_max"],
+            card["bands"]["hard_min"],
+        )
+        assert strain["week_tss"] == round(card["weekly_load"]) == payload["recap7d"]["tss"]
+        assert strain["week_delta"] == round(card["weekly_load_delta"])
 
     async def test_other_sport_is_in_the_totals_only(self):
         await _seed(_wellness(17, ctl=46.0, atl=57.7), _activity("gym", 17, "Other", 1800, 20))

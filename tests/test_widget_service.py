@@ -4,13 +4,21 @@ The reference numbers come from the agreed contract: real data of 2026-12-18.
 """
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
 
 from data import widget_service
-from data.widget_service import add_today_load, forecast_loads, pick_sunday, plan_target, read_plan, tss_per_day
+from data.widget_service import (
+    add_today_load,
+    forecast_loads,
+    pick_sunday,
+    plan_target,
+    read_plan,
+    strain_block,
+    tss_per_day,
+)
 
 pytestmark = pytest.mark.real_db  # no DB access — opt out of per-test truncate
 
@@ -133,3 +141,67 @@ class TestPlan:
     )
     def test_no_usable_row(self, plan):
         assert plan_target(plan, SUNDAY) is None
+
+
+def _last_days(*tss: float) -> dict[date, float]:
+    """Daily TSS that ends on FRIDAY, oldest first."""
+    return {FRIDAY - timedelta(days=i): float(value) for i, value in enumerate(reversed(tss))}
+
+
+class TestStrainBlock:
+    @pytest.mark.parametrize(
+        ("tss", "zone", "monotony"),
+        [
+            ((0, 40, 0, 255, 88, 0, 68), "calm", 0.76),
+            ((100, 50, 100, 50, 100, 50, 0), "building", 1.84),
+            ((60, 60, 60, 60, 60, 60, 60), "overload", 2.5),  # flat load: the cap
+        ],
+    )
+    def test_short_history_uses_monotony(self, tss, zone, monotony):
+        block = strain_block(_last_days(*tss), FRIDAY, 46.5, 59.1)
+        assert block["zone"] == zone
+        assert block["monotony"] == monotony
+        assert block["gauge"] == {"source": "monotony", "value": monotony, "lo": 1.5, "hi": 2.0, "max": 2.5}
+
+    @pytest.mark.parametrize(("scale", "zone"), [(0.3, "calm"), (3.0, "overload")])
+    def test_long_history_uses_personal_percentiles(self, scale, zone):
+        week = (0, 60, 80, 0, 70, 120, 90)
+        # 20 weeks of different volume, then the current week.
+        history = [value * (0.6 + 0.1 * (n % 5)) for n in range(20) for value in week]
+        block = strain_block(_last_days(*history, *(v * scale for v in week)), FRIDAY, 46.5, 59.1)
+        gauge = block["gauge"]
+
+        assert block["zone"] == zone
+        assert gauge["source"] == "strain"
+        assert 0 < gauge["lo"] < gauge["hi"] < gauge["max"]
+        assert gauge["max"] == pytest.approx(max(gauge["hi"] * 1.25, gauge["value"] * 1.1), abs=0.1)
+        assert (gauge["value"] < gauge["lo"]) == (zone == "calm")
+        assert (gauge["value"] >= gauge["hi"]) == (zone == "overload")
+
+    @pytest.mark.parametrize(("previous", "delta"), [(271, 180), (0, 451), (500, -49)])
+    def test_week_delta_is_signed(self, previous, delta):
+        block = strain_block(_last_days(previous, 0, 0, 0, 0, 0, 0, 451), FRIDAY, 46.5, 59.1)
+        assert (block["week_tss"], block["week_delta"]) == (451, delta)
+
+    def test_week_tss_is_rounded_once(self):
+        """451.46 is 451, the same as in `recap7d.tss`, not 451.5 and then 452."""
+        assert strain_block({FRIDAY: 451.46}, FRIDAY, 46.5, 59.1)["week_tss"] == 451
+
+    @pytest.mark.parametrize(
+        ("ctl", "atl", "ratio", "status"),
+        [
+            (46.5, 59.1, 1.27, "sweet"),
+            (100.0, 79.0, 0.79, "low"),
+            (100.0, 130.4, 1.3, "caution"),  # the status comes from the unrounded ratio
+            (100.0, 150.0, 1.5, "danger"),
+            (0.0, 5.0, None, None),
+        ],
+    )
+    def test_acwr(self, ctl, atl, ratio, status):
+        block = strain_block(_last_days(50), FRIDAY, ctl, atl)
+        assert (block["acwr"], block["acwr_status"]) == (ratio, status)
+        assert block["zone"] is not None
+
+    @pytest.mark.parametrize("daily_tss", [{}, {FRIDAY - timedelta(days=7): 100.0}])
+    def test_no_load_this_week(self, daily_tss):
+        assert strain_block(daily_tss, FRIDAY, 46.5, 59.1) is None
