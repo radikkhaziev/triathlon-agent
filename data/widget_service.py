@@ -166,7 +166,7 @@ def strain_block(daily_tss: dict[date, float], today: date, ctl: float, atl: flo
         daily_tss_by_date=daily_tss,
         atl=atl,
         ctl=ctl,
-        trend_start=today,
+        trend_start=today - timedelta(days=ACUTE_WINDOW_DAYS),
         history_start=today - timedelta(days=STRAIN_HISTORY_DAYS - 1),
     )
     if result.insufficient_data:
@@ -190,13 +190,14 @@ def strain_block(daily_tss: dict[date, float], today: date, ctl: float, atl: flo
             "max": MONOTONY_CAP,
         }
 
-    # The trend point is not rounded: rounding twice could differ from `recap7d.tss`.
-    week_tss = result.trend[-1].weekly_load
+    # The trend runs from a week ago to today and is not rounded, unlike the totals
+    # of `result`: rounding twice could shift the integers by one.
+    week_tss, previous_tss = result.trend[-1].weekly_load, result.trend[0].weekly_load
     return {
         "zone": result.zone_id,
         "gauge": gauge,
         "week_tss": round(week_tss),
-        "week_delta": round(week_tss - result.weekly_load_prev),
+        "week_delta": round(week_tss - previous_tss),
         "monotony": result.monotony,
         "acwr": result.acwr,
         # From the unrounded ratio: 1.304 is `caution`, although it is shown as 1.3.
