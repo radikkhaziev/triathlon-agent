@@ -97,7 +97,7 @@ R(t+1) = R(t) + (100 - R(t)) * (1 - exp(-1/τ)) - k * ESS(t)
 - RMSSD declining trend → flag `rmssd_declining` (предупреждение, без изменения score)
 - RMSSD status = red → recommendation override на `skip` (всегда, поверх category)
 
-> Late-sleep modifier (>23:00 → −10) упоминается в docstring `data/metrics.py:_compute_recovery_score` как design intent, но в текущей реализации не применяется (функция даже не принимает `sleep_start`). Если вернётся — потребует `wellness.sleep_start` сигнала, которого сейчас нет в DTO.
+> Late-sleep modifier (>23:00 → −10) упоминается в docstring `data/metrics.py:combined_recovery_score` как design intent, но в текущей реализации не применяется (функция даже не принимает `sleep_start`). Если вернётся — потребует `wellness.sleep_start` сигнала, которого сейчас нет в DTO.
 
 **Категории восстановления:**
 
@@ -120,7 +120,7 @@ Intervals.icu API не предоставляет per-sport CTL. Рассчит�
 
 ### Trend Analysis
 
-Линейная регрессия на скользящем окне RMSSD-значений. `calculate_trend` возвращает r² всегда; r² ≥ 0.3 — рекомендованный порог значимости при отображении (ниже — данные шумные, тренд не интерпретируется). Гейт в коде не enforced — фильтрация на стороне consumer'а (`data/dto.py:21` фиксирует guidance).
+Линейная регрессия на скользящем окне RMSSD-значений. `calculate_trend` возвращает r² всегда; r² ≥ 0.3 — рекомендованный порог значимости при отображении (ниже — данные шумные, тренд не интерпретируется). Гейт в коде не enforced — фильтрация на стороне consumer'а (guidance — в комментарии `TrendResultDTO.r_squared`, `data/dto.py`).
 
 Направления: `rising_fast` / `rising` / `stable` / `declining` / `declining_fast`.
 
@@ -213,7 +213,7 @@ DFA a1 рассчитывается в скользящем окне (2 мину
 
 Конкретная decision matrix Recovery × TSB → max-zone + длительность — это архитектурное решение модуля адаптации, не теория HRV. Каноническое место: `docs/ADAPTIVE_TRAINING_PLAN_SPEC.md` §«Правила адаптации». Здесь фиксируем только базовые инварианты:
 
-- `RMSSD = red` → recommendation = `skip` всегда (`data/metrics.py:547-549`)
+- `RMSSD = red` → recommendation = `skip` всегда (`data/metrics.py:combined_recovery_score`)
 - `category in (excellent, good)` → `zone2_ok`
 - `category = moderate` → `zone1_long`
 - `category = low` → `zone1_short`

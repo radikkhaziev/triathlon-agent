@@ -242,7 +242,7 @@ class TestPayload:
         assert await build_widget_payload(1, NOW) == before
 
     async def test_strain_matches_the_webapp_card(self):
-        """Same zone, bands and volume as `/api/training-strain` on a long history."""
+        """Same zone, bands, volume and ACWR as `/api/training-strain` on a long history."""
         activities = []
         for i in range(100):
             activity = _activity(f"a{i}", 18, "Run" if i % 2 else "Other", 3600, 30.0 + (i * 37) % 90)
@@ -259,6 +259,7 @@ class TestPayload:
         assert strain["gauge"]["source"] == "strain"
         assert strain["zone"] == card["zone"]
         assert strain["monotony"] == card["monotony"]
+        assert (strain["acwr"], strain["acwr_status"]) == (card["acwr"], card["acwr_status"])
         assert (strain["gauge"]["value"], strain["gauge"]["lo"], strain["gauge"]["hi"]) == (
             card["strain"],
             card["bands"]["calm_max"],

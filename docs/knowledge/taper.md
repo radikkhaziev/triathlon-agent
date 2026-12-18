@@ -1,6 +1,6 @@
 # Taper (Подводка к гонке) — Theory & Methodology
 
-> Как снижать нагрузку перед целевой гонкой, чтобы рассеять усталость, не растеряв фитнес. База для будущего `taper_planner` (см. `docs/TAPER_PLANNER_SPEC.md`) и для race-plan промптов.
+> Как снижать нагрузку перед целевой гонкой, чтобы рассеять усталость, не растеряв фитнес. Методбаза taper planner'а (`docs/TAPER_PLANNER_SPEC.md`).
 
 ---
 
@@ -91,13 +91,13 @@ p(t) = k₁·CTL(t) − k₂·ATL(t),   k₁ = 1,  k₂ ≈ 2
 
 ## Применение в проекте (текущее состояние)
 
-Taper planner — Phases 1+2+4 shipped (см. `docs/TAPER_PLANNER_SPEC.md` для статуса/деталей):
+Taper planner — все фазы (1–5) в проде (см. `docs/TAPER_PLANNER_SPEC.md` для статуса/деталей):
 
 - **Детерминированный core** — `data/metrics.py:build_taper_plan` считает посуточные TSS-таргеты + проекцию формы на день гонки по EWMA-рекурсии из этой доки (grid-search по длине/τ_taper). `confidence="early"` >21д до гонки скрывает таргеты/проекцию.
 - **MCP tool** — `get_taper_plan(goal_id?, race_date?, race_distance_class?)` (`mcp_server/tools/taper.py`) + **`GET /api/taper-plan`** — оба через общий resolver `data/taper_service.py:get_taper_plan_for_user`.
 - **Webapp** — stepped budget line / window tint / RACE-флаг + race-day TSB landing-dot на LoadDetail TSS-чарте.
 - **Прочее, что было раньше:** система **блокирует** ramp-test в окне ≤14 дней до гонки (`tasks/utils.py`, `PEAK_TAPER_DAYS=14`); Mode 2 race-projection грубо допускает `ATL ≈ 0.95·CTL` на день гонки.
-- **Остаётся (опционально):** Phase 3/5 — taper-блок внутри race-plan + строка в утреннем отчёте.
+- **Race-plan и утренний отчёт** — детерминированный блок `taper` в `race_plans` JSONB (`data/race_plan_service.py:build_race_plan`) и строка с TSS-таргетом дня (`tasks/actors/reports.py:_taper_report_line`).
 - **Потребление этой доки:** методбаза за `build_taper_plan` (пять рычагов, длительность по событию) + reference для разработчиков. В промпты knowledge-доки пока не инжектятся.
 
 ---
