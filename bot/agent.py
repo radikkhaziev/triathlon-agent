@@ -183,7 +183,7 @@ class ClaudeAgent:
         """
         mcp = MCPClient(token=mcp_token)
         # Two-segment cache: static prompt stays hot across users/days, per-user
-        # athlete block invalidates only on profile/goal/fact updates.
+        # athlete block invalidates only on profile/goal/fact/activity updates.
         # See USER_CONTEXT_SPEC §6 for the prefix-hash rationale.
         static_prompt = get_static_system_prompt()
         athlete_block = await render_athlete_block(user_id=user_id, language=language)

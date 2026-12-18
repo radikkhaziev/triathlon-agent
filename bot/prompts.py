@@ -1,7 +1,8 @@
 import asyncio
 import logging
+from datetime import timedelta
 
-from data.db import AthleteGoal, AthleteSettings
+from data.db import Activity, AthleteGoal, AthleteSettings
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
 from data.sport_map import RAMP_PRIORITY
@@ -422,7 +423,7 @@ Athlete profile:
 
 ## Zones
 {zones_block}
-{facts_block}{personal_patterns_block}
+{recent_activities_block}{facts_block}{personal_patterns_block}
 Respond in {response_language}."""
 
 
@@ -618,6 +619,43 @@ def _facts_block(facts: list, language: str) -> str:
     return "\n".join(lines)
 
 
+# Today plus the two days before it.
+_RECENT_ACTIVITY_DAYS = 3
+
+
+def _recent_activities_block(activities: list[Activity] | None, language: str) -> str:
+    """Render completed activities for the last ``_RECENT_ACTIVITY_DAYS`` days.
+
+    Always in the prompt, so seeing today's session does not depend on the
+    model deciding to call ``get_activities`` (issue #487). ``None`` means the
+    fetch failed: render nothing, a DB error must not read as rest days.
+    """
+    if activities is None:
+        return ""
+    en = language == "en"
+    n = _RECENT_ACTIVITY_DAYS
+    lines = [
+        (
+            f"## Completed activities, last {n} days incl. today"
+            if en
+            else f"## Выполненные тренировки за {n} дня, включая сегодня"
+        )
+    ]
+    if not activities:
+        # "Not synced", not "no training": Strava-source activities are never stored.
+        lines.append("- none synced" if en else "- нет синхронизированных")
+    for a in activities:
+        parts = []
+        if a.moving_time:
+            parts.append(f"{a.moving_time // 60} {'min' if en else 'мин'}")
+        if a.icu_training_load is not None:
+            parts.append(f"load {a.icu_training_load:.0f}")
+        if a.average_hr:
+            parts.append(f"HR {a.average_hr:.0f}")
+        lines.append(f"- {a.start_date_local} {a.type or 'Other'}" + (f": {', '.join(parts)}" if parts else ""))
+    return "\n".join(lines)
+
+
 async def _safe_compute_personal_patterns(user_id: int) -> dict:
     """Patterns are nice-to-have — never let an aggregation error break the prompt.
 
@@ -710,12 +748,14 @@ async def render_athlete_block(
     *,
     include_facts: bool = True,
 ) -> str:
-    """Build the per-user tail: today + thresholds + zones + facts + language.
+    """Build the per-user tail: today + thresholds + zones + recent activities +
+    facts + language.
 
     This is the second of two cache segments — it invalidates whenever the
-    athlete's profile, goal, zones, or facts change. Morning/evening report
-    actors can reuse it with ``include_facts=False`` when a fact-aware tail
-    is not wanted (facts are conversational context, not analysis input).
+    athlete's profile, goal, zones, recent activities, or facts change.
+    Morning/evening report actors can reuse it with ``include_facts=False``
+    when a fact-aware tail is not wanted (facts are conversational context,
+    not analysis input).
     """
     from data.db import UserFact  # local import — avoids circular on boot
 
@@ -731,6 +771,7 @@ async def render_athlete_block(
         AthleteGoal.get_goals_for_prompt(user_id, today_date),
         AthleteSettings.get_all(user_id),
         _safe_compute_personal_patterns(user_id),
+        Activity.get_range(user_id, today_date - timedelta(days=_RECENT_ACTIVITY_DAYS - 1), today_date),
     ]
     if include_facts:
         coros.append(UserFact.list_active(user_id=user_id))
@@ -746,7 +787,8 @@ async def render_athlete_block(
     goals = _fallback(fetched[1], [], "goals")
     all_settings = _fallback(fetched[2], [], "settings_by_sport")
     patterns = _fallback(fetched[3], {"entries_total": 0, "entries_complete": 0}, "patterns")
-    facts = _fallback(fetched[4], [], "facts") if include_facts else []
+    recent_activities, _ = _fallback(fetched[4], (None, None), "recent_activities")
+    facts = _fallback(fetched[5], [], "facts") if include_facts else []
 
     settings_by_sport = {s.sport: s for s in all_settings}
 
@@ -754,6 +796,9 @@ async def render_athlete_block(
     if include_facts:
         block = _facts_block(facts, language)
         facts_section = f"\n{block}\n" if block else ""
+
+    recent_block = _recent_activities_block(recent_activities, language)
+    recent_section = f"\n{recent_block}\n" if recent_block else ""
 
     patterns_block = _render_personal_patterns(patterns, language)
     patterns_section = f"\n{patterns_block}\n" if patterns_block else ""
@@ -768,6 +813,7 @@ async def render_athlete_block(
         ftp=t.ftp or "—",
         css=t.css or "—",
         zones_block=_zones_block(settings_by_sport, t, sports=t.sports),
+        recent_activities_block=recent_section,
         facts_block=facts_section,
         personal_patterns_block=patterns_section,
         response_language=_lang_name(language),
