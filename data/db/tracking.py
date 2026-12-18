@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .common import Base
-from .decorator import with_session
+from .decorator import dual, with_session
 
 
 class MoodCheckin(Base):
@@ -115,8 +115,8 @@ class ApiUsageDaily(Base):
     # --- CRUD ---
 
     @classmethod
-    @with_session
-    async def increment(
+    @dual
+    def increment(
         cls,
         user_id: int,
         input_tokens: int,
@@ -124,10 +124,17 @@ class ApiUsageDaily(Base):
         cache_read_tokens: int = 0,
         cache_creation_tokens: int = 0,
         *,
-        session: AsyncSession,
+        count_request: bool = True,
+        session: Session,
     ) -> ApiUsageDaily:
-        """Atomic upsert: increment daily token counters."""
+        """Atomic upsert: increment daily token counters.
+
+        ``count_request=False`` adds tokens without bumping ``request_count``:
+        the count is the chat-message count (daily limit, donate nudge, fact
+        metrics), so scheduled reports must not consume it.
+        """
         dt = str(_dt.date.today())
+        requests = 1 if count_request else 0
         stmt = (
             insert(cls)
             .values(
@@ -137,7 +144,7 @@ class ApiUsageDaily(Base):
                 output_tokens=output_tokens,
                 cache_read_tokens=cache_read_tokens,
                 cache_creation_tokens=cache_creation_tokens,
-                request_count=1,
+                request_count=requests,
             )
             .on_conflict_do_update(
                 constraint="uq_api_usage_daily_user_date",
@@ -146,14 +153,14 @@ class ApiUsageDaily(Base):
                     "output_tokens": cls.output_tokens + output_tokens,
                     "cache_read_tokens": cls.cache_read_tokens + cache_read_tokens,
                     "cache_creation_tokens": cls.cache_creation_tokens + cache_creation_tokens,
-                    "request_count": cls.request_count + 1,
+                    "request_count": cls.request_count + requests,
                     "updated_at": datetime.now(timezone.utc),
                 },
             )
             .returning(cls)
         )
-        row = (await session.execute(stmt)).scalars().one()
-        await session.commit()
+        row = session.execute(stmt).scalars().one()
+        session.commit()
         return row
 
     @classmethod

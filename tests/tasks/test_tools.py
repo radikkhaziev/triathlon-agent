@@ -365,6 +365,13 @@ class TestMCPToolCallMcp:
 class TestMCPToolGenerateMorningReport:
     """MCPTool.generate_morning_report_via_mcp runs Claude API + MCP tool loop."""
 
+    @pytest.fixture(autouse=True)
+    def _usage(self):
+        """Report loops store token usage — keep the DB out of these tests."""
+        with patch("tasks.tools.ApiUsageDaily") as mock_usage:
+            self.mock_usage = mock_usage
+            yield
+
     def _make_tool(self):
         from tasks.tools import MCPTool
 
@@ -413,6 +420,89 @@ class TestMCPToolGenerateMorningReport:
         assert kwargs["max_tokens"] == 8192
         assert "thinking" not in kwargs
 
+    def test_report_loop_caches_prefix_and_tail(self):
+        """System prompt carries an explicit breakpoint; the top-level one follows the tail."""
+        tool = self._make_tool()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = self._make_text_response("Report.")
+
+        with patch("tasks.tools.anthropic.Anthropic", return_value=mock_client):
+            tool.generate_morning_report_via_mcp("2026-04-03")
+
+        kwargs = mock_client.messages.create.call_args.kwargs
+        assert kwargs["cache_control"] == {"type": "ephemeral"}
+        assert len(kwargs["system"]) == 1
+        assert kwargs["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+    def test_report_usage_summed_and_stored_without_request_count(self):
+        """Tokens of every loop iteration are stored once, not counted as a chat request."""
+        from tasks.tools import MCPTool
+
+        tool = MCPTool(mcp_url="http://localhost:8000/mcp", token="secret", user_id=7)
+        tool._session_id = "test-session"
+        first = self._make_tool_use_response("get_recovery", "tu_001", {"date": "2026-04-03"})
+        first.usage = MagicMock(
+            input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=3000
+        )
+        second = self._make_text_response("Report.")
+        second.usage = MagicMock(
+            input_tokens=50, output_tokens=400, cache_read_input_tokens=3000, cache_creation_input_tokens=200
+        )
+        mock_client = MagicMock()
+        mock_client.messages.create.side_effect = [first, second]
+
+        with (
+            patch("tasks.tools.anthropic.Anthropic", return_value=mock_client),
+            patch.object(MCPTool, "_call_mcp", return_value={"score": 80}),
+        ):
+            result = tool.generate_morning_report_via_mcp("2026-04-03")
+
+        assert result == "Report."
+        self.mock_usage.increment.assert_called_once_with(
+            user_id=7,
+            count_request=False,
+            input_tokens=150,
+            output_tokens=420,
+            cache_read_tokens=3000,
+            cache_creation_tokens=3200,
+        )
+
+    def test_report_usage_stored_when_loop_fails_midway(self):
+        """Tokens already spent are stored even if a later Claude call raises."""
+        from tasks.tools import MCPTool
+
+        tool = self._make_tool()
+        first = self._make_tool_use_response("get_recovery", "tu_001", {"date": "2026-04-03"})
+        first.usage = MagicMock(
+            input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=3000
+        )
+        mock_client = MagicMock()
+        mock_client.messages.create.side_effect = [first, RuntimeError("API failure")]
+
+        with (
+            patch("tasks.tools.anthropic.Anthropic", return_value=mock_client),
+            patch.object(MCPTool, "_call_mcp", return_value={"score": 80}),
+        ):
+            assert tool.generate_morning_report_via_mcp("2026-04-03") is None
+
+        self.mock_usage.increment.assert_called_once_with(
+            user_id=1,
+            count_request=False,
+            input_tokens=100,
+            output_tokens=20,
+            cache_read_tokens=0,
+            cache_creation_tokens=3000,
+        )
+
+    def test_report_survives_usage_store_failure(self):
+        tool = self._make_tool()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = self._make_text_response("Report.")
+        self.mock_usage.increment.side_effect = RuntimeError("DB down")
+
+        with patch("tasks.tools.anthropic.Anthropic", return_value=mock_client):
+            assert tool.generate_morning_report_via_mcp("2026-04-03") == "Report."
+
     def test_weekly_report_request_shape(self):
         """Weekly loop sends ``WEEKLY_MODEL`` (the migrated model) and the doubled budget."""
         from tasks.tools import MCPTool
@@ -431,6 +521,7 @@ class TestMCPToolGenerateMorningReport:
         kwargs = mock_client.messages.create.call_args.kwargs
         assert kwargs["model"] == MCPTool.WEEKLY_MODEL == "claude-sonnet-5-5"
         assert kwargs["max_tokens"] == 8192
+        assert kwargs["cache_control"] == {"type": "ephemeral"}
         assert "thinking" not in kwargs
 
     def test_returns_none_on_empty_text(self):

@@ -20,6 +20,23 @@ class TestApiUsageDaily:
         assert row.output_tokens == 130
         assert row.request_count == 2
 
+    async def test_increment_without_request_count(self, _test_db):
+        """Scheduled reports add tokens but must not consume the chat-message count."""
+        await ApiUsageDaily.increment(user_id=1, input_tokens=100, output_tokens=50)
+        row = await ApiUsageDaily.increment(user_id=1, input_tokens=200, output_tokens=80, count_request=False)
+        assert row.input_tokens == 300
+        assert row.request_count == 1
+
+    async def test_increment_without_request_count_new_row(self, _test_db):
+        row = await ApiUsageDaily.increment(user_id=1, input_tokens=200, output_tokens=80, count_request=False)
+        assert row.request_count == 0
+
+    def test_increment_sync_path(self, _test_db):
+        """Report actors call it without an event loop — the sync branch of ``@dual``."""
+        row = ApiUsageDaily.increment(user_id=1, input_tokens=10, output_tokens=5, count_request=False)
+        assert row.input_tokens == 10
+        assert row.request_count == 0
+
     async def test_increment_with_cache_tokens(self, _test_db):
         row = await ApiUsageDaily.increment(
             user_id=1, input_tokens=100, output_tokens=50, cache_read_tokens=500, cache_creation_tokens=200

@@ -25,3 +25,13 @@ def test_morning_prompt_tools_are_whitelisted():
         f"SYSTEM_PROMPT_V2 mentions tools not in MORNING_TOOL_NAMES: "
         f"{sorted(missing)}. Add them to MORNING_TOOLS or remove from the prompt."
     )
+
+
+async def test_morning_tools_exist_on_mcp_server():
+    """MORNING_TOOLS is a hand-written copy — every name must be a registered MCP tool."""
+    import mcp_server.server  # noqa: F401  (registers the tools)
+    from mcp_server.app import mcp
+
+    registered = {t.name for t in await mcp.list_tools()}
+    missing = MORNING_TOOL_NAMES - registered
+    assert not missing, f"MORNING_TOOLS names not registered on the MCP server: {sorted(missing)}"

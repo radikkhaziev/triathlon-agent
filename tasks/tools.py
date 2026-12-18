@@ -16,7 +16,7 @@ import httpx
 
 from bot.prompts import get_system_prompt_v2
 from config import CLAUDE_MODEL, settings
-from data.db import User
+from data.db import ApiUsageDaily, User
 from tasks.dto import DateDTO
 
 logger = logging.getLogger(__name__)
@@ -212,7 +212,7 @@ MORNING_TOOLS = [
         },
     },
     {
-        "name": "get_mood_checkins",
+        "name": "get_mood_checkins_tool",
         "description": (
             "Get mood check-ins for a date range. " "Returns energy, mood, anxiety, social ratings (1-5) and notes."
         ),
@@ -747,6 +747,75 @@ class MCPTool:
                 return {"text": block["text"]}
         return {}
 
+    def _run_report_loop(
+        self,
+        client: anthropic.Anthropic,
+        model: str,
+        system: str,
+        messages: list[dict],
+        tools: list[dict],
+        max_iterations: int,
+        label: str,
+    ) -> anthropic.types.Message:
+        """Run the Claude + MCP tool loop of a scheduled report; return the last response.
+
+        Two cache breakpoints: an explicit one on the system prompt (covers tools +
+        system) and the automatic top-level one that follows the growing tail, so
+        each iteration re-reads the earlier ones at the cache-read price.
+        """
+        cached_system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        calls = 0
+        try:
+            for _ in range(max_iterations):
+                response = client.messages.create(
+                    model=model,
+                    max_tokens=8192,
+                    system=cached_system,
+                    messages=messages,
+                    tools=tools,
+                    cache_control={"type": "ephemeral"},
+                )
+                calls += 1
+                usage["input_tokens"] += response.usage.input_tokens or 0
+                usage["output_tokens"] += response.usage.output_tokens or 0
+                usage["cache_read_tokens"] += getattr(response.usage, "cache_read_input_tokens", 0) or 0
+                usage["cache_creation_tokens"] += getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+
+                if response.stop_reason != "tool_use":
+                    break
+
+                tool_results = []
+                for block in response.content:
+                    if block.type == "tool_use":
+                        result = self._call_mcp(block.name, block.input)
+                        tool_results.append(
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": block.id,
+                                "content": json.dumps(result, default=str),
+                            }
+                        )
+
+                messages.append({"role": "assistant", "content": response.content})
+                messages.append({"role": "user", "content": tool_results})
+        finally:
+            self._record_report_usage(label, calls, usage)
+
+        if response.stop_reason != "end_turn":
+            logger.warning("%s report loop ended with stop_reason=%s", label, response.stop_reason)
+        return response
+
+    def _record_report_usage(self, label: str, calls: int, usage: dict) -> None:
+        """Log and store the tokens a report spent. Never fails the report."""
+        if not calls:
+            return
+        logger.info("%s report usage for user %s: calls=%d %s", label, self.user_id, calls, usage)
+        try:
+            ApiUsageDaily.increment(user_id=self.user_id, count_request=False, **usage)
+        except Exception:
+            logger.exception("Failed to record %s report usage for user %s", label, self.user_id)
+
     def generate_morning_report_via_mcp(self, dt: date | DateDTO | str, extra_context: str = "") -> str | None:
         """Generate morning report using sync Claude API + MCP tool calls.
 
@@ -769,36 +838,7 @@ class MCPTool:
 
             messages: list[dict] = [{"role": "user", "content": prompt}]
 
-            max_iterations = 10
-            for _ in range(max_iterations):
-                response = client.messages.create(
-                    model=CLAUDE_MODEL,
-                    max_tokens=8192,
-                    system=system,
-                    messages=messages,
-                    tools=MORNING_TOOLS,
-                )
-
-                if response.stop_reason != "tool_use":
-                    break
-
-                tool_results = []
-                for block in response.content:
-                    if block.type == "tool_use":
-                        result = self._call_mcp(block.name, block.input)
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.id,
-                                "content": json.dumps(result, default=str),
-                            }
-                        )
-
-                messages.append({"role": "assistant", "content": response.content})
-                messages.append({"role": "user", "content": tool_results})
-
-            if response.stop_reason != "end_turn":
-                logger.warning("morning report loop ended with stop_reason=%s", response.stop_reason)
+            response = self._run_report_loop(client, CLAUDE_MODEL, system, messages, MORNING_TOOLS, 10, "morning")
 
             text_blocks = [b.text for b in response.content if b.type == "text"]
             text = "\n".join(text_blocks)
@@ -884,36 +924,7 @@ class MCPTool:
 
             messages: list[dict] = [{"role": "user", "content": "Сгенерируй недельный отчёт"}]
 
-            max_iterations = 12
-            for _ in range(max_iterations):
-                response = client.messages.create(
-                    model=self.WEEKLY_MODEL,
-                    max_tokens=8192,
-                    system=system,
-                    messages=messages,
-                    tools=tools,
-                )
-
-                if response.stop_reason != "tool_use":
-                    break
-
-                tool_results = []
-                for block in response.content:
-                    if block.type == "tool_use":
-                        result = self._call_mcp(block.name, block.input)
-                        tool_results.append(
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": block.id,
-                                "content": json.dumps(result, default=str),
-                            }
-                        )
-
-                messages.append({"role": "assistant", "content": response.content})
-                messages.append({"role": "user", "content": tool_results})
-
-            if response.stop_reason != "end_turn":
-                logger.warning("weekly report loop ended with stop_reason=%s", response.stop_reason)
+            response = self._run_report_loop(client, self.WEEKLY_MODEL, system, messages, tools, 12, "weekly")
 
             text_blocks = [b.text for b in response.content if b.type == "text"]
             text = "\n".join(text_blocks)
