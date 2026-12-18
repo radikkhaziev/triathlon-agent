@@ -43,16 +43,36 @@ Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any a
 ```
 GET  /api/wellness-day?date=YYYY-MM-DD  — wellness for any date (today by default; navigable)
 GET  /api/scheduled-workouts?week_offset=0 — weekly plan (Mon-Sun)
+GET  /api/scheduled-workout/{id}        — one planned workout + per-sport thresholds (`%` → absolute targets, drives `/workout/:id`)
 GET  /api/activities-week?week_offset=0 — weekly activities
 GET  /api/activity/{id}/details         — full activity stats + zones + DFA
 GET  /api/progress?sport=bike&days=90   — aerobic efficiency trend (EF/SWOLF/pace)
 GET  /api/polarization?sport=run&days=28 — zone distribution (Low/Mid/High) + multi-window + signals
-GET  /api/fitness-projection            — CTL/ATL/rampRate decay curve (from FITNESS_UPDATED webhook)
+GET  /api/training-strain?period=3m     — Foster strain/monotony + ACWR (1m/3m/6m/1y trend; zone always from a full year). ACWR excludes today's planned workouts. Same numbers as the `strain` block of `get_training_load`
+GET  /api/endurance-score?period=3m     — Endurance Score (0..8000) + daily trend (1m/3m/6m/1y). Computed on the fly if today's snapshot is missing. See `docs/ENDURANCE_SCORE_SPEC.md`
+GET  /api/taper-plan                    — deterministic taper plan for the LoadDetail overlay, same envelope as the `get_taper_plan` MCP tool; `{available: false, reason}` without a future race or data
+GET  /api/marathon-shape?weeks=12       — weekly Marathon Shape %, Trends → Load (1-24 weeks)
+GET  /api/bike-readiness?weeks=12       — weekly bike CTL + current readiness signals: longest ride, decoupling, EF trend (1-24 weeks)
+GET  /api/sleep-trend?days=90           — sleep duration + score trend (1-365 days)
+GET  /api/body-trend?days=90            — weight / body fat / VO2max / steps trend (1-365 days)
+GET  /api/race-plan?goal_id=            — latest race execution plan of the goal, 404 if none. See `docs/RACE_PLAN_SPEC.md`
+GET  /api/race-plan/inheritable-conditions?goal_id= — up to 5 past races of the same sport to pre-fill the conditions form
+POST /api/race-plan/generate            — generate a race plan, synchronous Claude call (5-15 s). `require_athlete`
+GET  /api/weekly-reports?limit=20&before= — weekly report archive, newest first, cursor `next_before`. `require_athlete`
+GET  /api/weekly-reports/{week_start}   — full markdown of one week (Monday date) or 404. `require_athlete`
+POST /api/jobs/refresh-wellness         — re-sync today's wellness (Dramatiq, fire-and-forget). 60 s per-user cooldown → 429. `require_athlete`
 POST /api/auth/verify-code              — verify one-time code → JWT
+POST /api/auth/telegram-widget          — Telegram Login Widget callback (HMAC-SHA256, `auth_date` < 24h) → JWT; creates a `viewer` for a new user
+GET  /api/auth/telegram-widget-config   — bot username for the Login Widget (public)
 POST /api/auth/demo                     — passwordless demo mint (gated by DEMO_ENABLED, 24h TTL) → JWT with role=demo (read-only owner data)
 GET  /api/auth/me                       — auth status + language + intervals connection + profile/goal
 GET  /api/auth/mcp-config                — per-user MCP config (rate-limited, audit-logged)
 PUT  /api/auth/language                 — update user language (ru/en)
+PUT  /api/auth/sports                   — save the sport selection (`swim` / `ride` / `run`, at least one); releases the SportsPicker gate
+GET  /api/auth/avatar                   — cached Telegram avatar of the session user; 404 for demo
+GET  /api/athlete/goals                 — active future race goals, nearest first
+GET  /api/athlete/measured-thresholds   — our own DFA a1 ramp-test thresholds (HRVT2 per sport), next to the Intervals.icu-synced ones in Settings
+PATCH /api/athlete/profile              — update the local profile overlay (`age`). `require_athlete`
 PATCH /api/athlete/goal/{goal_id}        — update local-only overlay (ctl_target, per_sport_targets); sentinel-partial
 POST /api/intervals/auth/init            — initiate OAuth (authenticated XHR) → {authorize_url}
 GET  /api/intervals/auth/callback        — OAuth callback: code → token → DB → redirect
@@ -69,7 +89,7 @@ GET  /static/exercises/{id}.html        — generated exercise card HTML (Static
 GET  /static/workouts/{date}-{slug}.html — generated workout HTML (StaticFiles)
 ```
 
-**Dashboard API** (real per-user, in `api/routers/dashboard.py`): `/api/training-load`, `/api/activities`, `/api/recovery-trend`, `/api/weekly-recap`, `/api/goal` (`{has_goal: false}` when no active race; React hides the Goal tab in that case). Activities/recap drop sports that don't normalize to Swim/Ride/Run (yoga, hike, weights → not on the chart and excluded from week TSS). Still mock in `api/dashboard_routes.py`: `/api/dashboard` (legacy, no current consumer after Today page removal), `/api/jobs/morning-report`.
+**Dashboard API** (real per-user, in `api/routers/dashboard.py`): `/api/training-load`, `/api/activities`, `/api/recovery-trend`, `/api/goal` (`{has_goal: false}` when no active race; React hides the Goal tab in that case). `/api/activities` drops sports that don't normalize to Swim/Ride/Run (yoga, hike, weights → not on the chart and excluded from week TSS).
 
 **Auth:** Two methods in `Authorization` header — Telegram initData (HMAC-SHA256, 15-min freshness) or `Bearer <jwt>`. Demo mode: `POST /api/auth/demo` (public passwordless mint, gated by `DEMO_ENABLED`, per-IP rate limit, 24h TTL) → JWT with `purpose=demo` claim, resolved to owner's User with virtual `role="demo"` (read-only, mutation endpoints blocked via `require_athlete`). Resolves to `User` object via `get_current_user()`. Dependencies: `require_viewer` (any authenticated user), `require_athlete` (active + athlete_id, blocks demo), `require_owner`. `get_data_user_id(user)` always returns `user.id`. API DTOs centralized in `api/dto.py`.
 
@@ -86,9 +106,9 @@ curl https://bot.endurai.me/widget.json       # the change is visible within 5 m
 
 ## Webapp (`webapp/`) — React SPA
 
-React 18 + TypeScript + Vite 6 + React Router v7 + Tailwind CSS v3 + Chart.js v4 + React Context. Light theme, Inter font, mobile-first, Telegram Mini App compatible.
+React 18 + TypeScript + Vite 8 + React Router v7 + Tailwind CSS v3 + Chart.js v4 + React Context. Light theme, Inter font, mobile-first, Telegram Mini App compatible.
 
-**Routes:** `/` → redirect to `/wellness` for authenticated users, Landing for guests. `/wellness` (home), `/plan`, `/activities`, `/activity/:id`, `/dashboard` (3 tabs), `/progress`, `/settings`, `/login`. `/report` is a legacy alias → `/wellness` (used by morning-report Telegram link). Bottom tabs navigation. Wellness/Plan/Activities show a «last synced» timestamp on the relevant view (today / owner's week); data refresh is automatic via cron + Intervals.icu webhooks, no manual trigger.
+**Routes** (`webapp/src/App.tsx`): `/` → `/wellness` for authenticated users, Landing for guests. `/wellness` (home) with detail screens `/wellness/{recovery,sleep,body,load,strain,history}` and `/wellness/:metric`; `/calendar` (week plan + activities), `/workout/:id`, `/activity/:id`; `/trends` (tabs Goal / Load / Recap: no Goal without an active race, no Recap for demo), `/trends/endurance`; `/weekly`, `/weekly/:weekStart`; `/coach`; `/settings`, `/settings/personal/edit`; `/login`. Legacy redirects: `/plan` and `/activities` → `/calendar`, `/dashboard` → `/trends`, `/report` → `/wellness`, `/wellness/endurance` → `/trends/endurance`. Data refresh is automatic via cron + Intervals.icu webhooks; the Wellness page also has a manual refresh button (`POST /api/jobs/refresh-wellness`).
 
 **Auth:** `AuthProvider` (React Context): Telegram initData → JWT fallback → anonymous. `useAuth()` hook. Desktop: `/web` → 6-digit code → JWT. **Global auth gate** in `App.tsx`: fetches `/api/auth/me` on login, checks `intervals.athlete_id`. If missing → all data routes render `<OnboardingPrompt />` (issue #185). Settings and Login always accessible for OAuth onboarding.
 

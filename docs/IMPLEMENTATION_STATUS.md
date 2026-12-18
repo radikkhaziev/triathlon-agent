@@ -11,13 +11,26 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Training Strain in `get_training_load` (2026-12-18)
+
+Бот видит монотонность и состав недели в чате, в утреннем и недельном отчётах. Отдельного инструмента нет: блок `strain` добавлен в `get_training_load`, который уже входит в `core`, `MORNING_TOOLS` и `WEEKLY_TOOL_NAMES`. Миграций нет, формулы и пороги не менялись.
+
+- **Общий сервис** `data/training_strain_service.py`: выборка и расчёт вынесены из `GET /api/training-strain`. `to_card_payload` собирает ответ эндпоинта (форма прежняя), `to_compact_block` — блок для MCP.
+- **ACWR вебаппа** теперь считается без плана на сегодня (`recompute_today_loads`, запасной путь — последняя строка `wellness`) и совпадает с виджетом.
+- **Блок `strain`:** значения карточки, `daily_load_7d`, `previous_week` (почему strain вырос) и `through_yesterday` (утром сегодняшний день ещё пуст и похож на отдых). Статуса ACWR нет: он шумит. Нет нагрузки за 7 дней → `strain: null`.
+- **Промпты:** утром strain упоминается только при `through_yesterday` с монотонностью ≥ 2.0 или зоной `overload`, как наблюдение, а не тревога: зона не предсказывает восстановление на следующий день. В недельном отчёте монотонность и число лёгких дней есть всегда.
+- **Цена:** один запрос активностей за год на каждый вызов `get_training_load`.
+- **Tests:** `tests/data/test_training_strain_service.py`, `tests/mcp/test_training_load_tool.py`, `tests/api/test_widget.py`.
+
+---
+
 ## Public `GET /widget.json` for the iPhone widget (2026-12-18)
 
 Публичный маршрут без авторизации для виджета на Home Screen: виджет не может хранить ключ, поэтому отдаются только агрегаты владельца (без HRV, сна и веса). Миграций нет.
 
 - **Расчёты на бэкенде** (`data/widget_service.py`): `load` — вчера + факт за сегодня (`recompute_today_loads`), `sports` — последний известный CTL по видам за 7 дней, `week` — целевое воскресенье (после 19:00 в воскресенье — следующее), «TSS в день» и прогноз по запланированному (`project_sport_load_forward`), `recap7d`. Тренировка, связанная через `paired_event_id`, считается сделанной и в план не входит.
 - **`tss_per_day`** не обрезается до нуля: минус — перевыполнение. В целевое воскресенье считается остаток на сегодня только по факту. С 19:00 воскресенья день закрыт: несделанная тренировка не входит ни в «TSS в день», ни в прогноз.
-- **`strain`** — карточка Training Strain вебаппа: тот же расчёт (`compute_training_strain`, перцентили за `STRAIN_HISTORY_DAYS`), `gauge` собирает бэкенд по правилу из `TrainingStrain.tsx`. ACWR — из `load`, поэтому может немного отличаться от вебаппа, где CTL/ATL включают план на сегодня. Нет нагрузки за 7 дней → `strain: null`.
+- **`strain`** — карточка Training Strain вебаппа: тот же расчёт (`compute_training_strain`, перцентили за `STRAIN_HISTORY_DAYS`), `gauge` собирает бэкенд по правилу из `TrainingStrain.tsx`. ACWR — из `load`, без плана на сегодня, как и в вебаппе. Нет нагрузки за 7 дней → `strain: null`.
 - **План** — файл `/app/static/widget/plan.json` на томе `static_data`, правится руками (`docs/OPERATIONS.md`). Нет файла или он битый → `plan: null`, `tss_per_day: null`, warning в логе.
 - **Маршрут** (`api/routers/widget.py`): флаг `WIDGET_ENABLED` (default `True`, выключен → 404), кэш 5 минут в процессе с блокировкой. Нет владельца или вчерашних CTL/ATL → 503 без кэширования, виджет оставляет последние данные.
 - **`recompute_today_ramp`** получил необязательный `today` — тот же день, что у `recompute_today_loads`.
@@ -33,7 +46,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Провенанс:** `RACE_PLAN_MODEL_VERSION` → `v3-2026-10-02` (правило `docs/RACE_PLAN_SPEC.md` §12).
 - **Наблюдаемость:** чат и утренний/недельный tool-loop'ы пишут warning, если финальный `stop_reason != end_turn` (`max_tokens` / `refusal` / лимит итераций).
 - **Tests:** `tests/mcp/test_races.py::TestGenerateRacePlanDryRun` (retry при прозе, без retry на refusal), `::TestGenerateRacePlanValidator` (битая структура, пропавшие секции, диапазоны, `_has_mojibake`, strict-подмножество schema), `tests/db/test_race_plan_integration.py` (форма запроса), `tests/tasks/test_weekly_changelog.py::TestCallClaude`, `tests/tasks/test_activity_signature.py`.
-- **Follow-ups:** тюнинг `effort` на чат/отчёты — после замера `scripts/measure_report_cost.py`.
+- **Follow-ups:** тюнинг `effort` на чат/отчёты — после замера стоимости.
 
 ---
 
@@ -46,7 +59,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Провенанс:** `RACE_PLAN_MODEL_VERSION` → `v2-2026-09-22` (правило `docs/RACE_PLAN_SPEC.md` §11).
 - **Проверено live** нашим ключом: forced `tool_choice` на Sonnet 5 через Claude API работает и не запускает thinking (`thinking_tokens=0`), форма с `thinking: disabled` принимается; SDK `anthropic 0.96.0` пропускает параметры как есть.
 - **Tests:** `tests/tasks/test_activity_signature.py::TestActorRenameActivityClaudePath` (thinking→text extraction + fallback без text-блока), `tests/tasks/test_weekly_changelog.py::TestCallClaude` (форма запроса), `tests/ai/test_chat.py` (chat 4096 vs default 8192).
-- **Follow-ups:** стоимость чата/отчётов теперь включает thinking при `effort: high` по умолчанию — замерить `scripts/measure_report_cost.py` до тюнинга `effort`; `docs/MODEL_BILLING_SPEC.md` §2.2/§2.3 пересчитаны под $2/$10, тир `sonnet46` под вопросом. Строки `claude-sonnet-4-6` в `tests/db/test_weekly_report.py` / `tests/api/test_weekly_reports_routes.py` — фикстурные значения колонки `weekly_reports.model`, не модель.
+- **Follow-ups:** стоимость чата/отчётов теперь включает thinking при `effort: high` по умолчанию — замерить до тюнинга `effort`; `docs/MODEL_BILLING_SPEC.md` §2.2/§2.3 пересчитаны под $2/$10, тир `sonnet46` под вопросом. Строки `claude-sonnet-4-6` в `tests/db/test_weekly_report.py` / `tests/api/test_weekly_reports_routes.py` — фикстурные значения колонки `weekly_reports.model`, не модель.
 
 ---
 

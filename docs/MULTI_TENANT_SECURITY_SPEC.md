@@ -28,7 +28,7 @@
 | MCP context | `mcp_server/context.py:get_current_user_id()` (contextvars, never tool parameter) |
 | Audit log allowlist | `api/routers/auth.py:_sanitize_last_error` (whitelist: `EMPTY_INTERVALS`, `watchdog_exhausted`, `OAuth revoked during backfill`; everything else → `"internal"`) |
 
-Schema: 36 tables, 13 with `user_id` FK + index (migrations `268670b22cd7` users + `f0d2f435b802` user_id backfill). `exercise_cards` остаётся общей библиотекой без `user_id`. ORM `@dual` decorator + `@with_session` гарантируют user-scoped queries.
+Schema: 39 tables, 34 with `user_id` FK (начато миграциями `268670b22cd7` users + `f0d2f435b802` user_id backfill). Без `user_id`: сама `users`, общая библиотека `exercise_cards` и `activity_details` / `activity_hrv` / `activity_weather` — они принадлежат пользователю через `activity_id` → `activities.user_id`, поэтому владельца активности надо проверять до чтения. ORM `@dual` decorator + `@with_session` гарантируют user-scoped queries.
 
 ---
 
