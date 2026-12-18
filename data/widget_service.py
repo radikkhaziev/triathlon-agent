@@ -11,10 +11,20 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from data.db import Activity, ActivityDetail, ScheduledWorkout, Wellness, get_session
 from data.metrics import project_sport_load_forward, recompute_today_loads, recompute_today_ramp
+from data.training_strain import (
+    ACUTE_WINDOW_DAYS,
+    MONOTONY_CAP,
+    MONOTONY_CAUTION,
+    MONOTONY_DANGER,
+    STRAIN_HISTORY_DAYS,
+    acwr,
+    acwr_status,
+    compute_training_strain,
+)
 from data.utils import extract_sport_ctl, normalize_sport
 
 logger = logging.getLogger(__name__)
@@ -144,6 +154,56 @@ def _recap(activities: list, ramp: float | None) -> dict:
     }
 
 
+def strain_block(daily_tss: dict[date, float], today: date, ctl: float, atl: float) -> dict | None:
+    """Training Strain card of the webapp, or None without load in the last 7 days.
+
+    `gauge` repeats the bands of `TrainingStrain.tsx`: personal strain percentiles,
+    or the monotony thresholds while the history is short. ACWR uses the widget's
+    own loads, so today's planned workout is not in it.
+    """
+    result = compute_training_strain(
+        ref_date=today,
+        daily_tss_by_date=daily_tss,
+        atl=atl,
+        ctl=ctl,
+        trend_start=today,
+        history_start=today - timedelta(days=STRAIN_HISTORY_DAYS - 1),
+    )
+    if result.insufficient_data:
+        return None
+
+    if result.bands.source == "percentile":
+        hi = result.bands.hard_min
+        gauge = {
+            "source": "strain",
+            "value": result.strain,
+            "lo": round(result.bands.calm_max, 1),
+            "hi": round(hi, 1),
+            "max": round(max(hi * 1.25, result.strain * 1.1, 1), 1),
+        }
+    else:
+        gauge = {
+            "source": "monotony",
+            "value": result.monotony,
+            "lo": MONOTONY_CAUTION,
+            "hi": MONOTONY_DANGER,
+            "max": MONOTONY_CAP,
+        }
+
+    # The trend point is not rounded: rounding twice could differ from `recap7d.tss`.
+    week_tss = result.trend[-1].weekly_load
+    return {
+        "zone": result.zone_id,
+        "gauge": gauge,
+        "week_tss": round(week_tss),
+        "week_delta": round(week_tss - result.weekly_load_prev),
+        "monotony": result.monotony,
+        "acwr": result.acwr,
+        # From the unrounded ratio: 1.304 is `caution`, although it is shown as 1.3.
+        "acwr_status": acwr_status(acwr(atl, ctl)),
+    }
+
+
 async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
     """Full widget response at `now` (local, timezone-aware).
 
@@ -161,6 +221,8 @@ async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
     # After the Sunday cutoff today is closed: a workout not done by then is missed.
     plan_start = today + timedelta(days=1) if days == 7 else today
     window_start = (today - timedelta(days=_WINDOW_DAYS - 1)).isoformat()
+    # The oldest strain value needs a full acute window before it.
+    strain_start = (today - timedelta(days=STRAIN_HISTORY_DAYS - 1 + ACUTE_WINDOW_DAYS)).isoformat()
 
     async with get_session() as session:
         sport_infos = (
@@ -189,6 +251,18 @@ async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
                     Activity.start_date_local >= window_start,
                     Activity.start_date_local <= today.isoformat(),
                 )
+            )
+        ).all()
+        daily_rows = (
+            await session.execute(
+                select(Activity.start_date_local, func.sum(Activity.icu_training_load))
+                .where(
+                    Activity.user_id == user_id,
+                    Activity.start_date_local >= strain_start,
+                    Activity.start_date_local <= today.isoformat(),
+                    Activity.icu_training_load.isnot(None),
+                )
+                .group_by(Activity.start_date_local)
             )
         ).all()
         workouts = (
@@ -250,5 +324,6 @@ async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
             },
         },
         "recap7d": _recap(activities, ramp),
+        "strain": strain_block({date.fromisoformat(dt): tss for dt, tss in daily_rows}, today, ctl, atl),
         "plan": plan,
     }

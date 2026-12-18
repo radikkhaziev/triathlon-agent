@@ -39,7 +39,7 @@ from data.metrics import PROJECTION_WINDOW_DAYS, project_ctl_target, project_spo
 from data.ml.race_predict import predict_splits_with_ci
 from data.redis_client import get_redis
 from data.taper_service import get_taper_plan_for_user
-from data.training_strain import acwr, acwr_status, compute_training_strain
+from data.training_strain import STRAIN_HISTORY_DAYS, acwr, acwr_status, compute_training_strain
 from data.utils import extract_sport_atl, extract_sport_ctl, normalize_sport
 from mcp_server.tools.progress import compute_efficiency_trend
 from tasks.actors import actor_user_wellness
@@ -1078,11 +1078,6 @@ async def endurance_score(
     }
 
 
-# Strain percentile bands always use the full available year of history (stable
-# zones regardless of the viewed period); only the trend slice follows `period`.
-_STRAIN_HISTORY_DAYS = 365
-
-
 @router.get("/api/training-strain")
 async def training_strain(
     period: str = Query(default="3m", pattern="^(1m|3m|6m|1y)$"),
@@ -1102,7 +1097,7 @@ async def training_strain(
     uid = get_data_user_id(user)
     trend_days = _ENDURANCE_PERIOD_DAYS[period]
     trend_start = today - timedelta(days=trend_days - 1)
-    history_start = today - timedelta(days=_STRAIN_HISTORY_DAYS - 1)
+    history_start = today - timedelta(days=STRAIN_HISTORY_DAYS - 1)
     # Fetch back an extra acute-window so the oldest trend/history point has a
     # full trailing 7-day window.
     fetch_start = (history_start - timedelta(days=7)).isoformat()

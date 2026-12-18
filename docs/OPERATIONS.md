@@ -61,7 +61,7 @@ POST /api/intervals/webhook              — Intervals.icu push webhooks: secret
 GET  /api/auth/backfill-status           — cursor-based progress of the OAuth bootstrap backfill (status/cursor_dt/progress_pct/chunks_done), tenant-scoped. `last_error` is sanitized to an allowlist (EMPTY_INTERVALS / watchdog_exhausted / OAuth revoked / internal)
 POST /api/auth/retry-backfill            — manual re-run of OAuth bootstrap. Dual cooldown: 7d after completed+data, 1h after EMPTY_INTERVALS, immediate for failed; plus 1h per-user anti-spam rate limit. 409 if already running, 429 with Retry-After on cooldown/rate-limit
 GET  /api/changelog/latest               — latest weekly Discussion (`{url, title, published_at}` or 404). 1h in-process cache (200 + 404). 503+`Retry-After:300` on GitHub-side failure. `require_viewer` (demo can read). See `docs/WEEKLY_CHANGELOG_SPEC.md`
-GET  /widget.json                        — public, no auth: owner's load, week target/forecast, 7-day recap, plan for the iPhone widget. 5-min in-process cache. 404 if `WIDGET_ENABLED=false`, 503 (not cached) without an owner or yesterday's CTL/ATL
+GET  /widget.json                        — public, no auth: owner's load, week target/forecast, 7-day recap, training strain, plan for the iPhone widget. 5-min in-process cache. 404 if `WIDGET_ENABLED=false`, 503 (not cached) without an owner or yesterday's CTL/ATL
 GET  /health
 POST /telegram/webhook                  — webhook mode only
 POST /mcp                               — MCP (Streamable HTTP, Bearer auth)
