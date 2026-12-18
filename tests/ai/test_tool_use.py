@@ -39,7 +39,7 @@ class TestToolDefinitions:
             "get_training_log",
             "get_threshold_freshness",
             "get_readiness_history",
-            "get_mood_checkins",
+            "get_mood_checkins_tool",
             "get_iqos_sticks",
         }
         assert optional.issubset(names)
