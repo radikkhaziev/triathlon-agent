@@ -80,7 +80,7 @@ class RecoveryScoreDTO(BaseModel):
     score: float  # 0-100 composite recovery score
     category: str  # "excellent" | "good" | "moderate" | "low"
     recommendation: str  # "zone2_ok" | "zone1_long" | "zone1_short" | "skip"
-    flags: list[str] = []  # ["late_sleep", "hrv_unstable", ...]
+    flags: list[str] = []  # ["hrv_unstable", "rmssd_declining"]
     components: dict = {}  # {"rmssd": ..., "banister": ..., "rhr": ..., ...}
 
 

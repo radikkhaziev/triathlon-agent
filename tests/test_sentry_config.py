@@ -1,8 +1,11 @@
 """Tests for sentry_config — before_send scrubbing, traces_sampler, init guard."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from sentry_config import _before_send, _scrub_dict, _scrub_text, _traces_sampler, init_sentry
+from sentry_sdk.integrations.mcp import _set_span_input_data
+
+from sentry_config import _before_send, _before_send_transaction, _scrub_dict, _scrub_text, _traces_sampler, init_sentry
 
 
 class TestScrubDict:
@@ -231,6 +234,83 @@ class TestBeforeSendTextScrubbing:
         assert "spaces" not in scrubbed
 
 
+class TestBeforeSendMcpArguments:
+    """Tool arguments in error events: frame vars, span data, pydantic messages."""
+
+    def test_redacts_argument_containers_by_exact_name(self):
+        frame_vars = {"arguments": {"note": "private"}, "kwargs": {"x": "private"}, "note": "private", "notes_count": 3}
+        event = {"exception": {"values": [{"stacktrace": {"frames": [{"vars": frame_vars}]}}]}}
+        _before_send(event, {})
+        assert frame_vars == {
+            "arguments": "[REDACTED]",
+            "kwargs": "[REDACTED]",
+            "note": "[REDACTED]",
+            "notes_count": 3,
+        }
+
+    def test_redacts_pydantic_input_value(self):
+        text = "topic\n  Field required [type=missing, input_value={'fact': 'a, b\nc'}, input_type=dict]"
+        event = {"exception": {"values": [{"value": text}]}}
+        value = _before_send(event, {})["exception"]["values"][0]["value"]
+        assert value == "topic\n  Field required [type=missing, input_value=[REDACTED], input_type=dict]"
+
+    def test_drops_mcp_arguments_from_trace_context(self):
+        event = {"contexts": {"trace": {"data": {"mcp.request.argument.note": "private"}}}}
+        assert _before_send(event, {})["contexts"]["trace"]["data"] == {}
+
+
+class TestBeforeSendTransaction:
+    """Traces bypass ``before_send``, so they need their own scrubber."""
+
+    def test_drops_mcp_arguments_from_root_and_child_spans(self):
+        def data():
+            return {"mcp.tool.name": "save_fact", "mcp.request.argument.fact": "knee injury"}
+
+        event = {"contexts": {"trace": {"data": data()}}, "spans": [{"data": data()}]}
+        result = _before_send_transaction(event, {})
+        assert result["contexts"]["trace"]["data"] == {"mcp.tool.name": "save_fact"}
+        assert result["spans"][0]["data"] == {"mcp.tool.name": "save_fact"}
+
+    def test_argument_prefix_matches_installed_sdk(self):
+        """Fails if an SDK upgrade renames the span key we drop."""
+        data = {}
+        span = SimpleNamespace(set_data=data.__setitem__)
+        _set_span_input_data(span, "save_fact", "mcp.tool.name", "tools/call", {"fact": "PRIVATE"}, None, None, "http")
+        event = {"contexts": {"trace": {"data": data}}}
+        assert "PRIVATE" in repr(data)
+        _before_send_transaction(event, {})
+        assert not [key for key in data if key.endswith(".fact")]
+
+    def test_drops_request_content_and_actor_args(self):
+        event = {
+            "request": {
+                "url": "https://bot.example/telegram/webhook",
+                "query_string": "code=oauth-code",
+                "data": {"message": {"text": "private chat"}},
+                "headers": {"x-telegram-bot-api-secret-token": "s3cr3t", "user-agent": "tg"},
+            },
+            "contexts": {"dramatiq": {"type": "dramatiq", "data": {"args": ["private wellness"]}}},
+        }
+        result = _before_send_transaction(event, {})
+        assert result["request"] == {
+            "url": "https://bot.example/telegram/webhook",
+            "headers": {"x-telegram-bot-api-secret-token": "[REDACTED]", "user-agent": "tg"},
+        }
+        assert result["contexts"] == {"dramatiq": {"type": "dramatiq"}}
+
+    def test_redacts_telegram_token_in_http_span(self):
+        token = "A" * 35
+        url = f"https://api.telegram.org/bot123456:{token}/sendMessage"
+        event = {"spans": [{"description": f"POST {url}", "data": {"url": url}}]}
+        result = _before_send_transaction(event, {})
+        assert token not in repr(result)
+        assert "api.telegram.org/bot123456:" in result["spans"][0]["description"]
+
+    def test_handles_missing_sections(self):
+        assert _before_send_transaction({}, {}) == {}
+        assert _before_send_transaction({"spans": [{"op": "db"}]}, {}) == {"spans": [{"op": "db"}]}
+
+
 class TestTracesSampler:
     def test_skips_health_check(self):
         ctx = {"transaction_context": {"name": "GET /health"}}
@@ -276,3 +356,4 @@ class TestInitSentry:
             assert call_kwargs["dsn"] == "https://key@sentry.io/123"
             assert call_kwargs["environment"] == "test"
             assert call_kwargs["release"] == "v1.0"
+            assert call_kwargs["before_send_transaction"] is _before_send_transaction
