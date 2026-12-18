@@ -19,9 +19,9 @@
 | AI workouts table | `data/db/workout.py:AiWorkout` |
 | MCP tools (workouts) | `mcp_server/tools/ai_workouts.py` (`suggest_workout` / `remove_ai_workout` / `list_ai_workouts`) |
 | Two-phase preview | `bot/main.py:_PREVIEWABLE_TOOLS` |
-| Adaptation parser/detector | `data/workout_adapter.py`, `tasks/actors/reports.py:130-158` |
+| Adaptation parser/detector | `data/workout_adapter.py`, `tasks/actors/reports.py:_actor_send_user_morning_report` |
 | Adapt callback | `bot/main.py:handle_adapt_callback` |
-| Training log | `data/db/training_log.py`, `data/personal_patterns.py:compute_personal_patterns` |
+| Training log | `data/db/workout.py`, `data/personal_patterns.py:compute_personal_patterns` |
 | Prompt enrichment | `bot/prompts.py:_render_personal_patterns`, `_ATHLETE_BLOCK_TEMPLATE.{personal_patterns_block}` |
 | Ramp tests | `data/ramp_tests.py`, `mcp_server/tools/ramp_tests.py` (протоколы — `RAMP_TEST_BIKE_SPEC`) |
 | Drift detector | `data/db/user.py:detect_threshold_drift`, `_drift_alert_{lthr,pace,ftp}` |
@@ -92,7 +92,7 @@ HumanGo → Intervals.icu (оригинал, read-only)
 - Расы (`RACE_A/B/C`), заметки (`NOTE`) — никогда не создаём и не удаляем
 - Оригинальная тренировка HumanGo не модифицируется и не удаляется
 - `AI:` префикс в name — визуальный маркер в календаре
-- Rate limit: 1-2 write запроса в день (далеко от Intervals 30 req/s)
+- Rate limit: 1-2 write запроса в день (лимиты Intervals.icu — `OAUTH_BOOTSTRAP_SYNC_SPEC.md`)
 
 ---
 
@@ -114,7 +114,7 @@ HumanGo → Intervals.icu (оригинал, read-only)
 
 ### Правила адаптации
 
-Правила определяют **максимально допустимую зону** и **коррекцию длительности**. Начальные значения статические; после накопления данных в training_log (Phase 3) — персонализируются через `compute_personal_patterns`.
+Правила определяют **максимально допустимую зону** и **коррекцию длительности** (`compute_constraints`). Значения статические; персональные паттерны (Phase 3) приходят Claude через промпт и эти пороги не меняют.
 
 ```
 Recovery excellent (>85) + TSB > 0 + HRV green:
@@ -123,7 +123,7 @@ Recovery excellent (>85) + TSB > 0 + HRV green:
 Recovery good (70-85) + HRV green:
   → Без адаптации.
 
-Recovery good (70-85) + HRV yellow:
+Recovery good или excellent + HRV yellow:
   → Max zone: текущая или Z3 (что ниже)
   → Длительность: -10%
 
@@ -141,20 +141,19 @@ TSB < -30 (zone `risk`, high risk):
   → Max zone: Z2 cap (независимо от recovery)
   → Длительность: -20%
 
-Ra < -5% (3+ дней подряд):
-  → Дополнительное снижение
-  → Флаг в description
+Ra < -5%:
+  → Max zone: ещё на одну ниже, длительность: ещё -5%
 ```
+
+Действует самое строгое из сработавших правил. Детектор использует только max zone и не передаёт Ra: коррекция длительности и правило по Ra есть в `compute_constraints`, но в утреннем отчёте не применяются.
 
 `docs/knowledge/hrv.md` ссылается сюда как на canonical-источник этой матрицы (см. §«Decision Logic» там).
 
 ### Алгоритм — LLM-driven через две стадии
 
-**Stage 1 — детектор (морнинг-cron)** в `tasks/actors/reports.py:130-158`. Парсит `workout_doc` (приоритет) или текстовый `description` (regex fallback). Через `compute_constraints(recovery, hrv_status, tsb)` → `max_zone` → `needs_adaptation(steps, max_zone)`. Если требуется — инжектит warning в morning summary + inline-кнопку «Адаптировать: {Workout name}». Детектор НЕ строит адаптированную тренировку — лишь сигналит решение атлету.
+**Stage 1 — детектор (утренний отчёт)** в `tasks/actors/reports.py:_actor_send_user_morning_report`. Парсит текстовый `description` плановой тренировки (`parse_humango_description`), затем `compute_constraints(recovery, hrv_status, tsb)` → `max_zone` → `needs_adaptation(steps, max_zone)`. Если требуется — добавляет warning в утреннее сообщение и кнопку «Адаптировать: {Workout name}». Детектор НЕ строит адаптированную тренировку — лишь сигналит решение атлету.
 
 **Stage 2 — Claude-генератор (по клику)** в `bot/main.py:handle_adapt_callback`. Передаёт промпт «адаптируй workout id={X}, оцени recovery, предложи через `suggest_workout(dry_run=True)`». Claude собирает контекст через MCP, формирует `steps` с понижёнными зонами, зовёт `suggest_workout`. Confirm-кнопка делает push без re-inference (`_PREVIEWABLE_TOOLS` паттерн), `suffix="adapted"`.
-
-`compute_constraints` / `needs_adaptation` / `parse_humango_description` — helper'ы в `data/workout_adapter.py`, используются только в детекторе. Функция `adapt_workout()` в том же файле (детерминистический pipeline `parse → check → clamp → DTO`) реализована, но в проде НЕ вызывается — legacy-fallback, покрыт только тестами.
 
 **Утренний cron не пушит адаптации сам.** Двухступенчатый opt-in: cron сигналит «оригинал не подходит» → атлет тапает кнопку → Claude формирует preview → confirm → push. Если атлет проигнорировал — оригинал HumanGo остаётся единственным event'ом на день.
 
@@ -184,18 +183,16 @@ Schema `training_log` (~30 полей: pre / actual / post + compliance + `race_
 
 ### Compliance detection
 
-`_detect_compliance(log, activity)` сравнивает фактическую активность с вариантами (sport + duration ±20% + intensity / TSS). Возвращает `followed_adapted` / `followed_original` / `followed_ai` / `modified` (best match score < 0.5) / `skipped` (activity is None).
+`tasks/utils.py:detect_compliance(log, activity)` сравнивает только длительность: факт в пределах 0.7–1.3 от плана. Возвращает `followed_adapted` / `followed_ai` / `followed_original` / `modified` / `unplanned`. Интенсивность и TSS не учитываются.
 
 ### Pattern types (методология)
 
 Накопленные данные (≥30 записей) позволяют извлечь:
 
-1. **Recovery Response Model** — при каком `pre_recovery` + типе нагрузки → какой `recovery_delta`. Пример: `pre=65, Z3 intervals → -20`; `pre=65, Z2 steady → +5`; `pre=65, skipped → +15`. Для атлета: при recovery 60-70 Z2 steady оптимален, Z3 вредит.
-2. **Personal Adaptation Thresholds** — при каком `pre_recovery` атлет реально справляется с Z3+ нагрузкой (могут быть мягче дефолтных правил). Пример: дефолт «recovery<70 → max Z2», факт «при 55-65 Z3 + recovery_delta>0» → персональный порог 50.
-3. **HRV Sensitivity** — насколько HRV-yellow предсказывает плохой `recovery_delta` после нагрузки. Пример: HRV yellow + Z3 → -12 в среднем, HRV green + Z3 → +2 → HRV yellow надёжный сигнал для этого атлета.
-4. **DFA Readiness Patterns** — `Ra < -5%` подряд + любая нагрузка vs отдых (для конкретного атлета может потребовать обязательного отдыха).
-
-Полная теория этих паттернов — кандидат на extraction в `docs/knowledge/personal-patterns.md` (Mode 4 spec-curator); пока живёт здесь.
+1. **Recovery Response Model** — какой `recovery_delta` даёт нагрузка при данном `pre_recovery`. Пример: `pre=65, Z3 → -20`, `Z2 → +5`, `skipped → +15`.
+2. **Personal Adaptation Thresholds** — при каком `pre_recovery` атлет реально справляется с Z3+; порог может быть мягче дефолтного.
+3. **HRV Sensitivity** — насколько HRV yellow предсказывает плохой `recovery_delta`.
+4. **DFA Readiness Patterns** — `Ra < -5%` подряд + нагрузка vs отдых.
 
 ### Prompt enrichment
 
@@ -214,16 +211,15 @@ Schema `training_log` (~30 полей: pre / actual / post + compliance + `race_
 
 ### Триггеры (ежедневный cron)
 
-`tasks/utils.py:RampTrainingSuggestion.is_test_needed`. Все условия ОБЯЗАТЕЛЬНЫ:
+`tasks/utils.py:RampTrainingSuggestion.is_test_needed`:
 
-- Есть валидные данные wellness (CTL и ATL не None)
-- TSB > **−10** (deep fatigue искажает DFA a1)
-- Recovery score >= **70** (low recovery шумит HRV-сигнал, линейный фит коллапсирует)
-- Нет ramp-теста в `AiWorkout.get_upcoming(days_ahead=14)`
-- Для `sport`: `ThresholdFreshnessDTO.status == "no_data"` ИЛИ `days_since > 30`
-- Cron проверяет оба спорта (`sports=["Run", "Ride"]`); первый stale/no_data выигрывает
+- есть CTL и ATL, TSB > **−10** (глубокая усталость искажает DFA a1);
+- нет ramp-теста в `AiWorkout.get_upcoming(days_ahead=14)`;
+- до ближайшей гонки больше 14 дней, иначе предложение подавляется;
+- виды спорта — из выбора атлета (`user_ramp_sports`; если выбор не сделан — только Run). Сначала вид без единого теста (`no_data`), затем самый устаревший;
+- Recovery score >= **70** — только для повторного теста: у первого нет базы, которую можно испортить.
 
-**Phase-aware cadence** (`RampTrainingSuggestion`): peak/taper (≤14d to nearest race) suppress, base (≤56d) 8w cadence, build (>56d) 6w cadence, no goal — 30d default. Multi-goal aware (nearest race wins, не RACE_A first).
+**Когда тест считается устаревшим:** гонка через ≤56 дней — 56 дней, дальше — 42 дня, без цели — 30 дней. Считается от **ближайшей** активной гонки, а не от RACE_A.
 
 Push идёт сразу по клику кнопки — без двухфазного preview. Протокол детерминистический (Ride фиксированный, Run параметризованный по `threshold_pace`), free-form input нет, нечего в превью смотреть. MCP-tool `create_ramp_test_tool` даёт on-demand путь.
 
@@ -259,46 +255,24 @@ Intervals.icu's `lthr` / `ftp` / `threshold_pace` поля все **семант
 - **HRVT linear fit только по WORK-сегментам.** `detect_hrv_thresholds(work_segments=...)` исключает WU/CD/recovery; на реальных данных R² поднимается с 0.33 до 0.72+.
 - **Ramp test push без двухфазного preview.** Протокол детерминистический, free-form input нет.
 - **`event.target = "PACE"` критичен для Run ramp.** Без этого Intervals defaults в AUTO → для Run = HR, и Garmin молча выкидывает pace cells из step view (verified live, 2026-05-07). `PlannedWorkoutDTO.to_intervals_event()` выставляет автоматически через `has_pace_steps` детектор.
-- **Slope-sign sanity check.** `data/hrv_activity.py:414-423` отбивает не-отрицательный наклон в α1↔HR регрессии — broken sensor / BLE fragmentation. См. `docs/knowledge/dfa-alpha1.md` §«Detection Strategy» step 3.
-- **Per-threshold confidence (`n_local × R²`).** `data/hrv_activity.py:349-354` — band ±0.15 around α1 crossing × global R². HIGH = `n_local≥5 ∧ R²≥0.85`, MEDIUM = `n_local≥3 ∧ R²≥0.70`. См. `dfa-alpha1.md` §«Confidence Levels».
+- **Slope-sign sanity check.** `data/hrv_activity.py:detect_hrv_thresholds` отбивает не-отрицательный наклон в α1↔HR регрессии — broken sensor / BLE fragmentation. См. `docs/knowledge/dfa-alpha1.md` §«Detection Strategy» step 3.
+- **Per-threshold confidence (`n_local × R²`).** `data/hrv_activity.py:_per_threshold_tier` — band ±0.15 around α1 crossing × global R². См. `dfa-alpha1.md` §«Confidence Levels».
 
 ### Backfill HRVT2-полей
 
-`hrvt2_pace` (миграция `v2c3d4e5f6a7`) и `hrvt2_power` (миграция `w3d4e5f6a7b8`, 2026-05-08) добавлены постфактум. Старые `activity_hrv` строки имеют их NULL → drift detector их не учитывает. Чтобы переподнять последний ramp без полного reprocessing'а:
-
-```
-python -m cli reprocess-ramp-test <user_id> <activity_id> [--push]
-```
-
-Команда тянет `dfa_timeseries` + `work_segments` из БД, прогоняет `detect_hrv_thresholds`, патчит **только** HRVT2-производные поля (`hrvt2_pace` для Run, `hrvt2_power` для Ride; другие поля не трогает, чтобы не возникало случайных перерасчётов из-за float rounding). С `--push` сразу дёргает `actor_update_zones`. Push блокируется если activity не последний валидный ramp для своего спорта (защита от пуша по устаревшему тесту).
+Старые строки `activity_hrv` без `hrvt2_pace` / `hrvt2_power` drift detector не учитывает. Пересчёт одного теста — CLI `reprocess-ramp-test`, см. `docs/OPERATIONS.md`.
 
 ---
 
 ## Утреннее Telegram-сообщение
 
-Telegram — компактный summary, детали в webapp. Формат:
+Telegram — компактный summary, детали в webapp. Основа — `tasks/formatter.py:build_morning_message`, остальные блоки добавляет `_actor_send_user_morning_report`:
 
-```
-Recovery 72 (good), HRV 🟢
-🏃 Tempo Run 40min
-TSB: -35 🔴 (high risk)
-
-🔔 ПОРОГИ — РАССМОТРИ ОБНОВЛЕНИЕ
-━━━━━━━━━━━━━━━━━━━━━
-HRVT2 172 bpm
-Текущий LTHR: 153 bpm (+12.4%)
-→ Обнови в настройках
-
-[Кнопка: Открыть отчёт]
-```
-
-Блоки:
-
-1. **Recovery + HRV** — всегда. Score, category, HRV emoji (🟢/🟡/🔴).
-2. **Тренировка на сегодня** — если есть. Название + ` (adapted)` если адаптирована.
-3. **TSB** — только если < −30 (🔴 high risk). Зоны `optimal`/`gray`/`fresh`/`transition` (TSB ≥ −30) — без отдельной строки в утреннем сообщении.
-4. **Threshold drift** — только если обнаружен сдвиг. Яркий блок с разделителем + inline-кнопка `Обновить зоны` (видна при медиум R²-tier).
-5. **Кнопка** «Открыть отчёт» — InlineKeyboardButton с web_app URL.
+1. **Recovery + HRV** — всегда: score, category, HRV emoji.
+2. **TSB** — только при < −30 (🔴 high risk). Остальные зоны отдельной строки не дают.
+3. **Требуется адаптация** — строка с max zone + кнопка «Адаптировать: {name}».
+4. **Threshold drift** — строка для LTHR и threshold pace + кнопка «Обновить зоны». Сдвиг FTP текста не даёт, только кнопку.
+5. **Кнопки** «Открыть отчёт» и, если пора тестироваться, «Создать Ramp Test».
 
 AI-рекомендация **не дублируется** в Telegram — только в webapp.
 

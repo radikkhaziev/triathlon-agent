@@ -82,7 +82,7 @@ Spragg et al. 2023 (C3) показали: про-велогонщики с лу�
 | Модуль | Связь | Где |
 |---|---|---|
 | **Decoupling** | Whole-activity Pa:Hr — переиспользуем как один из 6 deltas (`decoupling_pct`) | `data/db/activity.py:ActivityDetail.decoupling`, `docs/knowledge/decoupling.md` |
-| **`is_valid_for_decoupling`** | Eligibility filter — переиспользуем напрямую | `data/metrics.py:594` |
+| **`is_valid_for_decoupling`** | Eligibility filter — переиспользуем напрямую | `data/metrics.py:is_valid_for_decoupling` |
 | **DFA α1** | Bonus signal: `dfa_a1_late_mean < 0.5` усиливает metabolic-erosion гипотезу | `activity_hrv.dfa_a1_mean`, `docs/knowledge/dfa-alpha1.md` |
 | **RPE** | `rpe_excess` против `expected_rpe(IF)` — confirmer в neuromuscular ветке (post-activity, не late-window — см. spec §4.2 A3) | `activities.rpe` |
 | **Aerobic Efficiency** | EF тренд — long-term durability proxy, но per-activity не используется | `docs/knowledge/aerobic-efficiency.md` |

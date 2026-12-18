@@ -86,7 +86,7 @@ Thresholds are detected by finding the HR values where the α1 timeseries crosse
 
 ### Detection Strategy
 
-Detection requires a **ramp segment** — a period of progressively increasing HR (warm-up, step test, ramp test). Implementation gates on minimum sample count (~100 s of paired α1/HR points) and an α1 range that brackets the HRVT crossings — concretely `max(α1) ≥ 0.9` and `min(α1) ≤ 0.80` (`data/hrv_activity.py:_detect_thresholds`). The gate is intentionally looser than the canonical 1.0 / 0.75 crossings so a noisy session that only just reaches the ramp endpoints still produces a fit. Strict monotonicity is not enforced, so progressive efforts with brief plateaus are still detectable. Steady-state workouts do not yield threshold estimates, but Ra/Da metrics are still computed.
+Detection requires a **ramp segment** — a period of progressively increasing HR (warm-up, step test, ramp test). Implementation gates on minimum sample count (~100 s of paired α1/HR points) and an α1 range that brackets the HRVT crossings — concretely `max(α1) ≥ 0.9` and `min(α1) ≤ 0.80` (`data/hrv_activity.py:detect_hrv_thresholds`). The gate is intentionally looser than the canonical 1.0 / 0.75 crossings so a noisy session that only just reaches the ramp endpoints still produces a fit. Strict monotonicity is not enforced, so progressive efforts with brief plateaus are still detectable. Steady-state workouts do not yield threshold estimates, but Ra/Da metrics are still computed.
 
 Steps:
 1. Find a candidate ramp segment (sufficient duration + α1 range covering the thresholds).

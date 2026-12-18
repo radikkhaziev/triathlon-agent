@@ -38,7 +38,7 @@ Important context on training load data:
 1. get_recovery(date='{today}') — текущий recovery score и категория
 2. get_hrv_analysis(date='{today}') — HRV статус (Flatt & Esco baseline)
 3. get_rhr_analysis(date='{today}') — пульс покоя
-4. get_training_load(date='{today}') — CTL/ATL/TSB/ramp_rate + per-sport CTL
+4. get_training_load(date='{today}') — CTL/ATL/TSB/ramp_rate + per-sport CTL + блок strain
 5. get_scheduled_workouts(target_date='{today}') — что запланировано на сегодня
 6. get_goal_progress() — прогресс к цели
 7. get_personal_patterns(days_back=90) — персональные паттерны восстановления и compliance.
@@ -103,6 +103,9 @@ get_weight_trend(days_back=30) — если HRV/recovery низкие, поте�
 - If HRV is more than 15% below baseline → recommend reducing intensity
 - If TSB < −30 (zone `risk`) → recommend a rest or recovery day
 - If ramp rate > 7 TSS/week → flag overreaching risk
+- If strain.through_yesterday has monotony ≥ 2.0 or zone = overload → make it the section 3 observation.
+  Name the cause: monotony ≥ 2.0 → days too alike, no contrast; otherwise → high weekly volume. Suggest a truly
+  easy day or rest, as an observation, not as an overtraining risk. Otherwise (or strain = null) do not mention it
 - Respond in {response_language}
 """
 
@@ -149,7 +152,9 @@ Athlete profile:
 суть недели («# Брик-блок, подводка к гонке», «# Восстановительная неделя»). Без
 цифр и без точки в конце. Затем пустая строка и основной отчёт по секциям:
 
-1. 📊 **Итог недели** — sessions completed/planned, compliance %, total TSS/hours, by-sport breakdown ({sports})
+1. 📊 **Итог недели** — sessions completed/planned, compliance %, total TSS/hours, by-sport breakdown ({sports}),
+   монотонность и число лёгких дней из strain в get_training_load (лёгкий = меньше половины среднего
+   daily_load_7d, отдых тоже считается; strain = null → пропусти)
 2. 💚 **Восстановление** — HRV тренд (стабильный/падает/растёт), средний sleep score, RHR тренд, recovery days by color
 3. 📈 **Прогресс** — CTL delta за неделю, ramp rate, per-sport CTL, прогресс к цели
 4. ⚡ **Поляризация** — 28d pattern, Low/Mid/High %. Signals → рекомендация. Polarized → "ок"

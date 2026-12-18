@@ -111,10 +111,10 @@ class TestToolGroupIntegrity:
         all_names: set[str] = set()
         for tools in TOOL_GROUPS.values():
             all_names.update(tools)
-        # 53 tools total (7 core + 10 workouts + 7 tracking + 24 analysis + 5 admin).
+        # 54 tools total (7 core + 10 workouts + 7 tracking + 25 analysis + 5 admin).
         # `garmin` group removed — see CLAUDE.md changelog for the deletion.
         expected = sum(len(t) for t in TOOL_GROUPS.values())
-        assert len(all_names) == expected == 53
+        assert len(all_names) == expected == 54
 
     def test_core_has_essential_tools(self):
         core = set(TOOL_GROUPS["core"])

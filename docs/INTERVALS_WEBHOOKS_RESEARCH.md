@@ -1,580 +1,140 @@
-# Intervals.icu Webhooks — Исследование
+# Intervals.icu Webhooks — справочник
 
-> Цель: задокументировать реальную форму каждого webhook event type от Intervals.icu.
-> Cookbook описывает типы, но не shape payload'ов. Мы исследуем на живом трафике.
+> Реальная форма каждого webhook event type от Intervals.icu. Cookbook описывает типы, но не shape payload'ов; всё ниже снято с живого трафика (2026-04-15/16).
 
-**Status:** ✅ Завершено — все 10 из 10 event types исследованы, 8 из 10 dispatchers реализованы (2026-04-18)
-**Monitoring:** parse/drift ошибки логируются в stdout; Sentry получает только `capture_exception` при падении диспатчера.
-**Endpoint:** `POST /api/intervals/webhook` (`api/routers/intervals/webhook.py`)
-**Dispatchers:** WELLNESS ✓, CALENDAR ✓, SPORT_SETTINGS ✓, FITNESS ✓, APP_SCOPE ✓, ACHIEVEMENTS ✓, ACTIVITY_UPLOADED ✓, ACTIVITY_UPDATED ✓, ACTIVITY_ANALYZED ✓ (save-only, as UPDATED). Skipped: ACTIVITY_DELETED.
+**Status:** ✅ 10 из 10 event types исследованы, 9 обрабатываются; `ACTIVITY_DELETED` пропускается намеренно.
+**Код:** `POST /api/intervals/webhook` → `api/routers/intervals/webhook.py` (таблица `dispatchers` в `_handle_webhook_event`), модели — `IntervalsWebhookPayload` / `IntervalsWebhookEvent` в `api/dto.py`.
+**Monitoring:** parse/drift ошибки — только в лог; в Sentry идут исключения диспатчеров.
 
 ---
 
-## Общая структура payload (подтверждено 2026-04-15)
+## Общая структура payload
 
-```json
-{
-  "secret": "<shared secret из Webhook Secret field>",
-  "events": [
-    {
-      "athlete_id": "i317960",
-      "type": "WELLNESS_UPDATED",
-      "timestamp": "2026-04-15T16:29:56.819+00:00",
-      "records": [ ... ]
-    }
-  ]
-}
-```
+`{"secret": "...", "events": [{"athlete_id": "i317960", "type": "...", "timestamp": "ISO 8601", ...}]}`
 
-- `secret` — shared secret, проверяем через `hmac.compare_digest` vs `INTERVALS_WEBHOOK_SECRET`
-- `events` — массив (batch), один webhook может содержать несколько событий
-- `athlete_id` — формат `i{number}`, маппим на `users.athlete_id`
-- `timestamp` — ISO 8601 с timezone
-- `records` — содержимое зависит от `type` (см. ниже), **может быть пустым**
-- `activity` — **отдельное поле** (не внутри `records`), используется для ACTIVITY_* events
+- `secret` — сверяется через `hmac.compare_digest` с `INTERVALS_WEBHOOK_SECRET`. Заголовок `Authorization` для проверки не используется.
+- `events` — batch: в одном запросе может быть несколько событий.
+- `athlete_id` — формат `i{number}`, маппится на `users.athlete_id`.
+- Endpoint всегда отвечает 200: на 4xx/5xx Intervals.icu повторяет или отключает webhook.
 
-**Request headers (наблюдено):**
-```
-User-Agent: Java-http-client/17.0.14
-Content-Type: application/json
-Authorization: <value from webhook auth settings, not used for verification>
-```
+## Паттерны доставки данных
 
----
+| # | Поле данных | Кто использует |
+|---|---|---|
+| 1 | `records[]` — массив | `WELLNESS_UPDATED`, `FITNESS_UPDATED` |
+| 2 | `activity` — один объект, **не** в `records` | все `ACTIVITY_*` |
+| 3 | `sportSettings[]` — **все** виды спорта, а не только изменённый | `SPORT_SETTINGS_UPDATED` |
+| 4 | ничего, только факт события | `CALENDAR_UPDATED` |
+| 5 | поля прямо в event object | `APP_SCOPE_CHANGED` |
 
-## Четыре паттерна доставки данных
+`extra='allow'` в `IntervalsWebhookEvent` сохраняет новые поля, которые Intervals.icu может добавить.
 
-| # | Паттерн | Поле данных | Кто использует |
+## Типы событий и обработка
+
+| Event type | Scope | Диспатчер | Действие |
 |---|---|---|---|
-| 1 | **Data via `records[]`** | `events[].records` — массив объектов | `WELLNESS_UPDATED`, `FITNESS_UPDATED` |
-| 2 | **Data via `activity`** | `events[].activity` — один объект (не массив!) | `ACTIVITY_UPLOADED`, `ACTIVITY_ANALYZED`, `ACTIVITY_UPDATED`, `ACTIVITY_ACHIEVEMENTS`, `ACTIVITY_DELETED` (minimal stub) |
-| 3 | **Data via `sportSettings[]`** | `events[].sportSettings` — массив **ВСЕХ** sport settings (не только изменённого) | `SPORT_SETTINGS_UPDATED` |
-| 4 | **Notification-only** | все поля пусты / отсутствуют | `CALENDAR_UPDATED` |
-| 5 | **Data via top-level event fields** | `client_id`, `client_name`, `scope`, `deauthorized` прямо в event object | `APP_SCOPE_CHANGED` |
-
-**✅ Реализовано:** `IntervalsWebhookEvent` (`api/dto.py`) имеет typed fields для всех паттернов:
-- `records: list[dict]` — WELLNESS_UPDATED, FITNESS_UPDATED
-- `sport_settings: list[dict] = Field(alias="sportSettings")` — SPORT_SETTINGS_UPDATED
-- `activity: dict | None` — ACTIVITY_* events
-- `scope: str | None`, `deauthorized: bool | None` — APP_SCOPE_CHANGED
-- `extra='allow'` — forward-compat для новых полей
-Для **sportSettings delivery** — полные настройки всех видов спорта inline, парсить через `SportSettingsDTO`.
-Для **notification-only** — dispatch existing sync actor → он сходит в REST API.
+| `WELLNESS_UPDATED` | WELLNESS | `_dispatch_wellness` | `actor_user_wellness` на каждый record, по возрастанию `updated` |
+| `FITNESS_UPDATED` | WELLNESS | `_dispatch_fitness` | `actor_save_fitness_projection` |
+| `CALENDAR_UPDATED` | CALENDAR | `_dispatch_calendar` | `actor_user_scheduled_workouts` + `actor_sync_athlete_goals` |
+| `SPORT_SETTINGS_UPDATED` | SETTINGS | `_dispatch_sport_settings` | `actor_sync_athlete_settings` с настройками из payload, без обратного запроса к API |
+| `ACTIVITY_UPLOADED` | ACTIVITY | `_dispatch_activity_uploaded` | `Activity.save_bulk` + погода и поля деталей из payload → `actor_update_activity_details`; отложенный rename по allowlist |
+| `ACTIVITY_UPDATED` | ACTIVITY | `_dispatch_activity_updated` | только `Activity.save_bulk`; акторов нет, иначе цикл rename → update |
+| `ACTIVITY_ANALYZED` | ACTIVITY | `_dispatch_activity_updated` | то же |
+| `ACTIVITY_ACHIEVEMENTS` | ACTIVITY | `_dispatch_achievements` | `ActivityAchievement.save_bulk` + `ActivityDetail.patch` → Telegram |
+| `APP_SCOPE_CHANGED` | — | `_dispatch_scope_changed` | обновить `intervals_oauth_scope` или `clear_oauth_tokens()` |
+| `ACTIVITY_DELETED` | ACTIVITY | — | не обрабатывается |
+| `CALENDAR_EVENT_UPDATED`, `CALENDAR_EVENT_DELETED` | CALENDAR | — | deprecated, не включены |
+| `CHAT_UPDATE` | CHATS | — | не включён, не нужен |
 
 ---
 
-## Статус исследования по event types
-
-### ✅ Исследовано
+## Особенности по типам
 
 #### WELLNESS_UPDATED
 
-- **Паттерн:** Data delivery
-- **DTO:** `WellnessDTO` (`data/intervals/dto.py`) — парсится без ошибок
-- **Первый sample:** 2026-04-15
-- **`records` shape:**
-```json
-[{
-  "id": "2026-04-15",
-  "ctl": 18.411747,
-  "atl": 37.385643,
-  "rampRate": 4.692177,
-  "ctlLoad": 14.0,
-  "atlLoad": 14.0,
-  "sportInfo": [{"type": "Ride", "eftp": 207.82, "wPrime": 17460.5, "pMax": 642.5}],
-  "updated": "2026-04-15T16:29:54.818+00:00",
-  "weight": 77.36,
-  "restingHR": 59,
-  "hrv": 46.0,
-  "sleepSecs": 22242,
-  "sleepScore": 76.0,
-  "sleepQuality": 3,
-  "bodyFat": 24.6,
-  "steps": 11208,
-  "tempWeight": false,
-  "tempRestingHR": false
-}]
-```
-- **Заметки:**
-  - `id` = дата в ISO (`YYYY-MM-DD`)
-  - `tempWeight` / `tempRestingHR` — boolean, отсутствуют в DTO → игнорируются (Pydantic `extra='ignore'`)
-  - `vo2max` — появляется после outdoor run (Garmin расчёт). Поле уже есть в `WellnessDTO` как `vo2max: float | None` → парсится корректно.
-  - Содержит полный wellness record, достаточный для прямой записи в БД
-  - **⚠️ Очень шумный:** Garmin Connect синхронизирует steps, weight, bodyFat в реальном времени → каждое обновление генерирует отдельный webhook. Наблюдение: **6 events за 30 минут** после одной тренировки, из которых 5 отличаются только `steps` (+20-40 шагов) или `weight`/`bodyFat` (Garmin scale sync). CTL/ATL/rampRate/ctlLoad/atlLoad **идентичны** во всех — новой тренировочной нагрузки нет.
-  - Реально значимые обновления (с изменением CTL/ATL): ~2-3 раза в день
-  - Шумные обновления (только steps/weight): ~10-20 раз в день при активном Garmin
-- **Dispatch plan:**
-  - Trigger `actor_user_wellness(user, dt, force=True)` для consistency с downstream pipelines (HRV/RHR/recovery score)
-  - **Debounce обязателен!** Без debounce получим 10-20 полных HRV/RHR/recovery пересчётов в день при том что данные не изменились. Варианты:
-    - Самый простой: пропускать если `ctlLoad == 0 AND atlLoad == 0` (нет новой тренировочной нагрузки → steps/weight drift, можно игнорировать или ставить в low-priority очередь)
-    - Или: сравнивать `updated` timestamp с последним обработанным — если delta < 10 min, skip
-    - Или: Dramatiq dedup по `(user_id, date)` — если задача с таким ключом уже в очереди, не добавлять
+Sample: A.1. DTO: `WellnessDTO`.
+
+- `id` — дата (`YYYY-MM-DD`). Record полный, его хватает для записи в БД.
+- `vo2max` появляется после outdoor run. `tempWeight` / `tempRestingHR` в DTO нет, они игнорируются.
+- **Очень шумный:** Garmin присылает steps / weight / bodyFat в реальном времени. Наблюдалось 6 событий за 30 минут, 5 из них без новой нагрузки; за день 10–20 шумных против 2–3 значимых. Debounce в диспатчере нет.
 
 #### CALENDAR_UPDATED
 
-- **Паттерн:** Notification-only
-- **DTO:** `None` (records пуст)
-- **Первый sample:** 2026-04-16
-- **`records` shape:** `[]` (пустой массив)
-- **Sentry status:** `EMPTY` (expected)
-- **Заметки:**
-  - Срабатывает при любом изменении в календаре (добавление/удаление/перемещение тренировки)
-  - Не содержит информации о том ЧТО конкретно изменилось — только факт изменения
-  - Для получения актуальных данных нужен `GET /api/v1/athlete/{id}/events`
-- **Dispatch plan:** Trigger `actor_fetch_user_workouts(user)` → он заберёт свежий календарь через API
+Sample: A.2. `records` всегда пуст: неизвестно, что именно изменилось, поэтому календарь перечитывается через API. Срабатывает на добавление, удаление и перенос тренировки.
 
 #### FITNESS_UPDATED
 
-- **Паттерн:** Data delivery via `records[]` (fitness projection — subset of wellness)
-- **DTO:** `WellnessDTO` — подходит (все поля optional, `extra='ignore'`)
-- **Первый sample:** 2026-04-16
-- **`records` shape (один record):**
-```json
-{
-  "id": "2026-04-29",
-  "ctl": 13.192596,
-  "atl": 5.0595965,
-  "rampRate": -2.3926125,
-  "ctlLoad": 0.0,
-  "atlLoad": 0.0,
-  "sportInfo": [{"type": "Ride", "eftp": 205.54587, "wPrime": 17269.436, "pMax": 635.4867}],
-  "updated": "2026-04-16T04:43:50.268+00:00"
-}
-```
-- **Заметки:**
-  - **Только fitness-поля** — нет `weight`, `restingHR`, `hrv`, `sleepSecs`, `sleepScore`, `bodyFat`, `steps` (в отличие от WELLNESS_UPDATED)
-  - **Массовый batch** (intra-day, после activity-analysis): обычно **14 records** — от сегодня до даты гонки (2026-09-15). Это вся будущая кривая CTL/ATL/eFTP при текущей нагрузке + zero future load assumption.
-  - **Midnight finalisation case** (наблюдён в проде 2026-05): payload может также содержать **past records** — Intervals пересчитывает вчера/позавчера, снимая planned-bake с `ctlLoad` после midnight cutoff. То есть `id` бывает `<= today`, не только `> today`. Обработчик в `tasks/actors/fitness.py` пишет past+today в `wellness` (через `Wellness.update_loads`), future оставляет только в `fitness_projection`.
-  - `id` = дата (прошлая, сегодняшняя или будущая); типичный диапазон от `2026-04-16` до `2026-09-15`
-  - Последний record: CTL падает с 17.9 до 0.48 к дню гонки, eFTP с 207.8 до 178.9 — реалистичная деградация при полном stop
-  - `sportInfo` содержит eFTP/wPrime/pMax per sport type (только Ride в данном случае)
-  - `WellnessDTO` парсит корректно (confirmed — все поля optional)
-  - Частота: после каждого analysis активности (пересчёт всей fitness кривой) + раз в день после midnight finalisation
-- **Dispatch plan:** future records → только в `fitness_projection` таблицу (projection, не факт). Past+today → дополнительно в `wellness` через `Wellness.update_loads` (только `ctl/atl/ramp_rate/ctl_load/atl_load`, NOT hrv/sleep/etc.) — это снимает «stale baseline» баг в `recompute_today_loads`. См. §FITNESS_PROJECTION ниже.
+Sample: A.3. DTO: `WellnessDTO` (только fitness-поля: нет веса, HRV, сна, шагов).
 
-#### FITNESS_UPDATED — расшифровка projection
-
-Intervals.icu после каждой активности пересчитывает **всю будущую кривую fitness** при допущении "zero future load" (юзер больше не тренируется). Результат — batch из 14 records от сегодня до даты гонки:
-
-| # | `id` (дата) | `ctl` | `atl` | `rampRate` | `eFTP Ride` | Комментарий |
-|---|---|---|---|---|---|---|
-| 1 | 2026-04-16 | 17.98 | 32.81 | +3.26 | 207.82 | Сегодня (после зарядки, 3 TSS) |
-| 2 | 2026-04-17 | 17.56 | 28.44 | +2.13 | 207.82 | |
-| 3 | 2026-04-18 | 17.14 | 24.65 | +0.74 | 207.82 | |
-| 4 | 2026-04-19 | 16.74 | 21.37 | -0.34 | 207.61 | rampRate уходит в минус |
-| 5 | 2026-04-20 | 16.35 | 18.53 | -1.37 | 207.41 | |
-| 6 | 2026-04-21 | 15.96 | 16.06 | -2.56 | 207.20 | ATL ≈ CTL crossover |
-| ... | ... | ↘ | ↘ | ~ -2.5 | ↘ | Exponential decay |
-| 13 | 2026-04-29 | 13.19 | 5.12 | -2.39 | 205.55 | 2 недели без нагрузки |
-| **14** | **2026-09-15** | **0.48** | **0.00** | **-0.09** | **178.86** | **Дата гонки (Ironman 70.3)** |
-
-**Что это:**
-- Тот же график что Intervals.icu показывает в "Fitness" chart → секция "projected fitness"
-- CTL деградирует экспоненциально: 17.98 → 0.48 за 5 месяцев (τ_CTL = 42 дня)
-- ATL падает быстрее (τ_ATL = 7 дней): 32.81 → 0.00 за ~3 недели
-- eFTP тоже деградирует по модели Intervals.icu: 207.82 → 178.86 (−14%)
-- Пропущены промежуточные даты (нет 04-24, нет 05-01 → 09-14) — Intervals.icu шлёт только **key points** кривой, не каждый день
-- Последний record = целевая дата гонки из athlete_goals — Intervals.icu привязывает проекцию к Race A
-
-**Практическая ценность:**
-- Можно визуализировать в Dashboard как "fitness projection" кривую
-- Полезно для AI: "если не тренироваться, к гонке CTL = 0.48, eFTP упадёт на 14%"
-- Можно показывать в morning report как "дней до гонки: N, projected CTL: X"
-
-**Ограничения:**
-- Это **worst case** (zero load assumption) — не прогноз с плановой нагрузкой
-- Не писать в `wellness` таблицу — это projection, не реальные наблюдения
-- Возможно: отдельная таблица `fitness_projection` или хранить в memory для Dashboard rendering
-- Высокая частота (после каждой активности), batch size масштабируется с TSS:
-  - 3 TSS (зарядка) → 14 records
-  - 23 TSS (Z2 Run) → 38 records
-  - 41 TSS (VirtualRide Tempo) → 60 records
-  - Больше TSS = более детальная projection-кривая
+- Это вся будущая кривая CTL / ATL / eFTP до даты гонки при **нулевой будущей нагрузке**: worst case, не прогноз по плану. Шлются ключевые точки, а не каждый день.
+- Размер batch растёт с TSS активности: 3 TSS → 14 records, 23 → 38, 41 → 60.
+- **Midnight finalisation** (прод, 2026-05): приходят и прошлые даты. Intervals.icu пересчитывает вчера/позавчера и снимает planned-bake с `ctlLoad`.
+- Поэтому `tasks/actors/fitness.py` пишет будущее только в `fitness_projection`, а прошлое и сегодня — ещё и в `wellness` (`Wellness.update_loads`: только нагрузки, не HRV и не сон). Это снимает устаревшую базу в `recompute_today_loads`.
 
 #### ACTIVITY_UPLOADED
 
-- **Паттерн:** Data delivery via **`activity`** (отдельное поле, не `records[]`!)
-- **DTO:** `ActivityDTO` (полное совпадение формы, не проверено парсингом)
-- **Первый sample:** 2026-04-16
-- **`activity` shape (top-level ключи, 70+ полей):**
-```json
-{
-  "id": "i140242265",
-  "start_date_local": "2026-04-16T06:52:46",
-  "type": "Workout",
-  "name": "AI: Зарядка День Б",
-  "moving_time": 887,
-  "elapsed_time": 947,
-  "has_heartrate": true,
-  "average_heartrate": 94,
-  "max_heartrate": 118,
-  "calories": 74,
-  "icu_training_load": 3,
-  "device_name": "Garmin fenix 7",
-  "source": "GARMIN_CONNECT",
-  "external_id": "22542800955",
-  "file_type": "fit",
-  "icu_athlete_id": "i317960",
-  "icu_hr_zones": [145, 153, 162, 171, 176, 181, 190],
-  "icu_hr_zone_times": [893, 0, 0, 0, 0, 0, 0],
-  "lthr": 172,
-  "icu_resting_hr": 57,
-  "icu_weight": 77.769,
-  "trimp": 4.4902906,
-  "compliance": 0.0,
-  "hr_load": 3,
-  "hr_load_type": "HRSS",
-  "athlete_max_hr": 190,
-  "icu_intensity": 33.80617,
-  "interval_summary": ["4x 48s 84bpm", "3x 13s 86bpm", ...],
-  "stream_types": ["time", "cadence", "heartrate", "temp"],
-  "skyline_chart_bytes": "...(base64)...",
-  "analyzed": "2026-04-16T05:10:24.107+00:00",
-  "created": "2026-04-16T05:10:23.545+00:00",
-  "icu_sync_date": "2026-04-16T05:10:24.107+00:00",
-  "recording_stops": [18, 105, 202, 321, 462],
-  "...": "ещё ~40 полей"
-}
-```
-- **Samples:** 3 different activity types observed:
-  - **Workout** (зарядка, 3 TSS) — Garmin fenix 7, HR only, minimal fields
-  - **VirtualRide** (Tempo, 41 TSS) — Garmin Edge 840, with power (device_watts), power zones, achievements
-  - **Run** (Z2 Base, 23 TSS) — Garmin fenix 7, GPS + elevation + weather + pace zones
+Samples: A.4 (VirtualRide), A.5 (Workout), A.7 (Run). DTO: `ActivityDTO`, 70+ полей.
 
-- **Заметки:**
-  - **⚠️ Данные в `activity` поле, не в `records[]`!** Наш `IntervalsWebhookEvent` model сейчас не имеет этого поля явно — оно сохраняется через `extra='allow'`, но не парсится и не типизируется. **TODO:** добавить `activity: dict[str, Any] | None = None` в `IntervalsWebhookEvent` (`api/dto.py`).
-  - `records=[]` пуст для этого типа — вот почему лог показывал `records=0 parsed=0`
-  - **Полные данные** — ID, имя, тип, HR, зоны, training load, device, source, interval summary. Достаточно для direct save без API callback.
-  - `source: "GARMIN_CONNECT"` — важно для фильтрации Strava (мы уже фильтруем `source == STRAVA` в polling pipeline)
-  - `analyzed` timestamp присутствует — для всех 3 samples analysis произошёл мгновенно (`analyzed == icu_sync_date`). `ACTIVITY_ANALYZED` event отдельно **не приходил**.
-  - `compliance` — planned vs actual matching score (0.0 для зарядки без matched plan, 100.2 для VirtualRide, 95.6 для Run)
-  - `paired_event_id` — ID запланированной тренировки, если match найден
-
-- **Shape зависит от типа активности:**
+- Данных хватает для прямой записи без запроса к API; для DFA всё равно нужен FIT-файл.
+- `source` нужен для фильтра Strava. `paired_event_id` — найденная плановая тренировка, `compliance` — процент совпадения с ней.
+- Иногда приходит stub удалённой активности без `start_date_local`, его отсекает `_is_stub_activity`.
+- **Состав полей зависит от типа:**
 
 | Поля | Workout | VirtualRide | Run (outdoor) |
 |---|---|---|---|
-| HR data | ✅ | ✅ | ✅ |
-| Power data | ❌ | ✅ `device_watts`, `icu_ftp`, power zones | ✅ running power, но без power zones |
-| Pace/GAP | ❌ | ❌ | ✅ `pace`, `gap`, `gap_model`, `threshold_pace`, `pace_zones` |
-| Elevation | ❌ | ❌ | ✅ `total_elevation_gain/loss`, `altitude` |
-| GPS | ❌ | ❌ | ✅ `latlng`, `route_id` |
-| Weather | ❌ | ❌ | ✅ `average_weather_temp`, `feels_like`, `wind_speed/gust`, `headwind/tailwind_%`, `clouds`, `rain/snow` |
-| Warmup/cooldown | ❌ | ❌ | ✅ `icu_warmup_time: 300`, `icu_cooldown_time: 300` |
-| Achievements | ❌ | ✅ (also in separate ACTIVITY_ACHIEVEMENTS event) | ❌ (Z2 run, no PRs) |
-| Efficiency | ❌ | ✅ `decoupling`, `efficiency_factor`, `power_hr`, `variability_index` | ❌ |
-| stream_types | `time, cadence, heartrate, temp` | `time, watts, cadence, heartrate, distance, velocity_smooth, temp, hrv, respiration, torque` | `time, watts, cadence, heartrate, distance, altitude, latlng, velocity_smooth, hrv, respiration, torque, fixed_altitude` |
-| `skyline_chart_bytes` | ✅ | ✅ | ✅ |
-
-- **Dispatch plan:** `actor_fetch_user_activities(user, oldest=dt, newest=dt)` для consistency с существующим pipeline, ИЛИ direct save через `Activity.save_bulk` из webhook payload (рискованнее, но fast). Для DFA analysis всё равно нужен FIT файл → отдельный fetch.
+| HR, `skyline_chart_bytes` | ✅ | ✅ | ✅ |
+| Power | — | ✅ + `icu_ftp`, power zones | ✅ running power, без зон |
+| Pace / GAP, `pace_zones` | — | — | ✅ |
+| Elevation, GPS (`latlng`, `route_id`) | — | — | ✅ |
+| Погода (`average_weather_temp`, ветер, осадки) | — | — | ✅ |
+| `icu_warmup_time` / `icu_cooldown_time` | — | — | ✅ |
+| `decoupling`, `icu_efficiency_factor`, `icu_power_hr`, `icu_variability_index` | — | ✅ | — |
+| `icu_achievements` | — | ✅ | — (не было PR) |
+| HRV в `stream_types` | — | ✅ | ✅ |
 
 #### ACTIVITY_ACHIEVEMENTS
 
-- **Паттерн:** Data delivery via `activity` (как ACTIVITY_UPLOADED, **не** `records[]`)
-- **DTO:** `ActivityDTO` (superset — больше полей чем у ACTIVITY_UPLOADED)
-- **Первый sample:** 2026-04-16
-- **`activity` дополнительные поля** (отличия от ACTIVITY_UPLOADED для той же активности):
-```json
-{
-  "icu_rolling_w_prime": 17460.543,
-  "icu_rolling_p_max": 642.51904,
-  "icu_rolling_ftp": 208,
-  "icu_rolling_ftp_delta": 0,
-  "icu_atl": 38.26616,
-  "icu_ctl": 18.94321,
-  "carbs_used": 113,
-  "icu_achievements": [
-    {
-      "id": "ps0_5",
-      "type": "BEST_POWER",
-      "watts": 500,
-      "secs": 5,
-      "point": {"start_index": 392, "end_index": 397, "secs": 5, "value": 500}
-    }
-  ]
-}
-```
-- **Заметки:**
-  - Приходит через **~60 секунд** после ACTIVITY_UPLOADED — Intervals.icu отдельно считает achievements
-  - Enriched version: добавляет rolling FTP/wPrime/pMax, FTP delta (для отслеживания PR), ATL/CTL snapshot на момент активности, carbs_used
-  - `icu_rolling_ftp_delta: 0` = FTP не изменился после этой тренировки (не PR)
-  - `icu_achievements` — список PR'ов/milestones. В данном случае: 5-second best power 500W
-  - Можно использовать для уведомлений в Telegram: "🏆 New 5s power PR: 500W!"
-  - Если `icu_rolling_ftp_delta != 0` → FTP change detected → обновить `athlete_settings`
-- **Dispatch plan:**
-  - **Persist** через `ActivityAchievement.save_bulk(user_id, activity_id, activity)` — таблица `activity_achievements` (миграция `u1b2c3d4e5f6`). Одна строка на каждый item в `icu_achievements[]` + одна синтетическая `FTP_CHANGE`-строка если `icu_rolling_ftp_delta != 0` (с `extra={"delta": ...}`). Идемпотентно через `UNIQUE(user_id, activity_id, achievement_id)` — Intervals.icu может ретрансмитить webhook. Источник истины для будущего social-sharing UI (списки power PR'ов / FTP-апдейтов / milestones).
-  - Telegram notification через `actor_send_achievement_notification` при наличии achievements (отправляется ПОСЛЕ persist, чтобы Telegram-outage не стоил данных).
-  - Если `icu_rolling_ftp_delta != 0` → `actor_sync_athlete_settings(user)` для refresh пороговых значений (Phase 2 — пока FTP_CHANGE-строка только в `activity_achievements`, не в `athlete_settings`).
-  - Persistence error не блокирует Telegram-нотификацию (`try/except` + `sentry_sdk.capture_exception`) — realtime ping важнее архива.
+Sample: A.6. Приходит примерно через 60 секунд после `ACTIVITY_UPLOADED` и только при PR / milestone.
 
-#### SPORT_SETTINGS_UPDATED
-
-- **Паттерн:** Data delivery via **`sportSettings[]`** (4-й паттерн — ни `records`, ни `activity`)
-- **DTO:** `SportSettingsDTO` (частичный match — модель покрывает subset полей)
-- **Первый sample:** 2026-04-16 (тест: FTP Ride 208 → 210 → 208)
-- **`sportSettings` shape:** массив **ВСЕХ** sport settings (Ride, Run, Swim, Other), даже если изменился только один:
-```json
-{
-  "sportSettings": [
-    {
-      "id": 1340913,
-      "athlete_id": "i317960",
-      "types": ["Ride", "VirtualRide", "MountainBikeRide", "GravelRide", "TrackRide", "Cyclocross"],
-      "ftp": 210,
-      "lthr": 163,
-      "max_hr": 179,
-      "warmup_time": 1200,
-      "cooldown_time": 600,
-      "power_zones": [55, 75, 90, 105, 120, 150, 999],
-      "power_zone_names": ["Active Recovery", "Endurance", "Tempo", "Threshold", "VO2 Max", "Anaerobic", "Neuromuscular"],
-      "sweet_spot_min": 84,
-      "sweet_spot_max": 97,
-      "hr_zones": [131, 145, 151, 162, 167, 172, 179],
-      "hr_zone_names": ["Recovery", "Aerobic", "Tempo", "SubThreshold", "SuperThreshold", "Aerobic Capacity", "Anaerobic"],
-      "hr_load_type": "HRSS",
-      "load_order": "POWER_HR_PACE",
-      "mmp_model": {"type": "FFT_CURVES", "criticalPower": 180, "wPrime": 11760, "pMax": 612, "ftp": 183},
-      "display": {"colorScheme": "SOLID", "color": "#0863b2", "...": "~20 display prefs"},
-      "created": "2025-02-28T13:30:16.589+00:00",
-      "updated": "2026-04-16T08:56:23.068+00:00"
-    },
-    {"id": 1340914, "types": ["Run", "VirtualRun", "TrailRun"], "lthr": 153, "threshold_pace": 3.3898, "pace_zones": [...], "...": "full Run settings"},
-    {"id": 1340915, "types": ["Swim", "OpenWaterSwim"], "lthr": 172, "threshold_pace": 0.7092, "...": "full Swim settings"},
-    {"id": 1340916, "types": ["Other"], "lthr": 172, "...": "fallback settings"}
-  ]
-}
-```
-- **Заметки:**
-  - **⚠️ Данные в `sportSettings` поле, не в `records[]`!** Наш `IntervalsWebhookEvent` не имеет этого поля — сохраняется через `extra='allow'`. **TODO:** добавить `sport_settings: list[dict] | None = Field(None, alias="sportSettings")`.
-  - **ВСЕ виды спорта** присылаются при изменении **любого одного** — нет diff'а, нет указания что именно поменялось. Нужно сравнивать с cached `athlete_settings` в БД.
-  - `records=[]` пуст — данные полностью в `sportSettings`
-  - Каждый sport settings объект содержит: пороги (FTP, LTHR, max_hr, threshold_pace), зоны (power, HR, pace) с именами, display preferences, MMP model, warmup/cooldown times, created/updated timestamps
-  - `mmp_model` в Ride settings — критическая мощность (CP), W', pMax. Полезно для AI-анализа.
-  - `types[]` array позволяет маппить настройки на наш `AthleteSettings.sport` field (Ride → "Ride", Run → "Run", Swim → "Swim")
-  - `updated` timestamp показывает момент изменения — можно использовать для dedup
-- **Dispatch plan:**
-  - `actor_sync_athlete_settings(user)` для полного refresh, ИЛИ direct upsert из webhook payload
-  - Direct upsert предпочтительнее: payload содержит ВСЕ данные, не нужен обратный API call
-  - Стоит логировать что именно изменилось: сравнить `ftp`/`lthr`/`max_hr`/`threshold_pace` из webhook vs текущие `athlete_settings` в БД → Telegram notification "FTP updated: 208 → 210W"
-
----
-
-### Timeline: цепочка events после upload одной активности
-
-#### VirtualRide (Tempo, 41 TSS, Garmin Edge 840, with power)
-
-```
-T+0s    ACTIVITY_UPLOADED       — полные данные (70+ полей) через `activity`, power zones
-T+2s    FITNESS_UPDATED         — 60 records projection (CTL/ATL/eFTP от сегодня до гонки)
-T+2s    WELLNESS_UPDATED        — обновлённые CTL/ATL с учётом новой активности
-T+60s   ACTIVITY_ACHIEVEMENTS   — та же activity + rolling FTP + CTL/ATL + 5s power PR 500W
-```
-
-#### Run (Z2 Base, 23 TSS, Garmin fenix 7, outdoor GPS)
-
-```
-T+0s    ACTIVITY_UPLOADED       — полные данные через `activity`, GPS/weather/pace/elevation
-T+2s    FITNESS_UPDATED         — 38 records projection
-T+2s    WELLNESS_UPDATED        — обновлённые CTL/ATL + vo2max (впервые появился после outdoor run)
-        (нет ACTIVITY_ACHIEVEMENTS — Z2 run без PR)
-```
-
-#### Workout (зарядка, 3 TSS, Garmin fenix 7, HR only)
-
-```
-T+0s    ACTIVITY_UPLOADED       — минимальный набор полей через `activity`
-T+2s    FITNESS_UPDATED         — 14 records projection
-        (нет ACTIVITY_ACHIEVEMENTS — зарядка без PR)
-```
-
-**Общие наблюдения:**
-- `ACTIVITY_ANALYZED` **ни разу не прилетел** за все 3 тренировки (analysis мгновенный). Вероятно этот тип появляется только при **re-analysis** (ручной перезапуск в Intervals.icu UI), или для очень тяжёлых FIT файлов.
-- `ACTIVITY_ACHIEVEMENTS` приходит **только если есть PR/milestone** (VirtualRide had 5s power PR, Run и Workout нет)
-- `WELLNESS_UPDATED` после активности обновляет CTL/ATL, но затем идут **множественные шумные обновления** steps/weight от Garmin (см. debounce рекомендацию в WELLNESS_UPDATED §)
-
----
-
-### ⏳ Ожидает samples
-
----
-
-## Полный список типов (Intervals.icu)
-
-Из настроек OAuth app → Manage App → Webhook Types. Все типы указаны ниже с текущим статусом исследования.
-
-| # | Webhook Type | Scope Required | Description | Enabled | Статус |
-|---|---|---|---|---|---|
-| 1 | `APP_SCOPE_CHANGED` | — | Athlete changed permissions for this app | ☑️ | ✅ Top-level fields (scope, deauthorized) |
-| 2 | `CALENDAR_UPDATED` | CALENDAR | Calendar events updated and/or deleted | ☑️ | ✅ Notification-only |
-| 3 | `CALENDAR_EVENT_UPDATED` | CALENDAR | Calendar event updated (deprecated) | ☐ | — не включён |
-| 4 | `CALENDAR_EVENT_DELETED` | CALENDAR | Calendar event deleted (deprecated) | ☐ | — не включён |
-| 5 | `ACTIVITY_UPLOADED` | ACTIVITY | New activity uploaded | ☑️ | ✅ Data via `activity` |
-| 6 | `ACTIVITY_ANALYZED` | ACTIVITY | Existing activity re-analyzed | ☑️ | ✅ Data via `activity` (re-analysis only) |
-| 7 | `ACTIVITY_UPDATED` | ACTIVITY | Activity updated (e.g. name changed) | ☑️ | ✅ Data via `activity` |
-| 8 | `ACTIVITY_DELETED` | ACTIVITY | Activity deleted | ☑️ | ✅ Minimal `activity` (id + stubs) |
-| 9 | `ACTIVITY_ACHIEVEMENTS` | ACTIVITY | Athlete achieved something (FTP up etc.) | ☑️ | ✅ Data via `activity` (enriched) |
-| 10 | `WELLNESS_UPDATED` | WELLNESS | Weight, resting HR, HRV etc. updated | ☑️ | ✅ Data delivery |
-| 11 | `FITNESS_UPDATED` | WELLNESS | Fitness, fatigue, eFTP etc. updated | ☑️ | ✅ Data delivery (subset) |
-| 12 | `SPORT_SETTINGS_UPDATED` | SETTINGS | Sport settings (FTP, zones etc.) updated | ☑️ | ✅ Data via `sportSettings[]` |
-| 13 | `CHAT_UPDATE` | CHATS | New chat message, updated chats etc. | ☐ | — не включён, не нужен |
-
-### Детали по ожидающим типам
-
-#### ~~ACTIVITY_ANALYZED~~ → перенесён в ✅ Исследовано (см. ниже)
-
-#### ACTIVITY_ANALYZED
-
-- **Паттерн:** Data via `activity` (идентичен ACTIVITY_UPLOADED/ACTIVITY_UPDATED)
-- **DTO:** `ActivityDTO`
-- **Первый sample:** 2026-04-16 (ручной re-analysis через Intervals.icu UI → Actions → Re-analyze)
-- **`activity` shape:** идентичен ACTIVITY_UPDATED — полный объект 70+ полей
-- **Заметки:**
-  - **Не приходит при первом upload'е** если analysis мгновенный. За 3 тренировки ни разу не пришёл автоматически.
-  - Trigger: **ручной re-analysis** через Intervals.icu UI (Actions → Re-analyze) **и ручная правка TSS/load** активности (подтверждено на prod 2026-11-25: load 52 → 32 пришёл только через ACTIVITY_ANALYZED, ACTIVITY_UPDATED не было)
-  - `icu_sync_date` и `analyzed` обновляются на время re-analysis
-  - Новое поле vs остальные ACTIVITY_*: `icu_intervals_edited: false`
-  - Shape идентичен ACTIVITY_UPDATED (включая `icu_atl`/`icu_ctl` snapshot)
-- **Dispatch:** `_dispatch_activity_updated` (save-only `Activity.save_bulk`, обновляет `icu_training_load`). Re-fetch details / DFA не делаем — может прилетать пачкой (4× за 10 мин при правке).
-
-#### ~~ACTIVITY_UPDATED~~ → перенесён в ✅ Исследовано (см. ниже)
-
-#### ~~ACTIVITY_DELETED~~ → перенесён в ✅ Исследовано (см. ниже)
-
-_Старая запись:_
-~~- **Паттерн:** ❓ Вероятно notification с activity_id в records~~
-- **Предполагаемый DTO:** `None`
-- **Trigger:** удалить активность в Intervals.icu
-- **Что проверить:** есть ли `records` с id удалённой активности
-- **Предполагаемый dispatch:** delete Activity + ActivityDetail rows из БД
-
-#### ~~ACTIVITY_ACHIEVEMENTS~~ → перенесён в ✅ Исследовано (см. выше)
+- Та же активность плюс rolling-модель (`icu_rolling_ftp`, `_ftp_delta`, `_w_prime`, `_p_max`), снимок `icu_ctl` / `icu_atl`, `carbs_used`, `icu_achievements[]`. Других источников у этих полей нет, поэтому они пишутся в `activity_details`.
+- Таблица `activity_achievements` (миграция `u1b2c3d4e5f6`): строка на каждое достижение и синтетическая `FTP_CHANGE`, если `icu_rolling_ftp_delta != 0`. Идемпотентно через `UNIQUE(user_id, activity_id, achievement_id)`.
+- Сначала запись, потом Telegram; ошибка записи не блокирует уведомление. Активность чужого или неизвестного пользователя не записывается (T19 в `MULTI_TENANT_SECURITY_SPEC.md`).
 
 #### ACTIVITY_UPDATED
 
-- **Паттерн:** Data delivery via `activity` (тот же что ACTIVITY_UPLOADED)
-- **DTO:** `ActivityDTO`
-- **Первый sample:** 2026-04-16 (переименование Run в Intervals.icu UI)
-- **`activity` shape:** **идентичен ACTIVITY_UPLOADED** (полные данные, 70+ полей, не diff!)
-- **Отличия от ACTIVITY_UPLOADED:**
-  - `name: "AI: Z2 Base Run — Renamed"` — обновлённое поле
-  - Дополнительно: `icu_atl: 41.33`, `icu_ctl: 19.48` — ATL/CTL snapshot (как у ACTIVITY_ACHIEVEMENTS)
-  - Все остальные поля — те же что в оригинальном ACTIVITY_UPLOADED
-- **Заметки:**
-  - Intervals.icu присылает **полный объект**, не patch/diff — не нужно мержить, можно перезаписать
-  - `icu_weight: 77.23` (vs 77.769 при upload) — вес обновился от Garmin между upload и update
-  - Trigger: любое изменение в Intervals.icu UI (переименование, смена типа, edit fields)
-  - Прилетает через несколько секунд после сохранения
-- **Dispatch plan:** Update `Activity` row в БД (в первую очередь `name`, `type`, `rpe`, `feel`). Либо re-fetch, либо direct upsert из payload.
+Полный объект, не diff: как `ACTIVITY_UPLOADED` плюс `icu_atl` / `icu_ctl`. Триггер — любая правка в UI Intervals.icu (имя, тип, поля).
+
+#### ACTIVITY_ANALYZED
+
+Форма как у `ACTIVITY_UPDATED`. При обычном upload не приходит. Триггеры — ручной re-analyze и **ручная правка TSS**: на проде 2026-11-25 изменение 52 → 32 пришло только этим событием. Может прийти пачкой (4 раза за 10 минут), поэтому детали и DFA не пересчитываются.
 
 #### ACTIVITY_DELETED
 
-- **Паттерн:** Data via `activity` — **минимальный объект** (только ID + defaults/zeroes)
-- **DTO:** нет (слишком мало полей, парсить не нужно — достаточно `activity.id`)
-- **Первый sample:** 2026-04-16 (удаление зарядки "AI: Зарядка День Б" через Intervals.icu UI)
-- **`activity` shape:**
-```json
-{
-  "id": "i140242265",
-  "commute": false,
-  "race": false,
-  "file_sport_index": 0,
-  "icu_athlete_id": "i317960",
-  "icu_sweet_spot_min": 0,
-  "icu_sweet_spot_max": 0,
-  "has_weather": false,
-  "has_segments": false,
-  "icu_lap_count": 0,
-  "source": "GARMIN_CONNECT"
-}
-```
-- **Заметки:**
-  - **Минимальный payload** — данные активности уже удалены, остался только ID + stub fields (все boolean = false, counts = 0)
-  - `source: "GARMIN_CONNECT"` сохраняется — можно определить источник удалённой активности
-  - Нет `name`, `type`, `start_date`, `moving_time` и т.д. — всё уже gone
-  - После delete сразу прилетает `FITNESS_UPDATED` (пересчёт projection без этой активности): ATL 41.33 → 40.93 (зарядка 3 TSS removed)
-- **Dispatch plan:**
-  - По `activity.id` найти `Activity` в БД → удалить `Activity` + связанные `ActivityDetail`, `ActivityHrv`, `TrainingLog` rows
-  - Или soft-delete (пометить deleted, не удалять физически)
-  - Telegram notification owner'у: "Activity deleted: {name} ({date})"
+Остаётся только stub: `id`, `icu_athlete_id`, `source` и нулевые / `false` поля; имени, типа и даты нет. Следом приходит `FITNESS_UPDATED` с кривой без этой активности.
 
-#### ~~SPORT_SETTINGS_UPDATED~~ → перенесён в ✅ Исследовано (см. ниже)
+#### SPORT_SETTINGS_UPDATED
+
+Sample: A.8. DTO: `SportSettingsDTO`. Приходят настройки всех видов спорта без указания, что изменилось. `types[]` маппится на `AthleteSettings.sport`. В Ride есть `mmp_model` (CP, W', pMax) и границы Sweet Spot (`sweet_spot_min` / `_max`).
 
 #### APP_SCOPE_CHANGED
 
-- **Паттерн:** Data via **top-level event fields** (5-й паттерн — ни records, ни activity, ни sportSettings)
-- **DTO:** нет (3 поля, парсить не нужно — `extra='allow'` в `IntervalsWebhookEvent` ловит)
-- **Первый sample:** 2026-04-16 (re-auth с добавлением ACTIVITY:WRITE)
-- **Shape:** поля прямо в event object:
-```json
-{
-  "athlete_id": "i317960",
-  "type": "APP_SCOPE_CHANGED",
-  "timestamp": "2026-04-16T11:39:11.429+00:00",
-  "client_id": 315,
-  "client_name": "EndurAI",
-  "scope": "ACTIVITY:WRITE,WELLNESS:READ,CALENDAR:WRITE,SETTINGS:WRITE",
-  "deauthorized": false
-}
-```
-- **Заметки:**
-  - `scope` — **новый** scope после изменения (полная строка, не diff)
-  - `deauthorized: false` — юзер расширил/изменил scope, НЕ отключил приложение
-  - **`deauthorized: true`** → юзер полностью отозвал доступ → наш токен невалиден → `User.clear_oauth_tokens()`
-  - `client_id: 315`, `client_name: "EndurAI"` — наши OAuth app реквизиты
-  - `records=[]` пуст, `activity` отсутствует — всё в top-level
-  - Trigger: re-authorize OAuth (новый consent screen), или disconnect в Connected Apps
-- **Dispatch plan:**
-  - Обновить `User.intervals_oauth_scope` новым значением из `scope`
-  - Если `deauthorized == true` → `User.clear_oauth_tokens()` + Telegram "⚠️ Intervals.icu отключён. Переподключите в Settings."
-  - Если scope **уменьшился** (сравнить с текущим) → Telegram warning "Permissions изменились, некоторые функции могут не работать"
+Поля события: `client_id`, `client_name`, `scope`, `deauthorized`. `scope` — новая полная строка, не diff. `deauthorized: true` — доступ отозван, токен недействителен.
 
 ---
 
-## Как собирать новые samples
+## Порядок событий после upload
 
-### Через docker logs
+| T | Событие | Когда |
+|---|---|---|
+| +0 с | `ACTIVITY_UPLOADED` | всегда |
+| +2 с | `FITNESS_UPDATED`, `WELLNESS_UPDATED` (новые CTL / ATL) | для зарядки на 3 TSS `WELLNESS_UPDATED` не наблюдался |
+| +60 с | `ACTIVITY_ACHIEVEMENTS` | только при PR |
 
-```bash
-docker compose logs -f api | grep "Intervals webhook"
-```
+## Как получить новый sample
 
-Если в handler'е есть `logger.info("... raw body=%s", raw_body)` — полный payload виден в stdout.
+`docker compose logs -f api | grep "Intervals webhook"`: строка `raw body` содержит полный payload. В ней есть `secret` и данные о здоровье, перед публикацией их надо убрать.
 
-### Провоцирование событий
-
-| Действие в Intervals.icu | Ожидаемые events |
-|---|---|
-| Upload FIT файл | `ACTIVITY_UPLOADED` → (через 1-5 мин) `ACTIVITY_ANALYZED` |
-| Изменить название тренировки | `ACTIVITY_UPDATED` |
-| Удалить активность | `ACTIVITY_DELETED` |
-| Добавить planned workout в календарь | `CALENDAR_UPDATED` |
-| Изменить FTP в Settings | `SPORT_SETTINGS_UPDATED` |
-| Изменить scope приложения в Connected Apps | `APP_SCOPE_CHANGED` |
-| Обновить вес / sleep / HRV | `WELLNESS_UPDATED` (автоматически через Garmin sync) |
-
----
-
-## Dispatch план — реализация
-
-Все dispatchers в `api/routers/intervals/webhook.py`. Dispatch table в `_handle_webhook_event`.
-
-| Event type | Статус | Dispatcher | Action |
-|---|---|---|---|
-| `WELLNESS_UPDATED` | ✅ Impl | `_dispatch_wellness` | Parse `records[]` → `WellnessDTO`, pass to `actor_user_wellness(user, dt, wellness=dto)` per record. Sort by `updated` asc. |
-| `CALENDAR_UPDATED` | ✅ Impl | `_dispatch_calendar` | `actor_user_scheduled_workouts(user)` + `actor_sync_athlete_goals(user)` |
-| `SPORT_SETTINGS_UPDATED` | ✅ Impl | `_dispatch_sport_settings` | Parse `event.sport_settings` → `list[SportSettingsDTO]`, pass to `actor_sync_athlete_settings(user, sport_settings=list)` |
-| `FITNESS_UPDATED` | ✅ Impl | `_dispatch_fitness` | `FitnessProjection.save_bulk(user_id, records)` — upsert CTL/ATL/rampRate projection |
-| `APP_SCOPE_CHANGED` | ✅ Impl | `_dispatch_scope_changed` | If `deauthorized` → `clear_oauth_tokens()`. Else update `intervals_oauth_scope` in DB. |
-| `ACTIVITY_ACHIEVEMENTS` | ✅ Impl | `_dispatch_achievements` | `actor_send_achievement_notification(user, activity)` → Telegram notification (FTP, PRs) |
-| `ACTIVITY_UPLOADED` | ✅ Impl | `_dispatch_activity` | `Activity.save_bulk` from payload + `actor_update_activity_details` (details → FIT → DFA → notification) |
-| `ACTIVITY_UPDATED` | ✅ Impl | `_dispatch_activity` | Same as UPLOADED — payload is identical (full object, not diff) |
-| `ACTIVITY_ANALYZED` | ⏭ Skip | — | Rare event (manual re-analysis only). Not implemented. |
-| `ACTIVITY_DELETED` | ⏭ Skip | — | Not implemented. |
-| `CALENDAR_EVENT_UPDATED` | — | — | Deprecated, не включён |
-| `CALENDAR_EVENT_DELETED` | — | — | Deprecated, не включён |
-| `CHAT_UPDATE` | — | — | Не включён, не нужен |
-4. Обновить dispatch план
-5. Добавить полный JSON в Appendix A
+Провоцирование: переименовать активность → `ACTIVITY_UPDATED`; re-analyze или правка TSS → `ACTIVITY_ANALYZED`; добавить тренировку в календарь → `CALENDAR_UPDATED`; изменить FTP → `SPORT_SETTINGS_UPDATED`; изменить права в Connected Apps → `APP_SCOPE_CHANGED`.
 
 ---
 
