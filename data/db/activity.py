@@ -61,6 +61,7 @@ class Activity(Base):
     is_race: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     sub_type: Mapped[str | None] = mapped_column(String, nullable=True)  # NONE|RACE|COMMUTE|WARMUP|COOLDOWN
     rpe: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Borg CR-10 (1-10), see docs/RPE_SPEC.md
+    device_name: Mapped[str | None] = mapped_column(String, nullable=True)  # recording device, "Garmin Forerunner 965"
     source: Mapped[str | None] = mapped_column(String, nullable=True)  # GARMIN_CONNECT, OAUTH_CLIENT, STRAVA, ...
     # Intervals.icu's native workout compliance (0-100% match between planned
     # workout_doc and actual recorded data). Distinct from our race-plan
@@ -104,6 +105,7 @@ class Activity(Base):
                 "is_race": getattr(a, "is_race", False),
                 "sub_type": getattr(a, "sub_type", None),
                 "source": getattr(a, "source", None),
+                "device_name": getattr(a, "device_name", None),
                 "rpe": getattr(a, "icu_rpe", None),
                 "compliance": getattr(a, "compliance", None),
                 "paired_event_id": getattr(a, "paired_event_id", None),
@@ -123,13 +125,15 @@ class Activity(Base):
             index_elements=["id"],
             set_={
                 "start_date_local": stmt.excluded.start_date_local,
-                "type": stmt.excluded.type,
-                "icu_training_load": stmt.excluded.icu_training_load,
-                "moving_time": stmt.excluded.moving_time,
-                "average_hr": stmt.excluded.average_hr,
+                # Intervals.icu can answer with a stub that has no metrics
+                # (Garmin data under the API Terms of 2026-12-31). An empty
+                # value never replaces a stored one.
+                **{
+                    name: func.coalesce(stmt.excluded[name], getattr(cls, name))
+                    for name in ("type", "icu_training_load", "moving_time", "average_hr", "source", "device_name")
+                },
                 "is_race": cls.is_race | stmt.excluded.is_race,
                 "sub_type": func.coalesce(cls.sub_type, stmt.excluded.sub_type),
-                "source": stmt.excluded.source,
                 "rpe": func.coalesce(cls.rpe, stmt.excluded.rpe),
                 # Retain previously-captured compliance if a later re-sync
                 # returns None (e.g. user deleted the planned workout — Intervals

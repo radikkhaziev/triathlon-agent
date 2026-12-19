@@ -12,6 +12,7 @@ import SportsPicker from './components/SportsPicker'
 import BotChatBanner from './components/BotChatBanner'
 import Landing from './pages/Landing'
 import Login from './pages/Login'
+import Privacy from './pages/Privacy'
 import Wellness from './pages/Wellness'
 import Coach from './pages/Coach'
 import MetricDetail from './pages/MetricDetail'
@@ -143,6 +144,7 @@ export default function App() {
         <Navigate to="/wellness" replace />
       } />
       <Route path="/login" element={<Login />} />
+      <Route path="/privacy" element={<Privacy />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/settings/personal/edit" element={<PersonalEdit />} />
       <Route path="/report" element={<Navigate to="/wellness" />} />

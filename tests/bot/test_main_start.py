@@ -38,6 +38,7 @@ def _make_user(*, language: str, athlete_id: str | None = None):
         chat_id="999",
         language=language,
         athlete_id=athlete_id,
+        display_name="Test User",
         is_active=True,
         bot_chat_initialized=True,
     )
@@ -162,3 +163,21 @@ class TestStartLanguageCodePropagation:
 
         kwargs = get_or_create.call_args.kwargs
         assert kwargs["language_code"] is None
+
+
+class TestNamesAfterDataDeletion:
+    @pytest.mark.parametrize(("stored", "calls"), [(None, 1), ("Old Name", 0)])
+    async def test_names_are_filled_only_when_empty(self, stored, calls):
+        from bot.main import start
+
+        user = _make_user(language="en")
+        user.display_name = stored
+        with (
+            patch("bot.main.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
+            patch("bot.main.User.set_telegram_names", new=AsyncMock()) as set_names,
+        ):
+            await start(_make_update(chat_id=999), MagicMock())
+
+        assert set_names.await_count == calls
+        if calls:
+            set_names.assert_awaited_once_with(1, "tester", "Test User")

@@ -74,6 +74,7 @@ GET  /api/athlete/goals                 — active future race goals, nearest fi
 GET  /api/athlete/measured-thresholds   — our own DFA a1 ramp-test thresholds (HRVT2 per sport), next to the Intervals.icu-synced ones in Settings
 PATCH /api/athlete/profile              — update the local profile overlay (`age`). `require_athlete`
 PATCH /api/athlete/goal/{goal_id}        — update local-only overlay (ctl_target, per_sport_targets); sentinel-partial
+POST /api/account/delete-data           — erase the athlete's data: revokes Intervals.icu access and clears the personal fields at once, rows and files go in `actor_delete_user_data` 60 s later. Until that is done `/auth/init` answers 409. Demo → 403. Table lists: `data/account_deletion.py`
 POST /api/intervals/auth/init            — initiate OAuth (authenticated XHR) → {authorize_url}
 GET  /api/intervals/auth/callback        — OAuth callback: code → token → DB → redirect
 POST /api/intervals/auth/disconnect      — clear OAuth tokens (user can reconnect anytime)
@@ -108,7 +109,7 @@ curl https://bot.endurai.me/widget.json       # the change is visible within 5 m
 
 React 18 + TypeScript + Vite 8 + React Router v7 + Tailwind CSS v3 + Chart.js v4 + React Context. Light theme, Inter font, mobile-first, Telegram Mini App compatible.
 
-**Routes** (`webapp/src/App.tsx`): `/` → `/wellness` for authenticated users, Landing for guests. `/wellness` (home) with detail screens `/wellness/{recovery,sleep,body,load,strain,history}` and `/wellness/:metric`; `/calendar` (week plan + activities), `/workout/:id`, `/activity/:id`; `/trends` (tabs Goal / Load / Recap: no Goal without an active race, no Recap for demo), `/trends/endurance`; `/weekly`, `/weekly/:weekStart`; `/coach`; `/settings`, `/settings/personal/edit`; `/login`. Legacy redirects: `/plan` and `/activities` → `/calendar`, `/dashboard` → `/trends`, `/report` → `/wellness`, `/wellness/endurance` → `/trends/endurance`. Data refresh is automatic via cron + Intervals.icu webhooks; the Wellness page also has a manual refresh button (`POST /api/jobs/refresh-wellness`).
+**Routes** (`webapp/src/App.tsx`): `/` → `/wellness` for authenticated users, Landing for guests. `/wellness` (home) with detail screens `/wellness/{recovery,sleep,body,load,strain,history}` and `/wellness/:metric`; `/calendar` (week plan + activities), `/workout/:id`, `/activity/:id`; `/trends` (tabs Goal / Load / Recap: no Goal without an active race, no Recap for demo), `/trends/endurance`; `/weekly`, `/weekly/:weekStart`; `/coach`; `/settings`, `/settings/personal/edit`; `/login`; `/privacy` (public privacy policy). Legacy redirects: `/plan` and `/activities` → `/calendar`, `/dashboard` → `/trends`, `/report` → `/wellness`, `/wellness/endurance` → `/trends/endurance`. Data refresh is automatic via cron + Intervals.icu webhooks; the Wellness page also has a manual refresh button (`POST /api/jobs/refresh-wellness`).
 
 **Auth:** `AuthProvider` (React Context): Telegram initData → JWT fallback → anonymous. `useAuth()` hook. Desktop: `/web` → 6-digit code → JWT. **Global auth gate** in `App.tsx`: fetches `/api/auth/me` on login, checks `intervals.athlete_id`. If missing → all data routes render `<OnboardingPrompt />` (issue #185). Settings and Login always accessible for OAuth onboarding.
 
@@ -283,6 +284,34 @@ python -m cli bootstrap-sync <user_id> [--period 365] [--force]
 `--force` resets the state row (cursor → oldest, status → running) so the actor's `status != 'running'` guard fires on a fresh row. Without `--force` and an existing `completed` row, the actor short-circuits with a log line.
 
 Runs sequentially: sync wellness → sync activities → sync details → sync workouts.
+
+---
+
+## Leaked keys
+
+Intervals.icu API Terms §8.3: report a leak that concerns their API to support@intervals.icu without delay, within 24 hours where possible. Say what leaked, when, and which athletes are affected.
+
+Replace the leaked value in `/opt/triatlon-bot/.env.triathlon` on the server, then run the Deploy workflow again: it copies the file and recreates the containers.
+
+| Key | Where to replace it | What breaks |
+| --- | --- | --- |
+| `INTERVALS_OAUTH_CLIENT_SECRET` | Intervals.icu → Settings → Apps → Manage App | New connections fail until the deploy |
+| `INTERVALS_WEBHOOK_SECRET` | The same page, Webhook Secret | Webhooks are rejected until both sides match |
+| `FIELD_ENCRYPTION_KEY` | Generate a new Fernet key | Stored Intervals.icu tokens cannot be read. Clear them (below), athletes connect again |
+| `TELEGRAM_BOT_TOKEN` | `@BotFather` → `/revoke` | The bot is silent until the deploy. Web sessions end if `JWT_SECRET` is empty |
+| `JWT_SECRET` | Generate a random string | All web sessions end |
+| `ANTHROPIC_API_KEY` | Claude Console → API keys | Reports and chat fail until the deploy |
+| `MCP_AUTH_TOKEN` | Generate a random string | Clients that use the global token |
+| `GITHUB_TOKEN` | GitHub → Settings → Developer settings | Issue creation, weekly changelog |
+
+Server logs count as a leak too: every webhook body is logged in full, with `INTERVALS_WEBHOOK_SECRET` and wellness data inside.
+
+If the database leaked, or `FIELD_ENCRYPTION_KEY` did, revoke the per-user keys too. Both statements affect every user:
+
+```sql
+UPDATE users SET intervals_access_token_encrypted = NULL;  -- every athlete connects Intervals.icu again
+UPDATE users SET mcp_token = encode(sha256(gen_random_uuid()::text::bytea), 'hex') WHERE mcp_token IS NOT NULL;  -- personal MCP clients need the new token
+```
 
 ---
 

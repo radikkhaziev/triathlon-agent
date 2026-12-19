@@ -280,3 +280,26 @@ class TestGetForDate:
         """get_for_date is callable in sync context via DualMethod."""
         rows = Activity.get_for_date(1, date(2026, 1, 1))
         assert rows == []
+
+
+class TestStubResponse:
+    """Intervals.icu can answer with an activity that has no metrics."""
+
+    @staticmethod
+    def _stub() -> ActivityDTO:
+        return ActivityDTO(id="s1", start_date_local=date(2026, 3, 15), source="GARMIN_CONNECT")
+
+    async def test_new_stub_is_stored(self):
+        assert await Activity.save_bulk(1, activities=[self._stub()]) == ["s1"]
+
+        row = Activity.get_windowed(user_id=1, as_of=date(2026, 3, 15))[0]
+        assert (row.source, row.icu_training_load) == ("GARMIN_CONNECT", None)
+
+    async def test_stub_does_not_wipe_stored_values(self):
+        full = _make_activity(id="s1").model_copy(update={"source": "OAUTH_CLIENT", "device_name": "Edge 840"})
+        await Activity.save_bulk(1, activities=[full])
+        await Activity.save_bulk(1, activities=[self._stub()])
+
+        row = Activity.get_windowed(user_id=1, as_of=date(2026, 3, 15))[0]
+        assert (row.type, row.icu_training_load, row.moving_time, row.average_hr) == ("Run", 80.0, 3600, 145.0)
+        assert (row.source, row.device_name) == ("GARMIN_CONNECT", "Edge 840")

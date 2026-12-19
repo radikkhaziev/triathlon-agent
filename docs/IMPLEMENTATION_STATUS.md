@@ -11,6 +11,22 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Intervals.icu API Terms: privacy, data deletion, activity source (2026-12-19)
+
+Условия действуют с 31.12.2026.
+
+- **Политика:** публичная страница `/privacy` (RU/EN), ссылки с экрана входа, из онбординга и настроек. Онбординг больше не утверждает, что данные остаются в Intervals.icu.
+- **Удаление данных:** карточка в настройках → `POST /api/account/delete-data`. Запрос сразу вызывает `DELETE /disconnect-app` (не дольше 10 с, сбой не мешает), стирает личные поля `users` и ставит `data_erasure_requested_at`. Через 60 с `actor_delete_user_data` удаляет строки, файлы FIT, страницы тренировок (`static/workouts/`, кроме общих с другим атлетом) и аватар, снимает отметку и пишет в Telegram. Если отметка стоит дольше 10 минут, `scheduler_resend_data_erasures` отправляет actor снова. Если доступ в Intervals.icu отозвать не удалось, ответ содержит `intervals_disconnected: false`, и окно просит сделать это вручную. Списки таблиц — `data/account_deletion.py`; тест падает, если новая таблица не попала ни в один.
+- **Остаётся:** строка `users` (`chat_id`, роль, язык, даты), `star_transactions`, `api_usage_daily`. Фото из чата (`static/uploads/`) с пользователем не связаны, кнопка их не находит.
+- **Повторный вход:** пока отметка стоит, `/auth/init` отвечает 409, а OAuth callback — `oauth_deletion_pending`. Без отметки actor ничего не делает, поэтому повтор сообщения не тронет новый аккаунт. Известное ограничение: другой Telegram-аккаунт может подключить тот же Intervals.icu до конца удаления, и его активности за это время удалятся вместе со старыми. Имя и username возвращает только `/start`, не запрос Mini App.
+- **Источник активности:** `activities.device_name`, в `/api/activity/{id}/details` и на экране активности — `source` и `device_name`. История не дозаполняется.
+- **Урезанные ответы:** активность без метрик или 422 на детали — запись в лог и выход. Активность без даты в списке пропускается. `Activity.save_bulk` не заменяет сохранённые тип, нагрузку, время, пульс, источник и устройство пустыми. Форма урезанного ответа Garmin предполагается, живого примера нет.
+- **Утечка ключей:** порядок действий в `docs/OPERATIONS.md`.
+- **Migration** `c0d1e2f3a4b5`: `activities.device_name`, `users.data_erasure_requested_at`.
+- **Tests:** `tests/db/test_account_deletion.py`, `tests/api/test_account_deletion.py`, `tests/tasks/test_account_actor.py`, `tests/db/test_activity_save_bulk.py::TestStubResponse`.
+
+---
+
 ## ML features removed (2026-12-18)
 
 Удалены progression model, race projection и noise classifier: модели не работали на данных одного атлета. Стоимость сервера причиной не была.

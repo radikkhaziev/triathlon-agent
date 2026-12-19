@@ -453,6 +453,10 @@ export interface ActivityDetailsResponse {
   icu_training_load: number | null
   average_hr: number | null
   rpe: number | null
+  // Where the activity came from, e.g. GARMIN_CONNECT.
+  source: string | null
+  // Recording device; null for activities synced before 2026-12.
+  device_name: string | null
   // Intervals.icu native workout compliance (0-100 %, planned vs actual).
   // null when no scheduled workout matched the activity.
   compliance: number | null

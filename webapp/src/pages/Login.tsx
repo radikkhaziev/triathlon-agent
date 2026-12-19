@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import type { AuthRole } from '../auth/AuthProvider'
 import { apiFetch } from '../api/client'
@@ -244,7 +244,8 @@ export default function Login() {
 
       {/* Legal footer */}
       <div className="px-6 pb-7 pt-[18px] text-center text-[11px] leading-relaxed tracking-[0.3px] text-halo-ink-dimmer">
-        {t('login.legal_1')}
+        {t('login.legal_prefix')}{' '}
+        <Link to="/privacy" className="text-halo-brand no-underline">{t('login.legal_link')}</Link>.
         <br />
         {t('login.legal_2')}
       </div>
