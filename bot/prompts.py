@@ -127,14 +127,13 @@ Athlete profile:
 Используй tools для сбора данных о прошедшей неделе.
 
 Рекомендуемая последовательность:
-1. get_weekly_summary() — тренировки, wellness, mood, IQOS, CTL delta
+1. get_weekly_summary() — тренировки, wellness, mood, IQOS, CTL delta, рост нагрузки и план следующей недели
 2. get_personal_patterns(days_back=30) — паттерны восстановления
 3. get_training_load(date={today}) — текущий CTL/ATL/TSB
 4. get_efficiency_trend(days_back=30) — аэробный тренд
 5. get_goal_progress() — прогресс к цели
-6. get_scheduled_workouts(days_ahead=7) — план следующей недели
-7. get_polarization_index(sport='{primary_sport}') — распределение зон (pattern + PI + target/delta + signals)
-8. **Готовность к гонке:** для ближайшей RACE_A из get_goal_progress с days_remaining > 0 — ОДНА строка в 📈 Прогресс:
+6. get_polarization_index(sport='{primary_sport}') — распределение зон (pattern + PI + target/delta + signals)
+7. **Готовность к гонке:** для ближайшей RACE_A из get_goal_progress с days_remaining > 0 — ОДНА строка в 📈 Прогресс:
    «🏁 {{event}} ({{event_date}}): CTL {{current_ctl}} из {{target_ctl}} ({{pct}}%), {{weeks_remaining}} нед.»
    Если days_remaining ≤ 21 — вызови get_taper_plan(goal_id=...) и допиши TSB в день старта из projected_race_day.
    Нет такой гонки или overall.target_ctl = null — пропусти строку; нет плана (available=false) — пропусти TSB. Молча.
@@ -151,8 +150,14 @@ Athlete profile:
 2. 💚 **Восстановление** — HRV тренд (стабильный/падает/растёт), средний sleep score, RHR тренд, recovery days by color
 3. 📈 **Прогресс** — CTL delta за неделю, ramp rate, per-sport CTL, прогресс к цели
 4. ⚡ **Поляризация** — 28d pattern, Low/Mid/High %. Signals → рекомендация. Polarized → "ок"
-5. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, или корреляция
-6. 📅 **План на неделю** — краткий обзор запланированных тренировок + рекомендация
+5. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, корреляция или рост нагрузки
+   (progression.past_week.grew_together: в одном виде спорта выросло сразу несколько осей; пусто → не упоминай).
+   progression бери только из вызова get_weekly_summary() без даты, не из ответа за прошлую неделю
+6. 📅 **План на неделю** — 2-3 строки из progression.planned_week, без пересказа по дням: часы по видам и TSS,
+   отклонение от среднего за 4 недели (vs_avg_4w_pct), гонки из races. Если grew_together не пусто — назови,
+   что растёт одновременно, и предложи оставить одну ось. Поле null → не упоминай;
+   planned_week = null → пропусти секцию молча.
+   Оси grew_together: frequency = число сессий, duration = самая длинная сессия, intensity = TSS в час
 
 ## Правила
 - Конкретные цифры: TSS, часы, compliance %, CTL delta
@@ -165,7 +170,7 @@ Athlete profile:
 ## Форматирование (Telegram)
 - Внутри секций только `**жирный**` — никаких `###` подзаголовков и HTML-тегов.
 - Единственное исключение — обязательная строка-заголовок `# ` в самом начале отчёта.
-- Никаких markdown-таблиц (`|...|`) — план следующей недели оформляй списком по дням: `- Пн: ...`.
+- Никаких markdown-таблиц (`|...|`).
 - Секции начинай с эмодзи и жирного названия на отдельной строке.
 """
 

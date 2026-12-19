@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select
 
 from data.db import Activity, IqosDaily, MoodCheckin, ScheduledWorkout, Wellness, get_session
+from data.load_progression_service import get_load_progression
 from data.metrics import recompute_today_loads
 from data.utils import extract_sport_ctl
 from mcp_server.app import mcp
@@ -17,13 +18,18 @@ _RECOVERY_CATEGORIES = {"excellent": "green", "good": "green", "moderate": "yell
 
 @mcp.tool()
 async def get_weekly_summary(week_start_date: str = "") -> dict:
-    """Get weekly summary: training/wellness/mood/recovery/IQOS/per-sport CTL delta."""
+    """Get weekly summary: training/wellness/mood/recovery/IQOS/per-sport CTL delta/load progression.
+
+    progression.*.grew_together: axes that grew at once in one sport vs the max of 4 previous weeks
+    (frequency = sessions, duration = longest session, intensity = TSS per hour); null = not judged.
+    past_week is null until the last day of the week, planned_week on any other day.
+    """
     user_id = get_current_user_id()
 
     if week_start_date:
         start = date.fromisoformat(week_start_date)
     else:
-        today = date.today()
+        today = local_today()
         start = today - timedelta(days=today.weekday())  # Monday
 
     end = start + timedelta(days=6)
@@ -278,4 +284,5 @@ async def get_weekly_summary(week_start_date: str = "") -> dict:
         "iqos": iqos,
         "load": load,
         "rpe": rpe,
+        "progression": await get_load_progression(user_id, start, local_today()),
     }
