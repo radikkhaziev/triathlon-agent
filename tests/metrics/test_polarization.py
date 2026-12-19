@@ -10,7 +10,7 @@ from data.metrics import (
     polarization_index,
     target_distribution,
 )
-from mcp_server.tools.polarization import _attach_targets, _phase_from_upcoming
+from data.polarization_service import _attach_targets, _phase_from_upcoming
 
 
 def _goal(days_from_today: int, *, is_active: bool = True):

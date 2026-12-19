@@ -10,11 +10,14 @@ from unittest.mock import patch
 import pytest
 
 from data import widget_service
+from data.metrics import compute_polarization
+from data.polarization_service import _attach_targets
 from data.widget_service import (
     add_today_load,
     forecast_loads,
     pick_sunday,
     plan_target,
+    polarization_block,
     read_plan,
     strain_block,
     tss_per_day,
@@ -210,3 +213,79 @@ class TestStrainBlock:
     @pytest.mark.parametrize("daily_tss", [{}, {FRIDAY - timedelta(days=7): 100.0}])
     def test_no_load_this_week(self, daily_tss):
         assert strain_block(daily_tss, FRIDAY, 46.5, 59.1) is None
+
+
+def _windows(sport: str, phase: str, *zone_times: list[int]) -> dict[int, dict]:
+    windows = {28: compute_polarization(list(zone_times))}
+    _attach_targets(windows, sport, phase)
+    return windows
+
+
+class TestPolarizationBlock:
+    # 81.2 / 12.4 / 6.4 % of 10 hours: the example of the contract.
+    RUN = [20000, 9232, 4464, 2000, 304]
+    # 68.5 / 26.0 / 5.5 % of 10 hours.
+    RIDE = [10000, 14660, 9360, 1980, 0]
+
+    def test_contract_example(self):
+        """The exact set of keys: the route is public."""
+        windows = {"run": _windows("run", "base", self.RUN), "ride": _windows("ride", "base", self.RIDE)}
+        assert polarization_block(windows, "base") == {
+            "days": 28,
+            "phase": "base",
+            "run": {
+                "low_pct": 81.2,
+                "mid_pct": 12.4,
+                "high_pct": 6.4,
+                "total_hours": 10.0,
+                "n_activities": 1,
+                "pattern": "polarized",
+                "polarization_index": 1.62,
+                "verdict": "on_target",
+                "target": {
+                    "model": "pyramidal",
+                    "low_pct_target": 84.0,
+                    "mid_pct_max": 14.0,
+                    "high_pct_target": 6.0,
+                    "high_pct_max": 10.0,
+                    "pi_target_min": None,
+                },
+            },
+            "ride": {
+                "low_pct": 68.5,
+                "mid_pct": 26.0,
+                "high_pct": 5.5,
+                "total_hours": 10.0,
+                "n_activities": 1,
+                "pattern": "threshold",
+                "polarization_index": 1.16,
+                "verdict": "on_target",
+                "target": {
+                    "model": "pyramidal",
+                    "low_pct_target": 72.0,
+                    "mid_pct_max": 32.0,
+                    "high_pct_target": 6.0,
+                    "high_pct_max": 10.0,
+                    "pi_target_min": None,
+                },
+            },
+        }
+
+    def test_sport_without_data_is_null(self):
+        block = polarization_block({"run": _windows("run", "base", self.RUN), "ride": _windows("ride", "base")}, "base")
+        assert block["run"] is not None
+        assert block["ride"] is None
+
+    def test_index_is_null_without_hard_time(self):
+        run = _windows("run", "base", [3000, 500, 100, 0, 0])
+        block = polarization_block({"run": run, "ride": _windows("ride", "base")}, "base")
+        assert block["run"]["polarization_index"] is None
+        assert block["run"]["high_pct"] == 0
+
+    def test_peak_has_an_index_target_for_run_only(self):
+        windows = {"run": _windows("run", "peak", self.RUN), "ride": _windows("ride", "peak", self.RIDE)}
+        block = polarization_block(windows, "peak")
+        assert block["phase"] == "peak"
+        assert (block["run"]["target"]["model"], block["run"]["target"]["pi_target_min"]) == ("polarized", 2.0)
+        assert (block["ride"]["target"]["model"], block["ride"]["target"]["pi_target_min"]) == ("polarized", None)
+        assert block["run"]["verdict"] == "too_much_z2"  # 12.4 % is over the peak limit of 8 %

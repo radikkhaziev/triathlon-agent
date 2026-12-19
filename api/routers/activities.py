@@ -7,9 +7,10 @@ from sqlalchemy import exists, select
 from api.deps import get_data_user_id, require_viewer
 from config import settings
 from data.db import Activity, ActivityDetail, ActivityHrv, ActivityWeather, Race, ScheduledWorkout, User, get_session
+from data.polarization_service import get_polarization_multi_window
 from data.utils import format_duration, serialize_activity_details, serialize_activity_hrv
-from mcp_server.tools.polarization import get_polarization_multi_window
 from mcp_server.tools.progress import compute_activity_comparison, compute_efficiency_trend
+from tasks.dto import local_today
 
 router = APIRouter()
 
@@ -215,7 +216,7 @@ async def polarization(
     user: User = Depends(require_viewer),
 ) -> dict:
     """Get Polarization Index with multi-window analysis and trend signals."""
-    windows, signals = await get_polarization_multi_window(get_data_user_id(user), sport)
+    windows, signals = await get_polarization_multi_window(get_data_user_id(user), sport, local_today())
 
     return {
         "windows": {str(d): w for d, w in windows.items()},

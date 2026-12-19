@@ -16,7 +16,7 @@ from api.routers.dashboard import training_strain
 from api.routes import router as api_router
 from config import settings
 from data import widget_service
-from data.db import Activity, ActivityDetail, ScheduledWorkout, User, Wellness, get_session
+from data.db import Activity, ActivityDetail, AthleteGoal, ScheduledWorkout, User, Wellness, get_session
 from data.widget_service import build_widget_payload
 
 NOW = datetime(2026, 12, 18, 13, 11, 55, tzinfo=zoneinfo.ZoneInfo("Europe/Belgrade"))
@@ -68,6 +68,12 @@ def _workout(workout_id: int, day: int, sport: str, tss: int | None) -> Schedule
     )
 
 
+def _goal(event_date: date, user_id: int = 1) -> AthleteGoal:
+    return AthleteGoal(
+        user_id=user_id, category="RACE_A", event_name="Race", event_date=event_date, sport_type="triathlon"
+    )
+
+
 async def _seed(*rows) -> None:
     async with get_session() as session:
         session.add_all(rows)
@@ -96,10 +102,10 @@ async def _seed_contract_day() -> None:
         _workout(7, 21, "Ride", 300),  # after the target Sunday
     )
     await _seed(
-        ActivityDetail(activity_id="swim", distance=1700.0),
-        ActivityDetail(activity_id="ride1", distance=70000.0),
+        ActivityDetail(activity_id="swim", distance=1700.0, hr_zone_times=[0, 0, 2000, 0, 0]),
+        ActivityDetail(activity_id="ride1", distance=70000.0, hr_zone_times=[5000, 2500, 2000, 500, 0]),
         ActivityDetail(activity_id="ride2", distance=25010.0),
-        ActivityDetail(activity_id="run", distance=12480.0),
+        ActivityDetail(activity_id="run", distance=12480.0, hr_zone_times=[2000, 1900, 100, 0, 0]),
     )
 
 
@@ -140,6 +146,47 @@ class TestPayload:
                 "acwr": 1.27,
                 "acwr_status": "sweet",
             },
+            # "ride2" and "too-old" have no zone data; swim is not in the block.
+            "polarization": {
+                "days": 28,
+                "phase": "base",
+                "run": {
+                    "low_pct": 97.5,
+                    "mid_pct": 2.5,
+                    "high_pct": 0,
+                    "total_hours": 1.1,
+                    "n_activities": 1,
+                    "pattern": "too_easy",
+                    "polarization_index": None,
+                    "verdict": "on_target",
+                    "target": {
+                        "model": "pyramidal",
+                        "low_pct_target": 84.0,
+                        "mid_pct_max": 14.0,
+                        "high_pct_target": 6.0,
+                        "high_pct_max": 10.0,
+                        "pi_target_min": None,
+                    },
+                },
+                "ride": {
+                    "low_pct": 75.0,
+                    "mid_pct": 20.0,
+                    "high_pct": 5.0,
+                    "total_hours": 2.8,
+                    "n_activities": 1,
+                    "pattern": "pyramidal",
+                    "polarization_index": 1.27,
+                    "verdict": "on_target",
+                    "target": {
+                        "model": "pyramidal",
+                        "low_pct_target": 72.0,
+                        "mid_pct_max": 32.0,
+                        "high_pct_target": 6.0,
+                        "high_pct_max": 10.0,
+                        "pi_target_min": None,
+                    },
+                },
+            },
             "plan": PLAN,
         }
 
@@ -155,6 +202,7 @@ class TestPayload:
 
         assert payload["plan"] is None
         assert payload["strain"] is None
+        assert payload["polarization"] == {"days": 28, "phase": "base", "run": None, "ride": None}
         assert payload["week"]["tss_per_day"] is None
         assert payload["sports"] == {"swim": None, "ride": None, "run": 18.6}
         assert payload["recap7d"] == {"seconds": 0, "tss": 0, "ramp": None, "sports": []}
@@ -235,10 +283,12 @@ class TestPayload:
             _activity("foreign", 18, "Ride", 3600, 200),
             _workout(1, 18, "Run", 100),
             _workout(2, 19, "Run", 100),
+            _goal(date(2026, 12, 25)),
         ]
         for row in foreign:
             row.user_id = 2
         await _seed(*foreign)
+        await _seed(ActivityDetail(activity_id="foreign", hr_zone_times=[600, 600, 600, 600, 600]))
         assert await build_widget_payload(1, NOW) == before
 
     async def test_strain_matches_the_webapp_card(self):
@@ -267,6 +317,24 @@ class TestPayload:
         )
         assert strain["week_tss"] == round(card["weekly_load"]) == payload["recap7d"]["tss"]
         assert strain["week_delta"] == round(card["weekly_load_delta"])
+
+    async def test_polarization_window_includes_the_day_28_days_ago(self):
+        await _seed(_wellness(17, ctl=46.0, atl=57.7))
+        for days_ago, zone_times in ((28, [3600, 0, 0, 0, 0]), (29, [0, 0, 0, 3600, 0])):
+            activity = _activity(f"d{days_ago}", 18, "Run", 3600, 50)
+            activity.start_date_local = (NOW.date() - timedelta(days=days_ago)).isoformat()
+            await _seed(activity)
+            await _seed(ActivityDetail(activity_id=activity.id, hr_zone_times=zone_times))
+        run = (await build_widget_payload(1, NOW))["polarization"]["run"]
+        assert (run["n_activities"], run["low_pct"]) == (1, 100.0)
+
+    @pytest.mark.parametrize(("days_to_race", "phase", "model"), [(14, "peak", "polarized"), (15, "base", "pyramidal")])
+    async def test_polarization_phase_comes_from_the_nearest_race(self, days_to_race, phase, model):
+        await _seed_contract_day()
+        await _seed(_goal(NOW.date() + timedelta(days=days_to_race)))
+        block = (await build_widget_payload(1, NOW))["polarization"]
+        assert block["phase"] == phase
+        assert block["run"]["target"]["model"] == block["ride"]["target"]["model"] == model
 
     async def test_other_sport_is_in_the_totals_only(self):
         await _seed(_wellness(17, ctl=46.0, atl=57.7), _activity("gym", 17, "Other", 1800, 20))
