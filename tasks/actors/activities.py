@@ -66,6 +66,9 @@ logger = logging.getLogger(__name__)
 
 _FIT_DIR = Path("static/fit-files")
 
+# A detail response without any of these is a stub: the activity row is kept, the pipeline is not started.
+_DETAIL_METRICS = ("moving_time", "elapsed_time", "distance", "icu_training_load")
+
 # Defensive cap on parsed RR samples in `_actor_post_process_fit_file` —
 # ~28h at avg 120 bpm, well past any real activity. Vectorized DFA handles
 # real workloads in seconds; the cap exists to short-circuit pathological
@@ -649,8 +652,17 @@ def actor_update_activity_details(
     except IntervalsAccessError as e:
         logger.info("Skipping activity-details fetch for user %d activity %s: %s", user.id, activity_id, e)
         return
+    except httpx.HTTPStatusError as e:
+        # Intervals.icu answers 422 when its license does not let the API share the activity.
+        if e.response.status_code != 422:
+            raise
+        logger.info("Activity %s of user %d is not available via the API (HTTP 422)", activity_id, user.id)
+        return
 
     if not detail_data:
+        return
+    if not any(detail_data.get(key) for key in _DETAIL_METRICS):
+        logger.info("Activity %s of user %d came without metrics, details skipped", activity_id, user.id)
         return
 
     with get_sync_session() as session:

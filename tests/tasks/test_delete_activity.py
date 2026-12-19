@@ -205,7 +205,9 @@ class TestPipelineAfterDeletion:
     """The activity can disappear while its details or FIT file are processed."""
 
     def test_details_are_not_saved(self):
-        with patch(f"{_MODULE}.IntervalsSyncClient.for_user", return_value=_client({"id": "gone"})):
+        with patch(
+            f"{_MODULE}.IntervalsSyncClient.for_user", return_value=_client({"id": "gone", "moving_time": 2700})
+        ):
             actor_update_activity_details(_user(), "gone")
         assert _ids(ActivityDetail, "activity_id") == set()
 

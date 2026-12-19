@@ -4,7 +4,7 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, or_, select, update
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, null, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -228,6 +228,10 @@ class User(Base):
     intervals_access_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet-encrypted
     intervals_oauth_scope: Mapped[str | None] = mapped_column(String, nullable=True)
 
+    # Set by a data-deletion request, cleared when `data.account_deletion` is done.
+    # While it is set, Intervals.icu cannot be connected again.
+    data_erasure_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -369,6 +373,50 @@ class User(Base):
         re-engage without a perma-Sentry-storm.
         """
         session.execute(update(cls).where(cls.chat_id == str(chat_id)).values(bot_chat_initialized=value))
+        session.commit()
+
+    @classmethod
+    @dual
+    def erase_personal_data(cls, user_id: int, *, session: Session) -> None:
+        """Clear identity and credentials on a data-deletion request.
+
+        The row itself stays: donations reference it, and ``chat_id`` lets the
+        athlete come back through /start. ``bot_chat_initialized`` is reset so
+        that the OAuth gate asks for /start, which also reactivates the user.
+        """
+        session.execute(
+            update(cls)
+            .where(cls.id == user_id)
+            .values(
+                username=None,
+                display_name=None,
+                age=None,
+                sports=null(),
+                athlete_id=None,
+                mcp_token=None,
+                intervals_access_token_encrypted=None,
+                intervals_oauth_scope=None,
+                is_active=False,
+                bot_chat_initialized=False,
+                data_erasure_requested_at=datetime.now(timezone.utc),
+            )
+        )
+        session.commit()
+
+    @classmethod
+    @dual
+    def list_overdue_erasures(cls, older_than_min: int, *, session: Session) -> list[User]:
+        """Users whose data-deletion request is still open after ``older_than_min`` minutes."""
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=older_than_min)
+        return list(session.scalars(select(cls).where(cls.data_erasure_requested_at < cutoff)))
+
+    @classmethod
+    @dual
+    def set_telegram_names(
+        cls, user_id: int, username: str | None, display_name: str | None, *, session: Session
+    ) -> None:
+        """Store Telegram names. Only /start calls it, see ``erase_personal_data``."""
+        session.execute(update(cls).where(cls.id == user_id).values(username=username, display_name=display_name))
         session.commit()
 
     @classmethod

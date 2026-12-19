@@ -371,6 +371,9 @@ class IntervalsClientBase:
         activities = []
         for raw in resp.json():
             data = {to_snake(k): v for k, v in raw.items()}
+            if not data.get("start_date_local"):  # a stub, must not fail the whole list
+                logger.info("Skipping activity %s without a start date", data.get("id"))
+                continue
             if "average_heartrate" in data:
                 data["average_hr"] = data.pop("average_heartrate")
             activities.append(ActivityDTO.model_validate(data))
@@ -445,7 +448,7 @@ class IntervalsClientBase:
             # add it here too.
             "fields": (
                 "id,start_date_local,type,icu_training_load,moving_time,"
-                "average_heartrate,race,sub_type,source,icu_rpe,compliance"
+                "average_heartrate,race,sub_type,source,device_name,icu_rpe,compliance"
             ),
         }
         return RequestSpec(
@@ -499,6 +502,9 @@ class IntervalsClientBase:
 
     def _spec_delete_event(self, event_id: int) -> RequestSpec:
         return RequestSpec("DELETE", f"/athlete/{self._athlete_id}/events/{event_id}", void=True)
+
+    def _spec_disconnect_app(self) -> RequestSpec:
+        return RequestSpec("DELETE", "/disconnect-app", void=True)
 
     def _spec_get_sport_settings(self, sport: str) -> RequestSpec:
         return RequestSpec("GET", f"/athlete/{self._athlete_id}/sport-settings/{sport}", parser=SportSettingsDTO)
@@ -679,6 +685,10 @@ class IntervalsAsyncClient(IntervalsClientBase):
 
     async def delete_event(self, event_id: int) -> None:
         await self._execute(self._spec_delete_event(event_id))
+
+    async def disconnect_app(self) -> None:
+        """Revoke our OAuth access to the athlete on the Intervals.icu side."""
+        await self._execute(self._spec_disconnect_app())
 
     async def get_sport_settings(self, sport: str) -> SportSettingsDTO:
         return await self._execute(self._spec_get_sport_settings(sport))

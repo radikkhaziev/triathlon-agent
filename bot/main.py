@@ -144,6 +144,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not user.bot_chat_initialized:
         await User.set_bot_chat_initialized(chat_id, True)
         user.bot_chat_initialized = True
+    # Empty after a data deletion. Filled here and not in
+    # `get_or_create_from_telegram`: that one runs on every Mini App request and
+    # would bring the name back before the athlete decides to return.
+    if not user.display_name:
+        await User.set_telegram_names(user.id, tg_user.username, tg_user.full_name)
     await User.touch_last_action(user.id)
     _set_lang(user.language or "ru")
     logger.info("User resolved via /start: id=%s chat_id=%s username=%s", user.id, chat_id, tg_user.username)

@@ -236,9 +236,9 @@ class TestBuildCardContext:
 
 class TestSlugify:
     def _slugify(self, text: str) -> str:
-        from mcp_server.tools.workout_cards import _slugify
+        from data.workout_pages import slugify
 
-        return _slugify(text)
+        return slugify(text)
 
     def test_english_text(self):
         result = self._slugify("Morning Warmup")

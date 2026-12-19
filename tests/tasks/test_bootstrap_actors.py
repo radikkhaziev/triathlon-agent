@@ -241,6 +241,18 @@ class TestDeauthGuard:
         bootstrap_mocks.client_cls.for_user.assert_not_called()
         bootstrap_mocks.actor_self.send.assert_not_called()
 
+    def test_message_that_outlived_a_data_deletion_creates_no_state(self, bootstrap_mocks):
+        from tasks.actors.bootstrap import actor_bootstrap_step
+
+        bootstrap_mocks.state_cls.get.return_value = None
+        bootstrap_mocks.session.get.return_value = _mock_db_user(connected=False)
+
+        actor_bootstrap_step(_user().model_dump(), cursor_dt="2026-01-01")
+
+        bootstrap_mocks.state_cls.start.assert_not_called()
+        bootstrap_mocks.state_cls.mark_failed.assert_not_called()
+        bootstrap_mocks.client_cls.for_user.assert_not_called()
+
     def test_access_error_at_for_user_entry_marks_failed_with_class_name(self, bootstrap_mocks):
         """Pre-check sees a connected user so it doesn't short-circuit, but
         `for_user(...)` itself raises (broken OAuth state — token decrypts to

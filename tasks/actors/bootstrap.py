@@ -58,6 +58,14 @@ def actor_bootstrap_step(
     """
     with get_sync_session() as session:
         state = UserBackfillState.get(user.id, session=session)
+        db_user = session.get(User, user.id)
+        is_connected = db_user is not None and bool(db_user.intervals_access_token_encrypted)
+
+        if state is None and not is_connected:
+            # The athlete deleted the data while this message slept. A new row
+            # would block the import when the athlete connects again.
+            logger.info("bootstrap_step: no state and no token for user=%d, dropping", user.id)
+            return
 
         if state is None:
             newest = local_today() - timedelta(days=1)
@@ -76,8 +84,7 @@ def actor_bootstrap_step(
             )
             return
 
-        db_user = session.get(User, user.id)
-        if db_user is None or not db_user.intervals_access_token_encrypted:
+        if not is_connected:
             logger.info("bootstrap_step: OAuth revoked for user=%d, aborting", user.id)
             UserBackfillState.mark_failed(user.id, error="OAuth revoked during backfill", session=session)
             return

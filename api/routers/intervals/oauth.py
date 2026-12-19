@@ -18,6 +18,7 @@ from config import settings
 from data.db import User, UserDTO, get_session
 from tasks.actors import (
     actor_bootstrap_step,
+    actor_delete_user_data,
     actor_fetch_user_activities,
     actor_send_bootstrap_start_notification,
     actor_sync_athlete_goals,
@@ -25,6 +26,7 @@ from tasks.actors import (
     actor_user_scheduled_workouts,
     actor_user_wellness,
 )
+from tasks.actors.account import ERASE_DELAY_MS
 
 from . import router
 
@@ -90,6 +92,12 @@ async def intervals_oauth_init(user: User = Depends(require_viewer)) -> Interval
                 "bot_username": settings.TELEGRAM_BOT_USERNAME,
             },
         )
+
+    # The old rows must be gone before new ones arrive. The resend covers a lost
+    # message; without an open request the actor does nothing.
+    if user.data_erasure_requested_at:
+        actor_delete_user_data.send_with_options(kwargs={"user": UserDTO.model_validate(user)}, delay=ERASE_DELAY_MS)
+        raise HTTPException(status_code=409, detail={"error": "data_deletion_in_progress"})
 
     # Rate limit per user
     now = time.monotonic()
@@ -191,10 +199,15 @@ async def intervals_oauth_callback(
         return RedirectResponse(f"{settings_url}?error=oauth_bad_response", status_code=302)
 
     async with get_session() as session:
-        db_user = await session.get(User, user_id)
+        # The lock keeps a parallel data-deletion request from being overwritten.
+        db_user = await session.get(User, user_id, with_for_update=True)
         if db_user is None:
             logger.error("Intervals OAuth callback user_id=%s not found in DB", user_id)
             return RedirectResponse(f"{settings_url}?error=oauth_user_not_found", status_code=302)
+
+        if db_user.data_erasure_requested_at:
+            logger.info("Intervals OAuth callback rejected, data deletion in progress user_id=%s", user_id)
+            return RedirectResponse(f"{settings_url}?error=oauth_deletion_pending", status_code=302)
 
         if db_user.athlete_id and db_user.athlete_id != intervals_athlete_id:
             logger.warning(
