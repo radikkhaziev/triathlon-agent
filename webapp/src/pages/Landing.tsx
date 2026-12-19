@@ -82,7 +82,7 @@ export default function Landing() {
         <h2 className="mb-12 text-center text-[28px] font-bold">How It Works</h2>
         <div className="flex flex-col gap-6">
           {[
-            { title: 'Data from Intervals.icu', desc: 'Wellness, activities and workout plans sync automatically every 10-30 minutes.' },
+            { title: 'Data from Intervals.icu', desc: 'Wellness, activities and workout plans sync automatically when they change in Intervals.icu.' },
             { title: 'Analysis & Metrics', desc: 'Dual-algorithm HRV, RHR baselines, recovery score (0-100), DFA alpha 1 from FIT files, ESS/Banister model.' },
             { title: 'AI Recommendation', desc: 'Claude evaluates all data and delivers a specific recommendation: what to train, which zones, target volume.' },
             { title: 'Telegram + Dashboard', desc: 'Morning and evening reports via Telegram. Detailed analytics in the web dashboard.' },
@@ -117,6 +117,8 @@ export default function Landing() {
       <footer className="border-t border-halo-border px-6 py-8 text-center text-[13px] text-halo-ink-dim">
         EndurAI &copy; {new Date().getFullYear()} &middot;{' '}
         <a href="https://t.me/endurai_bot" className="text-halo-brand no-underline">@endurai_bot</a>
+        {' '}&middot;{' '}
+        <Link to="/privacy" className="text-halo-brand no-underline">{t('privacy.link')}</Link>
       </footer>
     </div>
   )

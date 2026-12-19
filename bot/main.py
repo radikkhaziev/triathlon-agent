@@ -158,15 +158,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # Intervals.icu" OAuth flow is one tap away. Existing athletes get the
     # regular welcome + dashboard entry.
     if not user.athlete_id:
-        settings_url = f"{settings.API_BASE_URL.rstrip('/')}/settings"
+        base_url = settings.API_BASE_URL.rstrip("/")
         keyboard = InlineKeyboardMarkup(
             [
                 [
                     InlineKeyboardButton(
                         _("🔗 Подключить Intervals.icu"),
-                        web_app=WebAppInfo(url=settings_url),
+                        web_app=WebAppInfo(url=f"{base_url}/settings"),
                     )
                 ],
+                [InlineKeyboardButton(_("Политика конфиденциальности"), url=f"{base_url}/privacy")],
             ]
         )
         await update.message.reply_text(

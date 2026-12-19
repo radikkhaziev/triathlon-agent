@@ -11,6 +11,7 @@ import { PhoneFrame, AppScreen } from './components/PhoneMockups'
 const TG_URL = 'https://t.me/endurai_bot'
 const GITHUB_URL = 'https://github.com/radikkhaziev/triathlon-agent'
 const DEMO_URL = 'https://bot.endurai.me/login'
+const PRIVACY_URL = 'https://bot.endurai.me/privacy'
 
 function useWide(bp = 900) {
   const [w, setW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= bp : false))
@@ -54,6 +55,7 @@ function Footer({ t }: { t: LandingCopy }) {
         <div style={{ display: 'flex', gap: 18, fontSize: 13, fontWeight: 600 }}>
           <a href="#demo" style={{ color: fg, textDecoration: 'none' }}>{t.foot_demo}</a>
           <a href={TG_URL} target="_blank" rel="noopener noreferrer" style={{ color: fg, textDecoration: 'none' }}>{t.foot_tg}</a>
+          <a href={PRIVACY_URL} style={{ color: fg, textDecoration: 'none' }}>{t.foot_privacy}</a>
         </div>
       </div>
       <div style={{ fontSize: 12, color: dim, marginTop: 26 }}>{t.foot_rights}</div>

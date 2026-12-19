@@ -9,6 +9,7 @@ chat_id would bypass the JSON-level avatar_url scrub in /auth/me.
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -94,9 +95,42 @@ class TestPublicStaticAvatarBlocked:
         r = client.get("/static/avatar/123456.png")
         assert r.status_code == 404
 
+    @pytest.mark.parametrize("folder", ["avatar", "fit-files"])
+    @pytest.mark.parametrize("prefix", ["/static/", "/static//", "/static/%2e/"])
+    def test_private_file_on_disk_is_not_served(self, folder, prefix):
+        """An existing private file must give 404 for every spelling of the path."""
+        from fastapi.testclient import TestClient
+
+        import api.server as server
+
+        directory = os.path.join(server._static_dir, folder)
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, "i999999999.fit")
+        with open(path, "wb") as f:
+            f.write(b"fit")
+        try:
+            r = TestClient(server.app).get(f"{prefix}{folder}/i999999999.fit")
+        finally:
+            os.remove(path)
+        assert r.status_code == 404
+
+    def test_public_static_file_is_served(self):
+        from fastapi.testclient import TestClient
+
+        import api.server as server
+
+        path = os.path.join(server._static_dir, "uploads", "zz-public-test.txt")
+        with open(path, "wb") as f:
+            f.write(b"ok")
+        try:
+            r = TestClient(server.app).get("/static/uploads/zz-public-test.txt")
+        finally:
+            os.remove(path)
+        assert r.status_code == 200
+
     def test_other_static_subpaths_not_blocked(self):
         """Sanity: only /static/avatar/* is blocked. Existing /static/uploads,
-        /static/fit-files etc. still hit StaticFiles (which will 404 on a
+        /static/workouts etc. still hit StaticFiles (which will 404 on a
         non-existent file — but reach the mount, not the blocking route)."""
         from fastapi.testclient import TestClient
 

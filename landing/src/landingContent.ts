@@ -88,6 +88,7 @@ export interface LandingCopy {
   foot_tag: string
   foot_demo: string
   foot_tg: string
+  foot_privacy: string
   foot_rights: string
 }
 
@@ -123,7 +124,7 @@ export const COPY: Record<Lang, LandingCopy> = {
       { t: 'AI-план дня', d: 'Тренировка с зонами и rationale — зачем именно эта работа именно сегодня.', tag: 'План' },
       { t: 'Разбор тренировки', d: 'Зоны, decoupling, EF, соответствие плану — без ручной работы в таблицах.', tag: 'Анализ' },
       { t: 'Прогресс формы', d: 'CTL / ATL / TSB, тренд EF и проекция готовности к гонке.', tag: 'Тренды' },
-      { t: 'Telegram-бот', d: 'Отчёты и диалог в Telegram. Бот владеет твоими данными — спроси что угодно.', tag: 'Telegram' },
+      { t: 'Telegram-бот', d: 'Отчёты и диалог в Telegram. Бот знает твои данные — спроси что угодно.', tag: 'Telegram' },
     ],
 
     tg_kicker: 'Telegram-нативно',
@@ -164,6 +165,7 @@ export const COPY: Record<Lang, LandingCopy> = {
     foot_tag: 'Умная аналитика выносливости',
     foot_demo: 'Demo',
     foot_tg: 'Telegram',
+    foot_privacy: 'Политика конфиденциальности',
     foot_rights: '© 2026 Endurai',
   },
   en: {
@@ -197,7 +199,7 @@ export const COPY: Record<Lang, LandingCopy> = {
       { t: 'AI plan of the day', d: 'A workout with zones and rationale — why this work, why today.', tag: 'Plan' },
       { t: 'Workout breakdown', d: 'Zones, decoupling, EF and plan adherence — no spreadsheet work.', tag: 'Analysis' },
       { t: 'Fitness progress', d: 'CTL / ATL / TSB, EF trend and a projection toward race day.', tag: 'Trends' },
-      { t: 'Telegram bot', d: 'Reports and chat in Telegram. The bot owns your data — ask anything.', tag: 'Telegram' },
+      { t: 'Telegram bot', d: 'Reports and chat in Telegram. The bot knows your data — ask anything.', tag: 'Telegram' },
     ],
 
     tg_kicker: 'Telegram-native',
@@ -238,6 +240,7 @@ export const COPY: Record<Lang, LandingCopy> = {
     foot_tag: 'Intelligent endurance analytics',
     foot_demo: 'Demo',
     foot_tg: 'Telegram',
+    foot_privacy: 'Privacy policy',
     foot_rights: '© 2026 Endurai',
   },
 }

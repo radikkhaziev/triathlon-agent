@@ -13,6 +13,9 @@ msgstr "🔗 Connect Intervals.icu"
 msgid "Привет! Я AI-тренер для триатлетов.\n\nЧтобы начать, подключи свой аккаунт Intervals.icu — я буду синхронизировать wellness, активности и тренировки, и давать персональные рекомендации на основе твоих данных.\n\nНажми кнопку ниже, откроется приложение с OAuth-подключением."
 msgstr "Hi! I'm an AI coach for triathletes.\n\nTo get started, connect your Intervals.icu account — I'll sync your wellness, activities and workouts, and give personal recommendations based on your data.\n\nTap the button below to open the app and authorize via OAuth."
 
+msgid "Политика конфиденциальности"
+msgstr "Privacy policy"
+
 msgid "Открыть приложение"
 msgstr "Open app"
 

@@ -749,8 +749,11 @@ export default function Settings() {
                   onClick={async () => {
                     if (!confirm(t('settings.intervals.disconnect_confirm'))) return
                     try {
-                      await apiFetch('/api/intervals/auth/disconnect', { method: 'POST' })
+                      const res = await apiFetch<{ intervals_disconnected: boolean }>(
+                        '/api/intervals/auth/disconnect', { method: 'POST' },
+                      )
                       setIntervals(prev => prev ? { ...prev, connected: false } : prev)
+                      if (!res.intervals_disconnected) alert(t('settings.delete_data.revoke_manually'))
                     } catch (e) {
                       console.error('Disconnect failed:', e)
                     }

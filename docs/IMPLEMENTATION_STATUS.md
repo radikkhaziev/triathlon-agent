@@ -22,6 +22,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Источник активности:** `activities.device_name`, в `/api/activity/{id}/details` и на экране активности — `source` и `device_name`. История не дозаполняется.
 - **Урезанные ответы:** активность без метрик или 422 на детали — запись в лог и выход. Активность без даты в списке пропускается. `Activity.save_bulk` не заменяет сохранённые тип, нагрузку, время, пульс, источник и устройство пустыми. Форма урезанного ответа Garmin предполагается, живого примера нет.
 - **Утечка ключей:** порядок действий в `docs/OPERATIONS.md`.
+- **Доработка (2026-12-19):** ссылка на `/privacy` в футере лендинга `endurai.me`, в футере гостевой страницы webapp, в приветствии бота для нового пользователя и в README. `/static/fit-files/*` и `/static/avatar/*` отвечают 404 при любом написании пути, включая `//` и `%2e` (`_PublicStaticFiles` в `api/server.py` проверяет нормализованный путь; FIT-файлы читает только worker с диска). Кнопка «Disconnect» в настройках теперь отзывает доступ в Intervals.icu (`disconnect_intervals` в `api/routers/intervals/oauth.py`, общий с удалением данных); при сбое пользователь видит просьбу отключить Endurai в Intervals.icu; ответ 401 считается уже отозванным доступом.
 - **Migration** `c0d1e2f3a4b5`: `activities.device_name`, `users.data_erasure_requested_at`.
 - **Tests:** `tests/db/test_account_deletion.py`, `tests/api/test_account_deletion.py`, `tests/tasks/test_account_actor.py`, `tests/db/test_activity_save_bulk.py::TestStubResponse`.
 
