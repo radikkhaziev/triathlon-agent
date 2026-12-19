@@ -53,7 +53,8 @@
     "have_code": "Have a one-time code?",
     "verify_code": "Verify code",
     "try_demo": "Try demo mode →",
-    "legal_1": "By signing in you accept the terms & privacy policy.",
+    "legal_prefix": "By signing in you accept the",
+    "legal_link": "privacy policy",
     "legal_2": "Endurai is independent — not affiliated with Intervals.icu."
   },
   "dashboard": {
@@ -349,7 +350,8 @@
       "start_bot_required_title": "Open the bot first",
       "start_bot_required_desc": "Press /start in the Telegram bot so I can send morning reports and notifications. Then come back here and refresh the page.",
       "start_bot_open": "Open the bot in Telegram",
-      "start_bot_no_username": "Bot is not configured yet — contact the instance owner."
+      "start_bot_no_username": "Bot is not configured yet — contact the instance owner.",
+      "toast_deletion_pending": "Your old data is still being deleted. Try to connect in a few minutes."
     },
     "profile": {
       "save_failed": "Failed to save",
@@ -407,6 +409,25 @@
       "error_watchdog_exhausted": "Import failed after several retries. Check your Intervals.icu connection and try again.",
       "error_oauth_revoked": "Intervals.icu connection was revoked. Reconnect your account.",
       "error_generic": "Something went wrong. Try starting the import again."
+    },
+    "delete_data": {
+      "title": "My data",
+      "desc": "Here you can erase the data that we store about you.",
+      "button": "Delete my data",
+      "confirm_title": "Delete my data?",
+      "erased_label": "We erase:",
+      "erased": "workouts and FIT files, wellness data, your plan and races, reports, mood check-ins, remembered facts, your name, username and profile photo. Intervals.icu is disconnected, the data there stays.",
+      "kept_label": "What stays:",
+      "kept": "the account record with your Telegram ID, the donation history, the counters of AI requests, GitHub issues, server logs, and photos that you sent to the chat.",
+      "irreversible": "You cannot undo this.",
+      "confirm": "Delete forever",
+      "busy": "Deleting...",
+      "cancel": "Cancel",
+      "failed": "We could not delete your data. Try again.",
+      "done_title": "We are deleting your data",
+      "done": "This takes a few minutes. To start again, send /start to the bot.",
+      "revoke_manually": "We could not disconnect Intervals.icu. Open the Intervals.icu settings and disconnect Endurai there.",
+      "done_button": "Log out"
     }
   },
   "onboarding": {
@@ -428,7 +449,7 @@
     "scope_wellness": "Read HRV, RHR, sleep, weight",
     "scope_calendar": "Schedule races and plan blocks",
     "scope_settings": "Update FTP / LTHR / CSS when they change",
-    "privacy": "Your data stays in your Intervals.icu account. We never store raw activity files — we read on demand.",
+    "privacy": "We store a copy of your data: workouts with their files, wellness data and facts from the chat. The AI model Claude prepares reports and answers, so we send data to Anthropic. We keep your data until you delete it in Settings. Donations are optional.",
     "signup_prefix": "Don't have an account?",
     "signup_link": "Sign up at intervals.icu · free"
   },
@@ -587,5 +608,79 @@
     "race_plan_badge": "Sample — in the real app this plan is generated from your training history, zones and race-day projection.",
     "coach_teaser": "Recovery 78 — good. Green light for today's 4×8' Z4 bike intervals…",
     "coach_sample": "**Recovery: 78 — good.** HRV is back within your baseline (3-day avg 92 ms vs 7-day 89 ms) and resting HR is steady at 47. Sleep came in at 7h 40m with a solid deep-sleep share.\n\nGreen light for today's **4×8' Z4 bike intervals** — TSB at −8 sits in the productive zone, so quality work will land well. Keep the recoveries honest in Z1 and cap the last interval if heart rate drifts above the corridor.\n\n- Fuel: 60–80 g carbs/h on the bike\n- Hydrate before the session, not during the first interval\n- Tomorrow stays easy: 40' Z2 run to absorb the load"
+  },
+  "privacy": {
+    "title": "Privacy policy",
+    "updated": "Updated December 19, 2026",
+    "back": "Home",
+    "link": "Privacy policy",
+    "contact_label": "Contact:",
+    "sections": [
+      {
+        "title": "Who we are",
+        "items": [
+          "Endurai is an independent AI coach for triathletes. It works with the data of your Intervals.icu account and is not affiliated with Intervals.icu.",
+          "For any question about your data, write to the address at the bottom of this page."
+        ]
+      },
+      {
+        "title": "What data we store",
+        "items": [
+          "Account: your Telegram ID, name, username, profile photo, language, and your age and sports if you set them.",
+          "From Intervals.icu: workouts with their FIT files, your plan, races and goals, zones and thresholds, and wellness data: HRV, resting heart rate, sleep, weight.",
+          "From the bot chat: mood check-ins, facts that the bot remembers about you (for example an injury or a schedule), race notes, and the photos that you send.",
+          "What we calculate: recovery and fitness scores, reports, recommendations, race plans.",
+          "Service data: the time of your last action, counters of AI requests, and server logs. The logs include notifications from Intervals.icu with workout and wellness data."
+        ]
+      },
+      {
+        "title": "Why we need it",
+        "items": [
+          "To send reports, assess recovery, suggest and adapt workouts, and show charts.",
+          "With your permission we also write to Intervals.icu: we add and change workouts in the calendar, update thresholds and zones, and can change the name and description of an activity."
+        ]
+      },
+      {
+        "title": "AI processing",
+        "items": [
+          "Claude, a model from Anthropic, prepares the reports, chat answers and plans. For this we send Anthropic your chat messages and photos, and the data that the answer needs: workouts, wellness, goals, remembered facts.",
+          "We do not train our own models on your data."
+        ]
+      },
+      {
+        "title": "Who else receives data",
+        "items": [
+          "Telegram delivers the messages of the bot.",
+          "Intervals.icu receives the workouts and settings that we write there.",
+          "Sentry receives technical error records. They can contain your account number and a part of the data that caused the error.",
+          "GitHub: if you ask the bot to file an issue, its text goes to our repository with your account number.",
+          "An AI client that you connect through MCP in Settings reads your data with your personal key.",
+          "We do not sell your data and do not use it for advertising."
+        ]
+      },
+      {
+        "title": "How long we keep data",
+        "items": [
+          "We keep your data until you delete it. There is no time limit.",
+          "If you do not use Endurai for 30 days, we pause the reports. Your data stays.",
+          "If you disconnect Intervals.icu, the sync stops, but the data that we already stored stays."
+        ]
+      },
+      {
+        "title": "How to delete your data",
+        "items": [
+          "Open Settings and press “Delete my data”. We disconnect Intervals.icu and erase your workouts, wellness data, plans, reports, mood check-ins, remembered facts, FIT files, profile photo, name and username.",
+          "What stays: the account record with your Telegram ID, language and dates, the donation history, the counters of AI requests, and GitHub issues.",
+          "The button does not delete photos that you sent to the chat. These files are not linked to your account and open by a random link. To delete them, write to us with the date and time when you sent them.",
+          "The button also does not erase server logs, error records in Sentry, data already sent to Anthropic, or data that Intervals.icu and Telegram store themselves."
+        ]
+      },
+      {
+        "title": "Donations",
+        "items": [
+          "Donations are optional and go through Telegram Stars. We do not receive your payment details. We store only the amount, the date and the transaction number."
+        ]
+      }
+    ]
   }
 }

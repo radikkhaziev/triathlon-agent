@@ -14,6 +14,7 @@ from tasks.actors import (
     actor_bootstrap_step,
     actor_compose_user_evening_report,
     actor_compose_weekly_report,
+    actor_delete_user_data,
     actor_publish_weekly_changelog,
     actor_send_onboarding_hey,
     actor_send_pre_race_plan_push,
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _UserAdapter = TypeAdapter(UserDTO)
 _BOOTSTRAP_STUCK_THRESHOLD_MIN = 15
+_ERASURE_OVERDUE_MIN = 10
 
 # After this many consecutive watchdog re-kicks without the cursor advancing
 # we give up and mark the row failed. Each kick is ~10 min apart, so 3 kicks
@@ -79,6 +81,13 @@ async def scheduler_deactivate_inactive_users_job() -> None:
     ids = await User.deactivate_stale(threshold_days=30)
     if ids:
         logger.info("Deactivated %d stale users: %s", len(ids), ids)
+
+
+async def scheduler_resend_data_erasures() -> None:
+    """Send a data deletion again if its message was lost or ran out of retries."""
+    for user in await User.list_overdue_erasures(older_than_min=_ERASURE_OVERDUE_MIN):
+        logger.warning("Data deletion of user %d is overdue, sending it again", user.id)
+        actor_delete_user_data.send(user=UserDTO.model_validate(user))
 
 
 async def scheduler_watchdog_bootstrap() -> None:
@@ -286,6 +295,13 @@ async def create_scheduler() -> AsyncIOScheduler:
         trigger="cron",
         minute="*/10",
         id="scheduler_watchdog_bootstrap",
+    )
+
+    scheduler.add_job(
+        scheduler_resend_data_erasures,
+        trigger="cron",
+        minute="*/10",
+        id="scheduler_resend_data_erasures",
     )
 
     # Post-onboarding hey-message — daytime only (09:00-21:00 local) so we

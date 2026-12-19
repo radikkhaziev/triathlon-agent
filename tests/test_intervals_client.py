@@ -215,6 +215,38 @@ class TestScopeRevoked:
             await client._client.aclose()
 
 
+async def test_disconnect_app_sends_delete_with_the_athletes_token():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, request=request)
+
+    client = IntervalsAsyncClient(athlete_id="i1", access_token="k")
+    headers = client._client.headers
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(base_url=BASE_URL, headers=headers, transport=httpx.MockTransport(handler))
+    try:
+        assert await client.disconnect_app() is None
+    finally:
+        await client._client.aclose()
+
+    assert (seen[0].method, seen[0].url.path) == ("DELETE", "/api/v1/disconnect-app")
+    assert seen[0].headers["Authorization"] == "Bearer k"
+
+
+def test_activity_list_asks_for_the_device():
+    spec = IntervalsSyncClient(athlete_id="i1", access_token="k")._spec_get_activities()
+    assert "device_name" in spec.kwargs["params"]["fields"].split(",")
+
+
+def test_activity_without_a_start_date_does_not_fail_the_list():
+    client = IntervalsSyncClient(athlete_id="i1", access_token="k")
+    items = [{"id": "i1", "start_date_local": None}, {"id": "i2"}, {"id": "i3", "start_date_local": "2026-12-31"}]
+
+    assert [a.id for a in client._parse_activities(httpx.Response(200, json=items))] == ["i3"]
+
+
 # ---------------------------------------------------------------------------
 #  Rate limit / quota — 429 with a long Retry-After raises instead of sleeping
 # ---------------------------------------------------------------------------

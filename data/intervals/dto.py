@@ -176,6 +176,7 @@ class ActivityDTO(BaseModel):
     is_race: bool = Field(False, alias="race")
     sub_type: str | None = None
     source: str | None = None  # e.g. "GARMIN_CONNECT", "OAUTH_CLIENT", "STRAVA"
+    device_name: str | None = None  # recording device, e.g. "Garmin Forerunner 965"
     icu_rpe: int | None = None  # Borg CR-10 (1-10), from Intervals.icu / Garmin
     compliance: float | None = None  # Intervals.icu workout compliance % (0-100, planned vs actual)
     # Intervals.icu native pairing — `scheduled_workouts.id` of the planned

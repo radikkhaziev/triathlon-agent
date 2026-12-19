@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom'
 import Layout from '../components/Layout'
 import { BottomSheet, Card, MicroLabel, TopBar } from '../components/halo'
 import BackfillSection from '../components/BackfillSection'
+import DeleteDataPanel from '../components/DeleteDataPanel'
 import PersonalCard from '../components/PersonalCard'
 import { useAuth } from '../auth/useAuth'
-import { apiFetch, apiFetchBlob } from '../api/client'
+import { apiFetch, apiFetchBlob, ApiError } from '../api/client'
 import type {
   AthleteGoal,
   AthleteGoalsResponse,
@@ -56,6 +57,7 @@ function parseIntervalsQueryParam(search: string): IntervalsToast | null {
   if (!error) return null
   if (error === 'oauth_cancelled') return { kind: 'error', key: 'settings.intervals.toast_cancelled' }
   if (error === 'oauth_account_mismatch') return { kind: 'error', key: 'settings.intervals.toast_mismatch' }
+  if (error === 'oauth_deletion_pending') return { kind: 'error', key: 'settings.intervals.toast_deletion_pending' }
   if (error.startsWith('oauth_')) return { kind: 'error', key: 'settings.intervals.toast_error' }
   return null
 }
@@ -393,7 +395,11 @@ export default function Settings() {
       window.location.assign(authorize_url)
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'failed'
-      setIntervalsToast({ kind: 'error', key: 'settings.intervals.toast_error' })
+      const deletionPending = e instanceof ApiError && e.status === 409
+      setIntervalsToast({
+        kind: 'error',
+        key: deletionPending ? 'settings.intervals.toast_deletion_pending' : 'settings.intervals.toast_error',
+      })
       setIntervalsBusy(false)
       console.error('Intervals OAuth init failed:', msg)
     }
@@ -982,6 +988,8 @@ export default function Settings() {
           )}
         </Card>
       )}
+
+      {isAuthenticated && !isDemo && <DeleteDataPanel />}
 
       {/* Identity footer — prototype's centered dimmer id line. Only the
           Intervals athlete id is on this payload (no Telegram chat-id),

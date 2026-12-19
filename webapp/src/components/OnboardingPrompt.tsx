@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import Layout from './Layout'
 import { apiFetch, ApiError } from '../api/client'
 
@@ -15,7 +16,7 @@ import { apiFetch, ApiError } from '../api/client'
  */
 export default function OnboardingPrompt() {
   const { t } = useTranslation()
-  const [error, setError] = useState(false)
+  const [errorKey, setErrorKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // 412 from /api/intervals/auth/init means the user has no bot chat yet
   // (Login Widget signup, never pressed /start). We swap the OAuth CTA for
@@ -23,7 +24,7 @@ export default function OnboardingPrompt() {
   const [needsBotStart, setNeedsBotStart] = useState<{ bot_username: string | null } | null>(null)
 
   const startOAuth = async () => {
-    setError(false)
+    setErrorKey(null)
     setBusy(true)
     try {
       const { authorize_url } = await apiFetch<{ authorize_url: string }>(
@@ -41,7 +42,7 @@ export default function OnboardingPrompt() {
         }
       }
       console.error('Intervals OAuth init failed:', e)
-      setError(true)
+      setErrorKey(e instanceof ApiError && e.status === 409 ? 'settings.intervals.toast_deletion_pending' : 'onboarding.error')
       setBusy(false)
     }
   }
@@ -82,7 +83,7 @@ export default function OnboardingPrompt() {
 
   // Prototype `BIntervalsConnect` (direction-b-extras.jsx :726-805): step
   // indicator, service card + scope checklist, privacy note, Connect CTA.
-  // `startOAuth`/`busy`/`error`/`needsBotStart` logic unchanged. The mock's
+  // `startOAuth`/`busy`/`errorKey`/`needsBotStart` logic unchanged. The mock's
   // "try demo mode" sub-CTA is intentionally dropped — the user is already
   // authed (not demo); "try demo" would be a misleading dead action here.
   const scopes: [string, string][] = [
@@ -153,7 +154,10 @@ export default function OnboardingPrompt() {
 
           <div className="flex items-start gap-2.5 rounded-card border border-dashed border-halo-border p-3.5 text-[12px] leading-relaxed text-halo-ink-dim">
             <span aria-hidden="true" className="text-sm">🔒</span>
-            <span>{t('onboarding.privacy')}</span>
+            <span>
+              {t('onboarding.privacy')}{' '}
+              <Link to="/privacy" className="text-halo-brand no-underline">{t('privacy.link')}</Link>
+            </span>
           </div>
         </div>
 
@@ -176,7 +180,7 @@ export default function OnboardingPrompt() {
             )}
             {busy ? t('onboarding.redirecting') : t('onboarding.cta')}
           </button>
-          {error && <p className="text-center text-[12px] text-halo-coral">{t('onboarding.error')}</p>}
+          {errorKey && <p className="text-center text-[12px] text-halo-coral">{t(errorKey)}</p>}
           <div className="text-center text-[11px] text-halo-ink-dimmer">
             {t('onboarding.signup_prefix')}{' '}
             <a

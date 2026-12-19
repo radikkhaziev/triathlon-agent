@@ -12,6 +12,7 @@ Covers:
 from datetime import date
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from data.db import Activity, ActivityDetail, User, get_sync_session
@@ -259,7 +260,7 @@ class TestActorFetchActivityDetails:
 
         user = _user()
         mock_client = _mock_client()
-        mock_client.get_activity_detail.return_value = {"max_heartrate": 175}
+        mock_client.get_activity_detail.return_value = {"moving_time": 3600, "max_heartrate": 175}
         mock_client.get_activity_intervals.return_value = []
 
         with (
@@ -276,7 +277,7 @@ class TestActorFetchActivityDetails:
 
         user = _user()
         mock_client = _mock_client()
-        mock_client.get_activity_detail.return_value = {"max_heartrate": 175}
+        mock_client.get_activity_detail.return_value = {"moving_time": 3600, "max_heartrate": 175}
         mock_client.get_activity_intervals.return_value = [{"type": "interval"}]
 
         with (
@@ -298,7 +299,7 @@ class TestActorFetchActivityDetails:
             session.commit()
 
         user = _user()
-        detail_data = {"max_heartrate": 175, "icu_average_watts": 220}
+        detail_data = {"moving_time": 3600, "max_heartrate": 175, "icu_average_watts": 220}
         intervals_data = [{"label": "L1", "secs": 300}]
         mock_client = _mock_client()
         mock_client.get_activity_detail.return_value = detail_data
@@ -335,11 +336,52 @@ class TestActorFetchActivityDetails:
 
         mock_save.assert_not_called()
 
+    @pytest.mark.parametrize("detail", ["stub", 422])
+    def test_unavailable_activity_is_skipped_quietly(self, detail):
+        """A stub or a 422 saves no details, starts no pipeline and raises nothing."""
+        from tasks.actors.activities import actor_update_activity_details
+
+        mock_client = _mock_client()
+        if detail == 422:
+            response = httpx.Response(422, request=httpx.Request("GET", "https://intervals.icu"))
+            mock_client.get_activity_detail.side_effect = httpx.HTTPStatusError(
+                "422", request=response.request, response=response
+            )
+        else:
+            mock_client.get_activity_detail.return_value = {
+                "id": "i1",
+                "start_date_local": "2027-01-02T08:00:00",
+                "source": "GARMIN_CONNECT",
+            }
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            patch("tasks.actors.activities.ActivityDetail.save") as mock_save,
+            patch("tasks.actors.activities.pipeline") as mock_pipeline,
+        ):
+            actor_update_activity_details(_user().model_dump(), activity_id="i1")
+
+        mock_save.assert_not_called()
+        mock_pipeline.assert_not_called()
+
+    def test_other_http_errors_are_raised(self):
+        from tasks.actors.activities import actor_update_activity_details
+
+        mock_client = _mock_client()
+        response = httpx.Response(500, request=httpx.Request("GET", "https://intervals.icu"))
+        mock_client.get_activity_detail.side_effect = httpx.HTTPStatusError(
+            "500", request=response.request, response=response
+        )
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            pytest.raises(httpx.HTTPStatusError),
+        ):
+            actor_update_activity_details(_user().model_dump(), activity_id="i1")
+
     def _run_with_changed_details(self, user: UserDTO):
         from tasks.actors.activities import actor_update_activity_details
 
         mock_client = _mock_client()
-        mock_client.get_activity_detail.return_value = {"max_heartrate": 175}
+        mock_client.get_activity_detail.return_value = {"moving_time": 3600, "max_heartrate": 175}
         mock_client.get_activity_intervals.return_value = []
         with (
             patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),

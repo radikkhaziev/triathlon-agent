@@ -50,7 +50,7 @@ export default function BottomSheet({ open, onClose, title, children }: BottomSh
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-end justify-center"
+      className="fixed inset-0 z-[60] flex items-end justify-center"
     >
       {/* Backdrop — tap to close. */}
       <button

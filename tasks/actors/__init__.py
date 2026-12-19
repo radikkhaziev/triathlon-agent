@@ -8,6 +8,7 @@ imported directly from their submodules when needed (e.g. in tests).
 import tasks.middleware  # noqa: F401 — ensure Pydantic encoder is active before any actor dispatch
 from tasks.broker import broker  # noqa: F401 — ensure broker is configured before actor discovery
 
+from .account import actor_delete_user_data  # noqa: F401
 from .activities import (  # noqa: F401
     actor_delete_activity,
     actor_fetch_user_activities,

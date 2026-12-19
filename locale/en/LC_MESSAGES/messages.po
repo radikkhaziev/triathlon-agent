@@ -351,3 +351,6 @@ msgstr "feels"
 
 msgid "встречный"
 msgstr "headwind"
+
+msgid "Твои данные в Endurai удалены. Чтобы начать заново, отправь /start."
+msgstr "Your Endurai data has been deleted. To start again, send /start."

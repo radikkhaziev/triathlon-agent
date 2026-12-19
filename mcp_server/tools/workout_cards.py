@@ -1,6 +1,5 @@
 """MCP tools for workout exercise cards library and workout composition."""
 
-import hashlib
 import logging
 import os
 import re
@@ -12,6 +11,7 @@ from config import settings
 from data.db import AiWorkout, ExerciseCard, WorkoutCard
 from data.intervals.client import IntervalsAsyncClient
 from data.intervals.dto import PlannedWorkoutDTO, WorkoutStepDTO
+from data.workout_pages import slugify, workout_page_name
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id, require_owner
 
@@ -87,12 +87,6 @@ def _validate_exercise_id(exercise_id: str) -> str | None:
             "lowercase alphanumeric with hyphens/underscores, no path separators"
         )
     return None
-
-
-def _slugify(text: str) -> str:
-    h = hashlib.md5(text.encode()).hexdigest()[:8]
-    ascii_part = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:30]
-    return f"{ascii_part}-{h}" if ascii_part else h
 
 
 @mcp.tool()
@@ -336,8 +330,8 @@ async def compose_workout(
         cards_css=cards_css,
     )
 
-    slug = _slugify(name) or date_str
-    filename = f"{date_str}-{slug}.html"
+    slug = slugify(name)
+    filename = workout_page_name(date_str, name)
     html_path = os.path.join(_STATIC_DIR, "workouts", filename)
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(workout_html)
@@ -482,7 +476,7 @@ async def remove_workout_card(card_id: int) -> str:
 
     # Also cancel from ai_workouts if it was registered there
     if row.intervals_id and row.date:
-        slug = _slugify(name) or row.date
+        slug = slugify(name)
         ai_ext_id = f"tricoach:workout-card:{row.date}:{slug}"
         try:
             await AiWorkout.cancel(user_id, ai_ext_id)

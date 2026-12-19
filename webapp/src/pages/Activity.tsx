@@ -647,6 +647,8 @@ function ActivityHero({
   const subParts = [
     distanceKm != null ? `${distanceKm.toFixed(1)} km` : null,
     weatherBrief,
+    data.source,
+    data.device_name,
   ].filter(Boolean) as string[]
 
   // 3-col stat block — values depend on the sport.
