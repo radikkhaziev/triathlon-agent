@@ -11,6 +11,18 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Polarization in `GET /widget.json` (2026-12-19)
+
+Блок `polarization` для iPhone-виджета: значения карточки HR Zone Distribution вебаппа за 28 дней, бег и вело. Миграций нет, формулы и пороги не менялись.
+
+- **Общий сервис** `data/polarization_service.py`: выборка, фаза и цель вынесены из `mcp_server/tools/polarization.py`, `today` передаёт вызывающий. Ответы `get_polarization_index` и `/api/polarization` прежние.
+- **Блок** (`polarization_block` в `data/widget_service.py`): `days`, `phase` (`base` / `peak`), `run`, `ride`. Поля перечислены явно, потому что маршрут публичный. Нет тренировок с данными пульсовых зон → `null` у вида.
+- **Не отдаются:** окна 7 / 14 / 56, `signals`, доли по отдельным зонам, числовые отклонения от цели.
+- **Публичность:** доли времени по зонам интенсивности приняты как допустимые, пульса в ответе нет (`docs/MULTI_TENANT_SECURITY_SPEC.md`).
+- **Tests:** `tests/test_widget_service.py::TestPolarizationBlock`, `tests/api/test_widget.py`, `tests/api/test_polarization.py`, `tests/metrics/test_polarization.py`.
+
+---
+
 ## Intervals.icu API Terms: privacy, data deletion, activity source (2026-12-19)
 
 Условия действуют с 31.12.2026.

@@ -3,6 +3,7 @@
 The widget only displays: the choice of Sunday, the TSS per day and the forecast
 are computed here, from the EndurAI database and without calls to Intervals.icu.
 Weekly CTL targets come from a hand-edited file on the `static_data` volume.
+The route is public: shares of time per intensity zone are allowed, heart rate is not.
 """
 
 import json
@@ -15,6 +16,7 @@ from sqlalchemy import func, select
 
 from data.db import Activity, ActivityDetail, ScheduledWorkout, Wellness, get_session
 from data.metrics import project_sport_load_forward, recompute_today_loads, recompute_today_ramp
+from data.polarization_service import get_polarization_multi_window, resolve_training_phase
 from data.training_strain import (
     ACUTE_WINDOW_DAYS,
     MONOTONY_CAP,
@@ -37,6 +39,9 @@ _WINDOW_DAYS = 7
 # From this local hour on Sunday the week is over: the widget shows the next Sunday.
 _SUNDAY_CUTOFF_HOUR = 19
 _SPORTS = ("swim", "ride", "run")
+# Swim is left out: its HR zones are not reliable.
+_POLARIZATION_SPORTS = ("run", "ride")
+_POLARIZATION_DAYS = 28
 # No real CTL is near this; a larger target is a typo in the plan.
 _MAX_CTL_TARGET = 1000
 
@@ -205,6 +210,44 @@ def strain_block(daily_tss: dict[date, float], today: date, ctl: float, atl: flo
     }
 
 
+def _polarization_sport(window: dict) -> dict | None:
+    """One sport of the block, or None without HR zone data in the window.
+
+    The route is public, so the fields are listed: a new key of
+    `compute_polarization` must not get into the response by itself.
+    """
+    if window["pattern"] == "insufficient_data":
+        return None
+    target = window["target"]
+    return {
+        "low_pct": window["low_pct"],
+        "mid_pct": window["mid_pct"],
+        "high_pct": window["high_pct"],
+        "total_hours": window["total_hours"],
+        "n_activities": window["n_activities"],
+        "pattern": window["pattern"],
+        "polarization_index": window["polarization_index"],
+        "verdict": window["delta"]["verdict"],
+        "target": {
+            "model": target["model"],
+            "low_pct_target": target["low_pct_target"],
+            "mid_pct_max": target["mid_pct_max"],
+            "high_pct_target": target["high_pct_target"],
+            "high_pct_max": target["high_pct_max"],
+            "pi_target_min": target["pi_target_min"],
+        },
+    }
+
+
+def polarization_block(windows_by_sport: dict[str, dict[int, dict]], phase: str) -> dict:
+    """HR Zone Distribution card of the webapp (28 days) for run and ride."""
+    return {
+        "days": _POLARIZATION_DAYS,
+        "phase": phase,
+        **{sport: _polarization_sport(windows_by_sport[sport][_POLARIZATION_DAYS]) for sport in _POLARIZATION_SPORTS},
+    }
+
+
 async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
     """Full widget response at `now` (local, timezone-aware).
 
@@ -303,6 +346,11 @@ async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
         for sport, value in sports.items()
     }
 
+    phase = await resolve_training_phase(user_id, today)
+    polarization_windows = {
+        sport: (await get_polarization_multi_window(user_id, sport, today, phase))[0] for sport in _POLARIZATION_SPORTS
+    }
+
     plan = read_plan()
     target = plan_target(plan, sunday)
     # On the target Sunday only completed work counts; on other days today's
@@ -326,5 +374,6 @@ async def build_widget_payload(user_id: int, now: datetime) -> dict | None:
         },
         "recap7d": _recap(activities, ramp),
         "strain": strain_block({date.fromisoformat(dt): tss for dt, tss in daily_rows}, today, ctl, atl),
+        "polarization": polarization_block(polarization_windows, phase),
         "plan": plan,
     }

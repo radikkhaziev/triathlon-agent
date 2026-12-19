@@ -67,8 +67,8 @@ class Settings(BaseSettings):
     # api/deps.py:get_current_user).
     DEMO_ENABLED: bool = True
 
-    # Public `GET /widget.json` for the iPhone widget: the owner's aggregates,
-    # no auth. False = the route answers 404.
+    # Public `GET /widget.json` for the iPhone widget: the owner's aggregates
+    # (load and shares of time per intensity zone), no auth. False = the route answers 404.
     WIDGET_ENABLED: bool = True
 
     # Strava signature: auto-rename activities with AI-generated promo title/description.
