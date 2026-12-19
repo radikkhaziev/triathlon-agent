@@ -64,11 +64,15 @@ Intervals.icu ──sync──> PostgreSQL ──> MCP Server (33 tools, per-use
                     (reports, chat)    (dashboard, charts)
 ```
 
-All fitness data originates from Intervals.icu, which aggregates from Garmin, Strava, or direct uploads. Background sync runs via Dramatiq task queue: wellness every 10 min (4-8h) then every 30 min (9-22h), workouts hourly at :00, activities every 10 min. Each user syncs with their own Intervals.icu credentials. MCP is the single data access layer -- both the Telegram bot AI and external Claude Desktop connect through it.
+All fitness data originates from Intervals.icu, which aggregates from Garmin or direct uploads (Strava activities are not available through the Intervals.icu API). Sync is webhook-driven: Intervals.icu notifies the app when wellness, activities or the calendar change, and Dramatiq actors process the update. Each user connects their own Intervals.icu account through OAuth. MCP is the single data access layer -- both the Telegram bot AI and external Claude Desktop connect through it.
 
 ## Multi-Tenant
 
 The system supports multiple athletes. Each user has their own Intervals.icu credentials (encrypted in DB), MCP authentication token, and data isolation. Scheduler runs sync jobs for all active athletes in parallel via Dramatiq task groups. API endpoints resolve the authenticated user and return only their data. Viewers without athlete credentials see the owner's data in read-only mode.
+
+## Privacy
+
+The hosted instance at [endurai.me](https://endurai.me) stores the athlete's data in its own database and sends it to the Claude API for analysis. The [privacy policy](https://bot.endurai.me/privacy) describes what is stored and for how long. An athlete can erase their data at any time: Settings → "Delete my data".
 
 ## Project Status
 

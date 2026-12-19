@@ -1,5 +1,6 @@
 """Intervals.icu OAuth flow — init + callback + disconnect endpoints."""
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from api.deps import is_demo, require_viewer
 from api.dto import IntervalsAuthInitResponse
 from config import settings
 from data.db import User, UserDTO, get_session
+from data.intervals.client import IntervalsAsyncClient, IntervalsAuthError
 from tasks.actors import (
     actor_bootstrap_step,
     actor_delete_user_data,
@@ -42,6 +44,26 @@ _STATE_PURPOSE = "intervals_oauth"
 _OAUTH_INIT_WINDOW_SEC = 300.0
 _OAUTH_INIT_MAX = 5
 _oauth_init_attempts: dict[int, list[float]] = {}
+
+# The client sleeps up to minutes between retries; the athlete must not wait for that.
+_DISCONNECT_TIMEOUT_SEC = 10
+
+
+async def disconnect_intervals(user: User) -> bool:
+    """Revoke our access on the Intervals.icu side. False if the athlete must do it there."""
+    if not user.intervals_access_token_encrypted:
+        # Without a token we cannot call Intervals.icu; only a never-connected user needs no revoke.
+        return user.athlete_id is None
+    try:
+        async with asyncio.timeout(_DISCONNECT_TIMEOUT_SEC):
+            async with IntervalsAsyncClient.for_user(user) as client:
+                await client.disconnect_app()
+    except IntervalsAuthError:
+        return True  # 401: the access is already revoked there
+    except Exception as e:
+        logger.warning("Intervals.icu disconnect-app failed for user %d: %r", user.id, e)
+        return False
+    return True
 
 
 def _generate_oauth_state(user_id: int) -> str:
@@ -275,13 +297,16 @@ async def intervals_oauth_callback(
 
 @router.post("/auth/disconnect")
 async def intervals_oauth_disconnect(user: User = Depends(require_viewer)) -> dict:
-    """Clear Intervals.icu OAuth tokens for the authenticated user.
+    """Revoke our access in Intervals.icu and clear the stored OAuth token.
 
-    Does NOT delete athlete_id or synced data — only revokes the API connection.
-    The user can reconnect via ``/auth/init`` at any time.
+    Does NOT delete athlete_id or synced data. The user can reconnect via
+    ``/auth/init`` at any time. ``intervals_disconnected`` is False when the
+    revoke call failed and the athlete must disconnect the app in Intervals.icu.
     """
     if is_demo(user):
         raise HTTPException(status_code=403, detail="Read-only demo mode")
+
+    disconnected = await disconnect_intervals(user)
 
     async with get_session() as session:
         db_user = await session.get(User, user.id)
@@ -291,4 +316,4 @@ async def intervals_oauth_disconnect(user: User = Depends(require_viewer)) -> di
         await session.commit()
 
     logger.info("User %d disconnected Intervals.icu OAuth", user.id)
-    return {"status": "disconnected"}
+    return {"status": "disconnected", "intervals_disconnected": disconnected}

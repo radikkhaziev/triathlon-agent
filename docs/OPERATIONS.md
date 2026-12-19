@@ -77,7 +77,7 @@ PATCH /api/athlete/goal/{goal_id}        — update local-only overlay (ctl_targ
 POST /api/account/delete-data           — erase the athlete's data: revokes Intervals.icu access and clears the personal fields at once, rows and files go in `actor_delete_user_data` 60 s later. Until that is done `/auth/init` answers 409. Demo → 403. Table lists: `data/account_deletion.py`
 POST /api/intervals/auth/init            — initiate OAuth (authenticated XHR) → {authorize_url}
 GET  /api/intervals/auth/callback        — OAuth callback: code → token → DB → redirect
-POST /api/intervals/auth/disconnect      — clear OAuth tokens (user can reconnect anytime)
+POST /api/intervals/auth/disconnect      — revoke access in Intervals.icu (`DELETE /disconnect-app`, 10 s cap) + clear OAuth tokens; `intervals_disconnected=false` → athlete must disconnect in Intervals.icu
 POST /api/intervals/webhook              — Intervals.icu push webhooks: secret verification, DTO parsing, Sentry monitoring. 10/10 event types researched (see docs/INTERVALS_WEBHOOKS_RESEARCH.md)
 GET  /api/auth/backfill-status           — cursor-based progress of the OAuth bootstrap backfill (status/cursor_dt/progress_pct/chunks_done), tenant-scoped. `last_error` is sanitized to an allowlist (EMPTY_INTERVALS / watchdog_exhausted / OAuth revoked / internal)
 POST /api/auth/retry-backfill            — manual re-run of OAuth bootstrap. Dual cooldown: 7d after completed+data, 1h after EMPTY_INTERVALS, immediate for failed; plus 1h per-user anti-spam rate limit. 409 if already running, 429 with Retry-After on cooldown/rate-limit
