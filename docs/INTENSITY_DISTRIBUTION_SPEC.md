@@ -23,9 +23,9 @@
 - **Спорт-калибровка:** run/swim Z1≥84% (base) / Z2≤14; bike Z1 72/66% / Z2≤32.
 - **Фаза:** base/build → пирамида; peak/race/taper → поляр. Авто-фаза из календаря гонок: `≤14d → peak/поляр`, иначе `base/пирамида`.
 
-Реализация (числа, формула, band-таблица — там, не дублировать здесь): `data/metrics.py` — `polarization_index()` (~920), `_TID_BANDS` / `_PHASE_MODEL` / `_PI_TARGET_SPORTS` (~1051), `target_distribution()` (~1082), `delta_vs_target()` (~1105), `_resolve_training_phase()`. Зонная модель (3-зонная, анкеры VT1/VT2 / %HRmax / лактат) и источники таргет-чисел — `docs/knowledge/intensity-distribution.md`.
+Реализация (числа, формула, band-таблица — там, не дублировать здесь): `data/metrics.py` — `polarization_index()`, `_TID_BANDS` / `_PHASE_MODEL` / `_PI_TARGET_SPORTS`, `target_distribution()`, `delta_vs_target()`; `data/polarization_service.py` — `resolve_training_phase()`, `get_polarization_multi_window()`. Зонная модель (3-зонная, анкеры VT1/VT2 / %HRmax / лактат) и источники таргет-чисел — `docs/knowledge/intensity-distribution.md`.
 
-**Surface:** `/api/polarization` + `get_polarization_index` MCP-тул отдают `target`/`delta`/`polarization_index` внутри каждого окна; `ZoneDistributionCard` (`webapp/src/pages/DashboardLoadTab.tsx`) рендерит target-маркер + verdict-чип + PI; `bot/prompts.py` эмитит проактивную подсказку при `verdict != on_target`.
+**Surface:** `/api/polarization` + `get_polarization_index` MCP-тул отдают `target`/`delta`/`polarization_index` внутри каждого окна; `GET /widget.json` — блок `polarization` (28 дней, бег и вело); `ZoneDistributionCard` (`webapp/src/pages/DashboardLoadTab.tsx`) рендерит target-маркер + verdict-чип + PI; `bot/prompts.py` эмитит проактивную подсказку при `verdict != on_target`.
 
 ### Phase 3 — почему остановились
 
