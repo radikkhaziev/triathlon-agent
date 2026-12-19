@@ -870,7 +870,6 @@ class MCPTool:
         "get_training_load",
         "get_efficiency_trend",
         "get_goal_progress",
-        "get_scheduled_workouts",
         "get_mood_checkins_tool",
         "get_iqos_sticks",
         "get_wellness_range",

@@ -511,7 +511,7 @@ class TestPhase3PromptIntegration:
         [(["run"], "run"), (["ride"], "ride"), (["swim", "ride", "run"], "run"), (None, "run")],
     )
     def test_weekly_sections_and_steps_are_consecutive(self, sports, primary):
-        """Same six sections and eight steps for any set of sports: Claude renumbers
+        """Same six sections and seven steps for any set of sports: Claude renumbers
         the visible output, so a gap would confuse readers in Telegram."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(sports)),
@@ -520,7 +520,7 @@ class TestPhase3PromptIntegration:
             out = get_system_prompt_weekly(user_id=1, language="ru")
         assert f"get_polarization_index(sport='{primary}')" in out
         steps, sections = out.split("## Формат ответа")
-        assert re.findall(r"^(\d+)\. ", steps, re.M) == [str(i) for i in range(1, 9)]
+        assert re.findall(r"^(\d+)\. ", steps, re.M) == [str(i) for i in range(1, 8)]
         assert re.findall(r"^(\d+)\. ", sections, re.M) == [str(i) for i in range(1, 7)]
 
     def test_weekly_race_readiness_line_keeps_literal_placeholders(self):
