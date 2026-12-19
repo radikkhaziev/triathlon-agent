@@ -171,37 +171,23 @@ os.makedirs(os.path.join(_static_dir, "uploads"), exist_ok=True)
 os.makedirs(os.path.join(_static_dir, "avatar"), exist_ok=True)
 
 
-# Block direct public access to cached avatars. Bytes are served only via the
-# authenticated `GET /api/auth/avatar` (`api/routers/auth.py`), which scrubs
-# the demo session. Without this, a curious user could guess any chat_id and
-# fetch `/static/avatar/{chat_id}.png` to bypass the demo scrub. Route is
-# registered BEFORE the `/static` mount so the wildcard mount doesn't shadow
-# this 404. Other `/static/*` subpaths (uploads, fit-files, etc.) still
-# serve normally.
-@app.get("/static/avatar/{filename:path}", include_in_schema=False)
-async def _block_public_avatar(filename: str) -> Response:
-    raise StarletteHTTPException(status_code=404)
+# `static/avatar` and `static/fit-files` are private. Avatars are served only via
+# the authenticated `GET /api/auth/avatar` (which scrubs the demo session); FIT
+# files hold heart rate and GPS tracks, activity ids are guessable, and only the
+# worker reads them, from disk. The check runs on the normalised path, so
+# `/static//avatar/...` and `/static/%2e/fit-files/...` are refused as well — a
+# separate route in front of the mount matched only the exact spelling.
+class _PublicStaticFiles(StaticFiles):
+    _PRIVATE_DIRS = frozenset({"avatar", "fit-files"})
+
+    def get_path(self, scope) -> str:
+        path = super().get_path(scope)
+        if path.split(os.sep, 1)[0] in self._PRIVATE_DIRS:
+            raise StarletteHTTPException(status_code=404)
+        return path
 
 
-app.mount("/static", StaticFiles(directory=_static_dir), name="static")
-
-# Guard against future reorder accidentally moving the `/static` mount above
-# the avatar blocker — FastAPI matches routes in registration order, so a
-# wildcard mount registered first would shadow the 404 and re-expose chat_id
-# enumeration. Cheap startup check; fails loud if the contract is violated.
-_static_idx = next(
-    (i for i, r in enumerate(app.routes) if getattr(r, "name", None) == "static"),
-    None,
-)
-_blocker_idx = next(
-    (i for i, r in enumerate(app.routes) if getattr(r, "name", "") == "_block_public_avatar"),
-    None,
-)
-assert _static_idx is not None and _blocker_idx is not None, "static mount or avatar blocker missing"
-assert _blocker_idx < _static_idx, (
-    "Avatar blocker route must be registered BEFORE the /static mount, otherwise "
-    "the wildcard mount shadows it and re-exposes /static/avatar/{chat_id}.png"
-)
+app.mount("/static", _PublicStaticFiles(directory=_static_dir), name="static")
 
 # Serve React SPA — check for dist/ (production build), fallback to webapp/ root
 _webapp_dist = os.path.join(_project_root, "webapp", "dist")
