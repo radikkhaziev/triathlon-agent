@@ -263,13 +263,13 @@ MORNING_TOOLS = [
         "name": "get_polarization_index",
         "description": (
             "Get time-in-zone distribution (Low/Mid/High) over 7d/14d/28d/56d windows. "
-            "Returns coaching signals: threshold_warning, too_hard, too_easy, gray_zone_drift, deload_week. "
-            "Empty signals = polarization is fine, do not mention in report."
+            "`signals` are ready-made sentences; `target` holds three separate limits, not a distribution. "
+            "Empty signals and verdict on_target = polarization is fine, do not mention in report."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "sport": {"type": "string", "description": "run, bike, or swim. Default: run"},
+                "sport": {"type": "string", "description": "run or ride. Default: run"},
             },
         },
     },

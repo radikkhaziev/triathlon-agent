@@ -160,7 +160,6 @@ interface TargetBand {
   model: string
   low_pct_target: number
   mid_pct_max: number
-  high_pct_target: number
   high_pct_max: number
   pi_target_min: number | null
 }
@@ -201,7 +200,7 @@ const PATTERN_META: Record<string, { label: string; color: string; tint: string 
   pyramidal: { label: 'Pyramidal', color: 'var(--color-ink-dim)', tint: 'var(--color-surface-2)' },
   threshold: { label: 'Threshold-heavy', color: 'var(--color-amber)', tint: '#d18b001f' },
   too_easy: { label: 'Too easy', color: 'var(--color-coral)', tint: '#d946401f' },
-  too_hard: { label: 'Too hard', color: 'var(--color-coral)', tint: '#d946401f' },
+  too_hard: { label: 'High intensity share', color: 'var(--color-coral)', tint: '#d946401f' },
   insufficient_data: { label: 'Not enough data', color: 'var(--color-ink-dimmer)', tint: 'var(--color-surface-2)' },
 }
 
@@ -338,10 +337,11 @@ function ZoneDistributionCard({ sport }: { sport: 'bike' | 'run' }) {
         </span>
       </div>
 
-      {/* Target reference — sport/phase-calibrated easy share + Z2 ceiling. */}
+      {/* Target reference — sport/phase-calibrated easy goal (the verdict allows −5 points) + Z2 and hard ceilings. */}
       {target && (
         <div className="mt-2 text-[12px] text-halo-ink-dim">
-          🎯 Target ({target.phase}): {target.low_pct_target}% easy · Z2 ≤ {target.mid_pct_max}%
+          🎯 Target ({target.phase}): easy ~{target.low_pct_target}% · Z2 ≤ {target.mid_pct_max}% · hard ≤{' '}
+          {target.high_pct_max}%
           {target.pi_target_min != null ? ` · PI ≥ ${target.pi_target_min}` : ''}
         </div>
       )}
