@@ -401,7 +401,7 @@ MCP tool `get_fact_metrics()` — **per-user**, как все остальные
 2. **Ограничение количества.** Решено: per-topic cap через dict `TOPIC_CAPS` (injury=5, health=5, default=3) + global hard cap 200 (автоматический trimming) + soft warning на >50 (§3).
 3. **Phase 2 trigger.** Минимум данных для надёжного ratio: `total_chat_msgs_30d >= 100`. Если выполнено **И** `tool_facts_per_100_msgs < 3` — включаем extractor для этого юзера. При `msgs < 100` не триггерим вообще: ratio на малой выборке шумный (у тихого юзера 0/10 даст нулевой ratio, но проблемы нет — просто мало данных).
 4. **Morning report inject.** Решено: Phase 1 не инжектим (`render_athlete_block(user, include_facts=False)`). Revisit после ≥2 недель данных.
-5. **Sensitive topics injection.** Факты `topic=health`/`family` могут быть чувствительными. Инжектим их наравне с остальными (иначе теряется смысл памяти), но не логируем тело факта в Sentry breadcrumbs — только `topic` + `fact_id`. См. §12.
+5. **Sensitive topics injection.** Факты `topic=health`/`family` могут быть чувствительными. Инжектим их наравне с остальными (иначе теряется смысл памяти), но не логируем тело факта в Sentry breadcrumbs — только `topic` + `fact_id`. Локальные переменные стека в Sentry не отправляются (#520); скрытие по ключам действует для `extra`, `contexts`, breadcrumbs. См. §12.
 6. **Anthropic retention.** Факты из блока «Что я помню о тебе» уходят как часть system prompt'а в Anthropic API. Они **retain'ятся** согласно zero-retention policy (по умолчанию 30 дней на abuse monitoring, zero-retention для Tier 3 / enterprise agreements). Для `health`/`family` это означает: чувствительный текст на стороне провайдера до 30 дней. Trade-off осознанный — self-hosted LLM сравнимого качества стоит 10×+ и недоступен в проектом бюджете. Документируем в `docs/MULTI_TENANT_SECURITY_SPEC.md` при первой multi-tenant enrollment (issue T6).
 
 ---
@@ -413,6 +413,6 @@ MCP tool `get_fact_metrics()` — **per-user**, как все остальные
 - `data/db/user_fact.py` — tenant filtering в каждом `@classmethod`, в том числе в `reactivate_fact` (особая точка — обходит обычную «save→active» семантику, легко случайно забыть tenant guard).
 - `mcp_server/tools/user_facts.py` — использование `get_current_user_id()`, без `user_id` в параметрах.
 - `bot/prompts.py:render_athlete_block` — факты текущего пользователя подтягиваются по его `user_id`, не кэшируются between-users; единая точка reader'а (§5), chance на кросс-tenant leak сосредоточен в одной функции.
-- Sentry data scrubbing: `fact` body не попадает в breadcrumbs / event extra (см. §11.5), только `topic` и `fact_id`.
+- Sentry data scrubbing: `fact` body не попадает в breadcrumbs / event extra (см. §11.5), только `topic` и `fact_id`; локальные переменные стека не отправляются (`include_local_variables=False`).
 - Unit-тест: пользователь A не видит факты пользователя B через MCP (`list_facts`, `reactivate_fact`).
 - Anthropic retention (§11.6) — убедиться что `health` / `family` факты документированы в `MULTI_TENANT_SECURITY_SPEC.md` как acknowledged 30-day vendor retention (не surprise для аудита).

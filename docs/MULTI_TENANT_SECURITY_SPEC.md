@@ -185,7 +185,7 @@ Schema: 39 tables, 34 with `user_id` FK (начато миграциями `2686
 - **Где:** `bot/prompts.py:render_athlete_block` + `data/db/user_fact.py:UserFact`.
 - **Severity:** Low-Medium.
 - **Mitigation:**
-  - **Local:** Sentry scrubber (`sentry_config.py:SENSITIVE_KEYS` включает `"fact"`).
+  - **Local:** локальные переменные стека в Sentry не отправляются (`include_local_variables=False` в `sentry_config.py`, #520); скрытие по ключам (`SENSITIVE_KEYS`, включая `"fact"`) действует для `extra`, `contexts`, breadcrumbs.
   - **Vendor retention:** trade-off задокументирован в `USER_CONTEXT_SPEC` §11.6. Self-hosted LLM сравнимого качества — 10×+. Enterprise contract с zero-retention — opt-in на первом non-owner athlete.
   - **User control:** inline «🗑 Забудь это» + Phase 3 webapp UI.
   - **Scope limit:** `save_fact` docstring запрещает транзиентные moods и данные из `athlete_settings`/`athlete_goals`.

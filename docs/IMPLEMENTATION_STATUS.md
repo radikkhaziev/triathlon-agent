@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Sentry gets no stackframe local vars and no actor arguments (#520, #538, 2026-12-22)
+
+При ошибке в чате в Sentry уходили локальные переменные стека, а в них текст промпта: факты памяти, профиль, тренировки. Теперь `init_sentry` передаёт `include_local_variables=False` для API, воркеров и бота.
+
+- **Почему не список имён** — кадры `anthropic` держат тот же запрос в `options` и `opts`, обработчики — текст сообщения в `update`. Такие имена слишком общие, чтобы скрывать их по ключу.
+- **Скрытие по ключам** (`SENSITIVE_KEYS`, `SENSITIVE_EXACT_KEYS`) осталось для `extra`, `contexts`, заголовков и breadcrumbs. Проход по `vars` кадров удалён.
+- **Цена** — в событии нет значений переменных. Остаются стек, текст исключения, breadcrumbs и `user_id` (чат, API, MCP, воркеры).
+- **Тело запроса и query string** не отправляются, как и в трейсах: в режиме webhook тело — это update Telegram с текстом атлета.
+- **Аргументы акторов (#538)** — при падении актора воркер Dramatiq пишет ERROR-лог с сообщением целиком (`args`, `kwargs`), и этот лог становится событием Sentry. `_drop_actor_arguments` оставляет в нём имя актора, `message_id` и тег `user_id`. Блок `contexts.dramatiq.data` удаляется, как в трейсах.
+- **Tests:** `tests/test_sentry_config.py::TestChatErrorEvent`, `::TestActorErrorEvent` — события собирает настоящий SDK.
+
+---
+
 ## One undo button reverses all fact changes of a turn (#242, 2026-12-22)
 
 Если модель за ход меняет несколько фактов, под ответом одна кнопка «↩️ Отменить всё (N)», и тап откатывает их все. Раньше кнопка отменяла только последнее изменение: при замене факта новый удалялся, а старый не возвращался. Миграций нет, MCP не менялся.

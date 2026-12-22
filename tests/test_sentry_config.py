@@ -1,10 +1,22 @@
 """Tests for sentry_config — before_send scrubbing, traces_sampler, init guard."""
 
+import json
+import logging
+from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
+import anthropic
+import pytest
+import sentry_sdk
+from dramatiq import Message
+from dramatiq.broker import MessageProxy
+from sentry_sdk.integrations.logging import EventHandler
 from sentry_sdk.integrations.mcp import _set_span_input_data
+from sentry_sdk.transport import Transport
 
+from bot.agent import ClaudeAgent
 from sentry_config import _before_send, _before_send_transaction, _scrub_dict, _scrub_text, _traces_sampler, init_sentry
 
 
@@ -57,11 +69,17 @@ class TestBeforeSend:
         result = _before_send(event, {})
         assert result["request"]["headers"]["authorization"] == "[REDACTED]"
 
-    def test_scrubs_request_data(self):
-        event = {"request": {"data": {"password": "p4ss", "username": "user1"}}}
-        result = _before_send(event, {})
-        assert result["request"]["data"]["password"] == "[REDACTED]"
-        assert result["request"]["data"]["username"] == "user1"
+    def test_drops_request_body_and_query_string(self):
+        """In webhook mode the body is the Telegram update with the athlete's message (#520)."""
+        event = {
+            "request": {
+                "url": "https://bot.example/telegram/webhook",
+                "method": "POST",
+                "query_string": "code=oauth-code",
+                "data": {"message": {"text": "my knee hurts", "from": {"first_name": "Ann"}}},
+            }
+        }
+        assert _before_send(event, {})["request"] == {"url": "https://bot.example/telegram/webhook", "method": "POST"}
 
     def test_scrubs_breadcrumbs(self):
         event = {
@@ -75,28 +93,6 @@ class TestBeforeSend:
         result = _before_send(event, {})
         assert result["breadcrumbs"]["values"][0]["data"]["mcp_token"] == "[REDACTED]"
         assert result["breadcrumbs"]["values"][1]["data"]["query"] == "SELECT 1"
-
-    def test_scrubs_stackframe_vars(self):
-        event = {
-            "exception": {
-                "values": [
-                    {
-                        "stacktrace": {
-                            "frames": [
-                                {"vars": {"api_key": "secret123", "count": 5}},
-                                {"vars": {"mcp_token": "tok", "path": "/api"}},
-                            ]
-                        }
-                    }
-                ]
-            }
-        }
-        result = _before_send(event, {})
-        frames = result["exception"]["values"][0]["stacktrace"]["frames"]
-        assert frames[0]["vars"]["api_key"] == "[REDACTED]"
-        assert frames[0]["vars"]["count"] == 5
-        assert frames[1]["vars"]["mcp_token"] == "[REDACTED]"
-        assert frames[1]["vars"]["path"] == "/api"
 
     def test_returns_event(self):
         event = {"message": "test"}
@@ -186,24 +182,6 @@ class TestBeforeSendTextScrubbing:
         result = _before_send(event, {})
         assert "leaked-123" not in result["extra"]["context"]
 
-    def test_scrubs_threads_frames(self):
-        """Non-exception threads stacktraces also get their vars scrubbed."""
-        event = {
-            "threads": {
-                "values": [
-                    {
-                        "stacktrace": {
-                            "frames": [
-                                {"vars": {"mcp_token": "real-thread-tok"}},
-                            ]
-                        }
-                    }
-                ]
-            }
-        }
-        result = _before_send(event, {})
-        assert result["threads"]["values"][0]["stacktrace"]["frames"][0]["vars"]["mcp_token"] == "[REDACTED]"
-
     def test_scrubs_telegram_bot_token_in_exception_value(self):
         """Issue #266/#267/#268: httpx HTTPStatusError leaks bot token via URL in exception.value."""
         leaked = "AAFmjQKLJzQWII3eRcPyzJUai4Bi38DhTuI"
@@ -235,13 +213,12 @@ class TestBeforeSendTextScrubbing:
 
 
 class TestBeforeSendMcpArguments:
-    """Tool arguments in error events: frame vars, span data, pydantic messages."""
+    """Tool arguments in error events: containers by key, span data, pydantic messages."""
 
     def test_redacts_argument_containers_by_exact_name(self):
-        frame_vars = {"arguments": {"note": "private"}, "kwargs": {"x": "private"}, "note": "private", "notes_count": 3}
-        event = {"exception": {"values": [{"stacktrace": {"frames": [{"vars": frame_vars}]}}]}}
-        _before_send(event, {})
-        assert frame_vars == {
+        data = {"arguments": {"note": "private"}, "kwargs": {"x": "private"}, "note": "private", "notes_count": 3}
+        _before_send({"extra": data}, {})
+        assert data == {
             "arguments": "[REDACTED]",
             "kwargs": "[REDACTED]",
             "note": "[REDACTED]",
@@ -329,6 +306,21 @@ class TestTracesSampler:
         assert _traces_sampler(ctx) == 0.1
 
 
+def _init_kwargs() -> dict:
+    """Arguments ``init_sentry`` passes to ``sentry_sdk.init`` when the DSN is set."""
+    with (
+        patch("sentry_config.settings") as mock_settings,
+        patch("sentry_config.sentry_sdk.init") as mock_init,
+    ):
+        mock_settings.SENTRY_DSN = "https://key@sentry.io/123"
+        mock_settings.SENTRY_ENVIRONMENT = "test"
+        mock_settings.SENTRY_TRACES_SAMPLE_RATE = 0.5
+        mock_settings.SENTRY_RELEASE = "v1.0"
+        init_sentry()
+    mock_init.assert_called_once()
+    return mock_init.call_args.kwargs
+
+
 class TestInitSentry:
     def test_noop_when_dsn_empty(self):
         """init_sentry should not call sentry_sdk.init when DSN is empty."""
@@ -342,18 +334,118 @@ class TestInitSentry:
 
     def test_calls_init_when_dsn_set(self):
         """init_sentry should call sentry_sdk.init when DSN is configured."""
+        call_kwargs = _init_kwargs()
+        assert call_kwargs["dsn"] == "https://key@sentry.io/123"
+        assert call_kwargs["environment"] == "test"
+        assert call_kwargs["release"] == "v1.0"
+        assert call_kwargs["before_send_transaction"] is _before_send_transaction
+        assert call_kwargs["include_local_variables"] is False
+
+
+class _RecordingTransport(Transport):
+    """Keeps events in memory: nothing leaves the process."""
+
+    def __init__(self):
+        super().__init__()
+        self.events = []
+
+    def capture_envelope(self, envelope):
+        event = envelope.get_event()
+        if event is not None:
+            self.events.append(event)
+
+
+@contextmanager
+def _recorded_events():
+    """Events the real SDK builds from the real ``init_sentry`` options.
+
+    The integrations are off because their setup patches the whole process.
+    """
+    transport = _RecordingTransport()
+    options = _init_kwargs() | {"integrations": [], "default_integrations": False, "transport": transport}
+    with sentry_sdk.isolation_scope() as scope:
+        scope.set_client(sentry_sdk.Client(**options))
+        yield transport.events
+
+
+class TestActorErrorEvent:
+    """Issue #538: actor arguments must not reach error events."""
+
+    @pytest.mark.parametrize(
+        ("kwargs", "tags"),
+        [
+            ({"user": {"id": 7, "username": "KWARG-MARK"}}, {"user_id": 7}),
+            ({"user_id": 7, "text": "KWARG-MARK"}, {"user_id": 7}),
+            ({"text": "KWARG-MARK"}, None),
+        ],
+    )
+    def test_worker_log_keeps_only_actor_name_and_ids(self, kwargs, tags):
+        """Dramatiq's worker logs a failed message as ``actor(args, kwargs)``."""
+        message = Message("default", "actor_x", ("ARG-MARK",), kwargs, {"traceback": "OPTION-MARK"})
+        record = logging.makeLogRecord(
+            {
+                "name": "dramatiq.worker.WorkerThread",
+                "levelno": logging.ERROR,
+                "levelname": "ERROR",
+                "msg": "Failed to process message %s with unhandled exception.",
+                "args": (MessageProxy(message),),
+            }
+        )
+        assert "ARG-MARK" in record.getMessage()
+
+        with _recorded_events() as events:
+            EventHandler().handle(record)
+
+        (event,) = events
+        assert "MARK" not in json.dumps(event, default=str)
+        assert event.get("tags") == tags
+        name = f"actor_x [{message.message_id}]"
+        assert event["logentry"] == {
+            "message": "Failed to process message %s with unhandled exception.",
+            "formatted": f"Failed to process message {name} with unhandled exception.",
+            "params": [name],
+        }
+
+    def test_other_logs_are_unchanged(self):
+        record = logging.makeLogRecord(
+            {"name": "x", "levelno": logging.ERROR, "levelname": "ERROR", "msg": "Failed for user %d", "args": (7,)}
+        )
+        with _recorded_events() as events:
+            EventHandler().handle(record)
+        assert events[0]["logentry"] == {
+            "message": "Failed for user %d",
+            "formatted": "Failed for user 7",
+            "params": [7],
+        }
+
+    def test_drops_dramatiq_context_data(self):
+        event = {"contexts": {"dramatiq": {"type": "dramatiq", "data": {"args": ["private"], "kwargs": {}}}}}
+        assert _before_send(event, {})["contexts"] == {"dramatiq": {"type": "dramatiq"}}
+
+
+class TestChatErrorEvent:
+    async def test_prompt_and_message_are_not_sent(self):
+        """Issue #520: a failed chat call must not carry the prompt in stackframe local vars."""
+        # Random marks: the event carries source lines, so a literal would match itself.
+        fact, message = uuid4().hex, uuid4().hex
+        agent = ClaudeAgent()
+        # Port 9 refuses the connection, so the error comes from inside the anthropic client.
+        agent.client = anthropic.AsyncAnthropic(api_key="x", base_url="http://127.0.0.1:9", max_retries=0, timeout=2)
+
         with (
-            patch("sentry_config.settings") as mock_settings,
-            patch("sentry_config.sentry_sdk.init") as mock_init,
+            _recorded_events() as events,
+            patch("bot.agent.render_athlete_block", new=AsyncMock(return_value=f"health: {fact}")),
+            patch("bot.agent.MCPClient.list_tools", new=AsyncMock(return_value=[])),
+            patch("bot.agent.ChatTurn.record", new=AsyncMock()),
         ):
-            mock_settings.SENTRY_DSN = "https://key@sentry.io/123"
-            mock_settings.SENTRY_ENVIRONMENT = "test"
-            mock_settings.SENTRY_TRACES_SAMPLE_RATE = 0.5
-            mock_settings.SENTRY_RELEASE = "v1.0"
-            init_sentry()
-            mock_init.assert_called_once()
-            call_kwargs = mock_init.call_args[1]
-            assert call_kwargs["dsn"] == "https://key@sentry.io/123"
-            assert call_kwargs["environment"] == "test"
-            assert call_kwargs["release"] == "v1.0"
-            assert call_kwargs["before_send_transaction"] is _before_send_transaction
+            with pytest.raises(anthropic.APIConnectionError) as exc_info:
+                await agent.chat(message, mcp_token="tok", user_id=1)
+            sentry_sdk.capture_exception(exc_info.value)
+
+        (event,) = events
+        frames = [frame for exc in event["exception"]["values"] for frame in exc["stacktrace"]["frames"]]
+        assert "_run_tool_use_loop" in {frame["function"] for frame in frames}
+        assert not [frame["function"] for frame in frames if "vars" in frame]
+        payload = json.dumps(event, default=str)
+        assert fact not in payload
+        assert message not in payload
