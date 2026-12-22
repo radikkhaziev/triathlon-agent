@@ -5,13 +5,19 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from data.db import Activity, ActivityHrv, get_session
+from data.utils import hrv_analysis_status
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 
 
 @mcp.tool()
 async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
-    """Get completed activities with sport type, training load, duration, and DFA a1 availability."""
+    """Get completed activities with sport type, training load, duration, and DFA a1 availability.
+
+    `hrv_status` says why DFA a1 is missing: no_rr_data (no RR intervals in the recording; needs a chest strap
+    with HRV recording on), low_quality, too_short (too little RR data), no_fit_file, activity_too_short (< 15 min),
+    unsupported_type (not Ride/Run), not_processed (no result stored).
+    """
     end = date.fromisoformat(target_date) if target_date else date.today()
     start = end - timedelta(days=days_back)
 
@@ -62,6 +68,7 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
         }
 
         hrv = hrv_map.get(r.id)
+        entry["hrv_status"] = hrv_analysis_status(r, hrv)
         if hrv and hrv.processing_status == "processed":
             entry["has_hrv_analysis"] = True
             entry["dfa_a1_mean"] = hrv.dfa_a1_mean

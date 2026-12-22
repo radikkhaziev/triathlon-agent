@@ -498,7 +498,7 @@ class ActivityHrv(Base):
     # Durability (Da)
     da_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    # Status: processed | no_rr_data | low_quality | too_short | error
+    # Status: processed | no_rr_data | low_quality | too_short | no_fit_file | error
     processing_status: Mapped[str] = mapped_column(String, default="processed")
 
     # Raw timeseries (JSON list) — for webapp charts

@@ -8,7 +8,7 @@ from api.deps import get_data_user_id, require_viewer
 from config import settings
 from data.db import Activity, ActivityDetail, ActivityHrv, ActivityWeather, Race, ScheduledWorkout, User, get_session
 from data.polarization_service import get_polarization_multi_window
-from data.utils import format_duration, serialize_activity_details, serialize_activity_hrv
+from data.utils import format_duration, hrv_analysis_status, serialize_activity_details, serialize_activity_hrv
 from mcp_server.tools.progress import compute_activity_comparison, compute_efficiency_trend
 from tasks.dto import local_today
 
@@ -174,6 +174,8 @@ async def activity_details(
         ),
         "comparison": comparison,
         "details": serialize_activity_details(detail) if detail else None,
+        # Why `hrv` is null: codes in `data/utils.py:hrv_analysis_status`.
+        "hrv_status": hrv_analysis_status(activity, hrv),
         "hrv": serialize_activity_hrv(hrv) if hrv and hrv.processing_status == "processed" else None,
         # Outdoor weather block — populated from ACTIVITY_UPLOADED webhook when
         # `dto.has_weather=True`. Indoor / virtual rides have no row.
