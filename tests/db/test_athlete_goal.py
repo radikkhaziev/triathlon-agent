@@ -9,11 +9,11 @@ Intervals must not stomp the user-edit. See ``athlete.py`` docstring of
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
-from data.db import AthleteGoal
+from data.db import AthleteGoal, AthleteGoalDTO, focus_goal
 
 
 class TestUpsertFromIntervalsSportType:
@@ -80,137 +80,52 @@ class TestUpsertFromIntervalsSportType:
         assert goal.sport_type == "triathlon"
 
 
-class TestGetGoalsForPrompt:
-    """`AthleteGoal.get_goals_for_prompt` returns 0/1/2 DTOs (#323 Strand D)."""
+def _goal(name: str, category: str, dt: date) -> AthleteGoalDTO:
+    return AthleteGoalDTO(event_name=name, category=category, event_date=dt, sport_type="triathlon")
+
+
+class TestFocusGoal:
+    """`focus_goal`: nearest RACE_A, else nearest RACE_B, else nearest RACE_C (#537)."""
+
+    def test_empty(self):
+        assert focus_goal([]) is None
+
+    @pytest.mark.parametrize(
+        "goals, expected",
+        [
+            ([("A late", "RACE_A", 10), ("A near", "RACE_A", 9)], "A near"),
+            ([("B near", "RACE_B", 6), ("A", "RACE_A", 9)], "A"),
+            ([("C near", "RACE_C", 5), ("B near", "RACE_B", 6), ("B late", "RACE_B", 9)], "B near"),
+            ([("C late", "RACE_C", 9), ("C near", "RACE_C", 5)], "C near"),
+        ],
+        ids=["two_race_a", "race_b_before_race_a", "no_race_a", "only_race_c"],
+    )
+    def test_picks(self, goals, expected):
+        dtos = [_goal(name, category, date(2026, month, 1)) for name, category, month in goals]
+        assert focus_goal(dtos).event_name == expected
 
     @pytest.mark.asyncio
-    async def test_no_goals_returns_empty(self, _test_db):
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        assert out == []
-
-    @pytest.mark.asyncio
-    async def test_only_past_goals_returns_empty(self, _test_db):
-        """Past races filtered out — Claude doesn't need them in current state."""
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_A",
-            event_name="Spring 10K",
-            event_date=date(2026, 1, 15),
-            intervals_event_id=1,
-            sport_type="run",
-        )
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        assert out == []
-
-    @pytest.mark.asyncio
-    async def test_single_race_a_returns_one(self, _test_db):
-        """One RACE_A in future, no other goals → list[RACE_A]."""
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_A",
-            event_name="Ironman 70.3",
-            event_date=date(2026, 9, 15),
-            intervals_event_id=10,
-            sport_type="triathlon",
-        )
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        assert len(out) == 1
-        assert out[0].event_name == "Ironman 70.3"
-        assert out[0].sport_type == "triathlon"
-
-    @pytest.mark.asyncio
-    async def test_only_race_b_returns_one(self, _test_db):
-        """No RACE_A; nearest is a B → list with just B."""
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_B",
-            event_name="Tune-up 10K",
-            event_date=date(2026, 6, 1),
-            intervals_event_id=20,
-            sport_type="run",
-        )
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        assert len(out) == 1
-        assert out[0].event_name == "Tune-up 10K"
-
-    @pytest.mark.asyncio
-    async def test_race_a_is_nearest_returns_one(self, _test_db):
-        """RACE_A is also the nearest race → no duplicate, just one entry."""
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_A",
-            event_name="Marathon",
-            event_date=date(2026, 6, 1),
-            intervals_event_id=30,
-            sport_type="run",
-        )
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_C",
-            event_name="Far-future test",
-            event_date=date(2026, 12, 1),
-            intervals_event_id=31,
-            sport_type="run",
-        )
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        # Only RACE_A — RACE_A IS the nearest, the C is later
-        assert len(out) == 1
-        assert out[0].event_name == "Marathon"
-
-    @pytest.mark.asyncio
-    async def test_race_a_with_nearer_b_returns_two(self, _test_db):
-        """RACE_A is the season anchor but a B is closer → list[RACE_A, B]."""
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_A",
-            event_name="Ironman 70.3",
-            event_date=date(2026, 9, 15),
-            intervals_event_id=40,
-            sport_type="triathlon",
-        )
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_B",
-            event_name="Olympic Distance",
-            event_date=date(2026, 6, 1),
-            intervals_event_id=41,
-            sport_type="triathlon",
-        )
-        out = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        assert len(out) == 2
-        # RACE_A always first
-        assert out[0].event_name == "Ironman 70.3"
-        # Nearest second
-        assert out[1].event_name == "Olympic Distance"
-
-    @pytest.mark.asyncio
-    async def test_per_user_scoping(self, _test_db):
-        """user_id=1 goals must not leak to user_id=2's prompt fetch."""
-        from data.db import User
-        from data.db.common import _AsyncSessionLocal
-
-        async with _AsyncSessionLocal() as session:
-            session.add(User(id=2, chat_id="test_user_2", role="athlete"))
-            await session.commit()
-
-        await AthleteGoal.upsert_from_intervals(
-            user_id=1,
-            category="RACE_A",
-            event_name="User1 Race",
-            event_date=date(2026, 9, 15),
-            intervals_event_id=50,
-            sport_type="triathlon",
-        )
-
-        out_user1 = await AthleteGoal.get_goals_for_prompt(user_id=1, today=date(2026, 5, 9))
-        out_user2 = await AthleteGoal.get_goals_for_prompt(user_id=2, today=date(2026, 5, 9))
-        assert len(out_user1) == 1
-        assert out_user2 == []
+    async def test_same_goal_as_get_goal_dto(self, _test_db):
+        """The two implementations of the rule must not drift apart."""
+        today = date.today()
+        for i, (category, days) in enumerate([("RACE_B", 10), ("RACE_A", 60), ("RACE_A", 30), ("RACE_C", 5)]):
+            await AthleteGoal.upsert_from_intervals(
+                user_id=1,
+                category=category,
+                event_name=f"{category} +{days}",
+                event_date=today + timedelta(days=days),
+                intervals_event_id=100 + i,
+                sport_type="triathlon",
+            )
+        goals = await AthleteGoal.get_goals_for_settings(user_id=1, today=today)
+        anchor = await AthleteGoal.get_goal_dto(1)
+        assert focus_goal(goals) == anchor
+        assert anchor.event_name == "RACE_A +30"
 
 
 class TestGetGoalsForSettings:
     """`AthleteGoal.get_goals_for_settings` returns ALL active future goals
-    (#323 Strand C). Distinct from `get_goals_for_prompt` which caps at 2."""
+    (#323 Strand C); the prompts and `athlete://goal` use it too (#537)."""
 
     @pytest.mark.asyncio
     async def test_no_goals_returns_empty(self, _test_db):
@@ -219,7 +134,7 @@ class TestGetGoalsForSettings:
 
     @pytest.mark.asyncio
     async def test_returns_all_active_future_goals(self, _test_db):
-        """All RACE_A/B/C present (no max=2 cap, unlike the prompt helper)."""
+        """All RACE_A/B/C present (no cap)."""
         await AthleteGoal.upsert_from_intervals(
             user_id=1,
             category="RACE_A",

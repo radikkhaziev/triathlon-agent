@@ -11,6 +11,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## All active race goals in the prompts and `athlete://goal` (#537, 2026-12-22)
+
+Атлет с двумя RACE_A видел в промпте одну гонку, и модель могла сказать, что вторая не зарегистрирована. Теперь чат, утренний и недельный промпты и ресурс `athlete://goal` показывают все активные будущие цели. Миграций нет.
+
+- **Один источник** — `AthleteGoal.get_goals_for_settings`, тот же, что у `get_goal_progress`. `get_goals_for_prompt` удалён.
+- **Фокусная цель** — `focus_goal` в `data/db/athlete.py`: ближайшая RACE_A, нет её — RACE_B, затем RACE_C. То же правило, что в `get_goal_dto`; тест сверяет их.
+- **Формат** — одна цель: строка как раньше. Две и более: список по дате с категорией, фокусная помечена `[focus]` в промпте и `(focus)` в ресурсе.
+- **Утренний отчёт** — при нескольких целях сообщает о фокусной, её `overall.target_ctl` идёт в `predict_ctl`; если он `null`, `predict_ctl` не вызывается.
+- **`get_goal_progress`** — неизвестный `goal_id` и пустой список возвращают одинаковые ключи `goals` и `error`.
+- **Лимит «две цели»** (#323 Strand D) отменён: на production максимум 6 целей у атлета, около 15 токенов на строку. Вернуться к лимиту, если у кого-то станет больше 10.
+- **Tests:** `tests/db/test_athlete_goal.py`, `tests/bot/test_render_goals_block.py`, `tests/mcp/test_render_race_goal_resource.py`, `tests/mcp/test_goal_progress.py`.
+
+---
+
 ## Polarization and EF trend: one meaning per number (#534, 2026-12-22)
 
 Убраны расхождения, которые #498 описал в knowledge. Миграций схемы нет; старые значения EF правит разовый скрипт.
@@ -627,6 +641,8 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 ### Strand D — RACE_A + nearest race in Claude's prompts
 
+> Superseded by #537 (2026-12-22): the prompts and the resource list every active goal, `get_goals_for_prompt` is removed.
+
 - **Helper:** `AthleteGoal.get_goals_for_prompt(user_id, today)` returns 0/1/2 DTOs:
   - **0** — no future races. Render «Goal: не задана».
   - **1** — only one future race, OR RACE_A IS the nearest race. Single-line.
@@ -650,7 +666,7 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 - **No data migration for existing `sport_type="triathlon"`** — user fixes via Settings dropdown (Strand B). Heuristic re-resolve from Intervals would be brittle (most events have `type="Run"` etc., even for triathlon races where Intervals lacks a multi-sport activity type).
 - **`require_viewer` not `require_athlete` on GET** — demo's read-only tour needs to see owner's goals. PATCH stays on `require_athlete`.
-- **Two-goal cap in `get_goals_for_prompt`** — three+ goals would bloat the system prompt. RACE_A + nearest covers «strategic anchor + tactical context» without chatter.
+- **Two-goal cap in `get_goals_for_prompt`** — three+ goals would bloat the system prompt. RACE_A + nearest covers «strategic anchor + tactical context» without chatter. **Reversed 2026-12-22 (#537):** all active goals are listed, `get_goals_for_prompt` is removed.
 - **Pydantic Literal + frozenset duplication accepted** — codegen across Python/TS/JSON would be heavyweight; the drift-guard test is cheap and effective for the Python side.
 
 ### Known follow-ups (not blocking)

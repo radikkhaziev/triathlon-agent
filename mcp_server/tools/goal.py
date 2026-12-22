@@ -77,7 +77,7 @@ async def get_goal_progress(goal_id: int | None = None) -> dict:
     if goal_id is not None:
         goals = [g for g in goals if g.id == goal_id]
         if not goals:
-            return {"error": f"No active goal with id={goal_id} for this user."}
+            return {"goals": [], "error": f"No active goal with id={goal_id} for this user."}
 
     if not goals:
         return {"goals": [], "error": "No active goal set for this user."}

@@ -1,5 +1,5 @@
 from .activity import Activity, ActivityAchievement, ActivityDetail, ActivityHrv, ActivityWeather, Race  # noqa
-from .athlete import AthleteGoal, AthleteSettings  # noqa
+from .athlete import AthleteGoal, AthleteSettings, focus_goal  # noqa
 from .backfill import UserBackfillState  # noqa
 from .common import get_session, get_sync_session  # noqa
 from .dto import (  # noqa

@@ -322,7 +322,7 @@ class TestPromptBuilderSportsInjection:
     def test_get_system_prompt_v2_renders_sports_line(self):
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "Sports: Run" in out
@@ -331,7 +331,7 @@ class TestPromptBuilderSportsInjection:
     def test_get_system_prompt_weekly_renders_sports_line(self):
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["ride", "run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_weekly(user_id=1, language="ru")
         assert "Sports: Ride, Run" in out
@@ -340,7 +340,7 @@ class TestPromptBuilderSportsInjection:
         """Backward compat for users still in the gate rollout window."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(None)),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "Sports: all" in out
@@ -355,7 +355,7 @@ class TestPromptBuilderSportsInjection:
                 new=AsyncMock(return_value=self._thr(["run"])),
             ),
             patch(
-                "bot.prompts.AthleteGoal.get_goals_for_prompt",
+                "bot.prompts.AthleteGoal.get_goals_for_settings",
                 new=AsyncMock(return_value=[]),
             ),
             patch(
@@ -391,7 +391,7 @@ class TestPromptBuilderSportsInjection:
                 new=AsyncMock(return_value=self._thr(["ride", "run", "swim"])),
             ),
             patch(
-                "bot.prompts.AthleteGoal.get_goals_for_prompt",
+                "bot.prompts.AthleteGoal.get_goals_for_settings",
                 new=AsyncMock(return_value=[]),
             ),
             patch(
@@ -466,7 +466,7 @@ class TestPhase3PromptIntegration:
     def test_morning_runner_uses_run_in_polarization(self):
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='run')" in out
@@ -475,7 +475,7 @@ class TestPhase3PromptIntegration:
         """The tool returns ready-made sentences and three separate limits (#498)."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         for absent in ("threshold_warning", "too_hard", "gray_zone_drift", "deload_week", "перетренировки"):
@@ -493,7 +493,7 @@ class TestPhase3PromptIntegration:
     def test_morning_cyclist_uses_ride_in_polarization(self):
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["ride"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='ride')" in out
@@ -508,7 +508,7 @@ class TestPhase3PromptIntegration:
                 "bot.prompts.AthleteSettings.get_thresholds",
                 return_value=self._thr(["swim", "ride", "run"]),
             ),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='run')" in out
@@ -517,7 +517,7 @@ class TestPhase3PromptIntegration:
         """Backward compat for users still in the gate rollout window."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(None)),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='run')" in out
@@ -531,7 +531,7 @@ class TestPhase3PromptIntegration:
         the visible output, so a gap would confuse readers in Telegram."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(sports)),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_weekly(user_id=1, language="ru")
         assert f"get_polarization_index(sport='{primary}')" in out
@@ -543,7 +543,7 @@ class TestPhase3PromptIntegration:
         """The line template must reach Claude with single braces after `.format()`."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_weekly(user_id=1, language="ru")
         assert "🏁 {event} ({event_date}): CTL {current_ctl} из {target_ctl} ({pct}%), {weeks_remaining} нед." in out
@@ -554,7 +554,7 @@ class TestPhase3PromptIntegration:
         Claude doesn't bother breaking down sports the athlete doesn't train."""
         with (
             patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["ride", "run"])),
-            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+            patch("bot.prompts.AthleteGoal.get_goals_for_settings", return_value=[]),
         ):
             out = get_system_prompt_weekly(user_id=1, language="ru")
         assert "by-sport breakdown (Ride, Run)" in out

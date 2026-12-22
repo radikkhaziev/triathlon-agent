@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from data.db import Activity, AthleteGoal, AthleteSettings
+from data.db import Activity, AthleteGoal, AthleteSettings, focus_goal
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
 from tasks.dto import local_today
@@ -40,7 +40,8 @@ Important context on training load data:
 3. get_rhr_analysis(date='{today}') — пульс покоя
 4. get_training_load(date='{today}') — CTL/ATL/TSB/ramp_rate + per-sport CTL + блок strain
 5. get_scheduled_workouts(target_date='{today}') — что запланировано на сегодня
-6. get_goal_progress() — прогресс к цели
+6. get_goal_progress() — прогресс к цели. Если целей несколько — в отчёте одна: ближайшая RACE_A (нет RACE_A —
+   ближайшая RACE_B, затем RACE_C); её overall.target_ctl идёт в predict_ctl (null → не вызывай).
 7. get_personal_patterns(days_back=90) — персональные паттерны восстановления и compliance.
    Если status = insufficient_data → пропусти, не упоминай. Иначе используй для секции
    "наблюдение о тренде" — возвращает средний recovery_delta по pre-категории / max-зоне /
@@ -214,35 +215,29 @@ def _polarization_sport(sports: list[str] | None) -> str:
 
 
 def _render_goals_block(goals: list[AthleteGoalDTO]) -> str:
-    """Render the Goals: section for the system prompt (#323 Strand D).
+    """Render every active goal for the `{goals_block}` slot of the prompts.
 
-    Three shapes depending on what `AthleteGoal.get_goals_for_prompt` returned:
-
-    * **0 goals** — single-line «Goal: не задана».
-    * **1 goal** — single-line, just the event + date + sport_type.
-    * **2 goals** — multi-line block with a focus-hint so Claude treats
-      RACE_A as the strategic anchor and the nearest race only as
-      tactical context (typical case: a B/C tune-up before the season A).
-
-    Caller substitutes the result into the templates' `{goals_block}` slot.
+    One goal stays a single line. Several goals become a list in the given order
+    (`event_date ASC`) with `[focus]` on the season anchor, so Claude never tells
+    the athlete that a registered race is missing (#537).
     """
     if not goals:
         return "- Goal: не задана"
     if len(goals) == 1:
         g = goals[0]
         return f"- Goal: {g.event_name} ({g.event_date}, {g.sport_type})"
-    a, n = goals[0], goals[1]
-    return (
-        "- Goals (focus on RACE_A; mention nearest only if directly relevant to today):\n"
-        f"  - RACE_A: {a.event_name} ({a.event_date}, {a.sport_type})\n"
-        f"  - Nearest: {n.event_name} ({n.event_date}, {n.sport_type})"
-    )
+    focus = focus_goal(goals)
+    lines = ["- Goals (all are registered races; plan around [focus], mention the others when relevant):"]
+    for g in goals:
+        mark = " [focus]" if g is focus else ""
+        lines.append(f"  - {g.category}: {g.event_name} ({g.event_date}, {g.sport_type}){mark}")
+    return "\n".join(lines)
 
 
 def get_system_prompt_weekly(user_id: int, language: str = "ru") -> str:
     t: AthleteThresholdsDTO = AthleteSettings.get_thresholds(user_id)
     today_date = local_today()
-    goals = AthleteGoal.get_goals_for_prompt(user_id, today_date)
+    goals = AthleteGoal.get_goals_for_settings(user_id, today_date)
 
     return SYSTEM_PROMPT_WEEKLY.format(
         today=today_date.isoformat(),
@@ -261,7 +256,7 @@ def get_system_prompt_weekly(user_id: int, language: str = "ru") -> str:
 def get_system_prompt_v2(user_id: int, language: str = "ru") -> str:
     t: AthleteThresholdsDTO = AthleteSettings.get_thresholds(user_id)
     today_date = local_today()
-    goals = AthleteGoal.get_goals_for_prompt(user_id, today_date)
+    goals = AthleteGoal.get_goals_for_settings(user_id, today_date)
     return SYSTEM_PROMPT_V2.format(
         today=today_date.isoformat(),
         athlete_age=t.age or 0,
@@ -705,7 +700,7 @@ async def render_athlete_block(
     today_date = local_today()
     coros = [
         AthleteSettings.get_thresholds(user_id),
-        AthleteGoal.get_goals_for_prompt(user_id, today_date),
+        AthleteGoal.get_goals_for_settings(user_id, today_date),
         AthleteSettings.get_all(user_id),
         _safe_compute_personal_patterns(user_id),
         Activity.get_range(user_id, today_date - timedelta(days=_RECENT_ACTIVITY_DAYS - 1), today_date),

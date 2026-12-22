@@ -47,6 +47,13 @@ def _to_dto(goal: AthleteGoal) -> AthleteGoalDTO:
     )
 
 
+def focus_goal(goals: list[AthleteGoalDTO]) -> AthleteGoalDTO | None:
+    """Pick the goal to plan around: the nearest RACE_A, else the nearest RACE_B,
+    else the nearest RACE_C. Same rule as `AthleteGoal.get_goal_dto` — keep the
+    two in sync."""
+    return min(goals, key=lambda g: (g.category is None, g.category or "", g.event_date), default=None)
+
+
 class AthleteSettings(Base):
     """Per-user per-sport thresholds, synced from Intervals.icu sport-settings."""
 
@@ -261,10 +268,11 @@ class AthleteGoal(Base):
     @dual
     def get_goal_dto(cls, user_id: int, *, session: Session) -> AthleteGoalDTO | None:
         """Return the primary anchor goal as a single DTO. Used by `auth_me.goal`
-        (Dashboard tab gate) and `get_goal_progress` MCP tool.
+        (Dashboard tab gate) and `data/taper_service.py`. Same rule as
+        `focus_goal` — keep the two in sync.
 
-        Past races filtered out — same rule as `get_goals_for_settings` and
-        `get_goals_for_prompt` (#323 Strand C extension). Without this, an
+        Past races filtered out — same rule as `get_goals_for_settings`
+        (#323 Strand C extension). Without this, an
         athlete with only stale active rows would see a Goal-tab gate fire on
         the dashboard but the list endpoint would return empty — a misleading
         UX where the tab opens to «No race set».
@@ -303,12 +311,13 @@ class AthleteGoal(Base):
         *,
         session: Session,
     ) -> list[AthleteGoalDTO]:
-        """Return ALL active future goals for the Settings list view (#323
-        Strand C). Past races filtered out — they're not editable.
+        """Return ALL active future goals, ``event_date ASC``. Past races
+        filtered out.
 
-        Sort: ``event_date ASC`` so the nearest race is first in the UI. The
-        category badge (RACE_A/B/C) is on each card so the athlete sees the
-        season anchor regardless of position.
+        Single source for every surface that lists goals: Settings and the Goal
+        tab in the webapp, `get_goal_progress`, the system prompts and the
+        `athlete://goal` resource (#537). Use `focus_goal` to pick the season
+        anchor from the list.
         """
         rows = (
             session.execute(
@@ -324,55 +333,6 @@ class AthleteGoal(Base):
             .all()
         )
         return [_to_dto(g) for g in rows]
-
-    @classmethod
-    @dual
-    def get_goals_for_prompt(
-        cls,
-        user_id: int,
-        today: date,
-        *,
-        session: Session,
-    ) -> list[AthleteGoalDTO]:
-        """Return the goals to inject into Claude's system prompt (#323 Strand D).
-
-        Returns 0/1/2 entries:
-          * **0** — no active future races. Caller renders «Goals: не задана».
-          * **1** — either there's only one upcoming race, OR the nearest race
-            IS the RACE_A. Render as a single line.
-          * **2** — RACE_A exists AND the nearest race is a different event
-            (typically a tune-up B/C closer than the season A). First entry
-            is RACE_A, second is the nearest. Render as a two-line block with
-            «focus on RACE_A» hint.
-
-        Past races filtered out — Claude doesn't need them in current-state
-        context. ``get_races`` MCP tool covers race-history queries.
-        """
-        rows = (
-            session.execute(
-                select(cls)
-                .where(
-                    cls.user_id == user_id,
-                    cls.is_active.is_(True),
-                    cls.event_date >= today,
-                )
-                .order_by(cls.event_date.asc())
-            )
-            .scalars()
-            .all()
-        )
-        if not rows:
-            return []
-
-        race_a = next((r for r in rows if r.category == "RACE_A"), None)
-        nearest = rows[0]  # ordered by event_date ASC
-
-        result: list[AthleteGoalDTO] = []
-        if race_a is not None:
-            result.append(_to_dto(race_a))
-        if race_a is None or nearest.id != race_a.id:
-            result.append(_to_dto(nearest))
-        return result
 
     @classmethod
     @dual
