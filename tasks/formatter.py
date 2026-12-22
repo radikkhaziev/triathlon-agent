@@ -583,8 +583,12 @@ def build_post_activity_message(
 
 
 def _ramp_failure_text(reason: dict) -> str:
-    """Localize a diagnose_hrv_thresholds code dict into a user message."""
+    """Localize a failure code dict (diagnose_hrv_thresholds or a processing status) into a user message."""
     code = reason.get("code")
+    if code == "no_rr_data":
+        return _("в записи нет RR-интервалов")
+    if code == "low_quality":
+        return _("RR-сигнал слишком шумный")
     if code == "too_few_points":
         return _("слишком мало валидных точек ({count} < 20)").format(count=reason.get("count", 0))
     if code == "a1_range_high":
@@ -611,6 +615,10 @@ def _ramp_failure_advice(reason: dict) -> str:
     Empty string for unknown codes (no false confidence).
     """
     code = reason.get("code")
+    if code == "no_rr_data":
+        return _("Нужен нагрудный датчик и включённая запись HRV на часах — оптический датчик RR-интервалы не пишет.")
+    if code == "low_quality":
+        return _("Проверь нагрудный датчик: смочи электроды, затяни ремень, замени батарейку.")
     if code == "too_few_points":
         return _(
             "Тренировка короткая — нужна work-фаза 30+ минут. " "Проверь, что ramp-protocol сгенерирован полностью."
