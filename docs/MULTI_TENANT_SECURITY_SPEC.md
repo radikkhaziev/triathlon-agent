@@ -208,17 +208,18 @@ Schema: 38 tables, 33 with `user_id` FK (начато миграциями `2686
   - `is_active=False` = явный opt-out из сервиса (фильтруется в `get_by_chat_id`/`get_by_mcp_token`).
   - `bot_chat_initialized=False` = TG-канал недоступен, но webapp/MCP работают.
 
-#### T19. Achievement Webhook — Cross-Tenant Write via Tampered `activity.id` (Tampering)
+#### T19. Activity Webhooks — Cross-Tenant Write via Tampered `activity.id` (Tampering)
 
-- **Что:** `ACTIVITY_ACHIEVEMENTS` webhook резолвит tenant через `athlete_id`, но `activity_id` берёт из payload без проверки ownership. Атакующий с `INTERVALS_WEBHOOK_SECRET` (single shared secret) может подсунуть `{athlete_id: i_victim_A, activity: {id: i_user_B_activity, icu_achievements: [...]}}`.
-- **Где:** `api/routers/intervals/webhook.py:_dispatch_achievements`.
+- **Что:** webhook'и активностей резолвят tenant через `athlete_id`, а id активности берут из payload; без проверки ownership событие одного атлета пишет в активность другого. Пример для `ACTIVITY_ACHIEVEMENTS`: атакующий с `INTERVALS_WEBHOOK_SECRET` (single shared secret) может подсунуть `{athlete_id: i_victim_A, activity: {id: i_user_B_activity, icu_achievements: [...]}}`.
+- **Где:** `api/routers/intervals/webhook.py` — `_dispatch_achievements`, `_dispatch_activity_uploaded`, `_dispatch_activity_updated`, `_dispatch_activity_deleted`; `data/db/activity.py:Activity.save_bulk`.
 - **Severity:** High (cross-tenant data attribution; зависит от сохранности `INTERVALS_WEBHOOK_SECRET`).
 - **Mitigation:**
-  - **Tenant existence guard:** `Activity.exists_for_user(user_id=user.id, activity_id=str(activity_id))` перед `save_bulk`.
-  - **Telegram notification остаётся за guard'ом** — `TelegramTool(user=user_dto)` + `_suppress`-gate (T18) tenant-scoped.
+  - **Tenant existence guard:** `Activity.exists_for_user(user_id=user.id, activity_id=str(activity_id))` перед `ActivityAchievement.save_bulk`.
+  - **Telegram notification guard не проходит:** она уходит и для чужой активности, но только пользователю из `athlete_id` и только с данными из payload (`TelegramTool(user=user_dto)` + `_suppress`-gate, T18).
   - **Idempotency:** `UNIQUE(user_id, activity_id, achievement_id)` + `ON CONFLICT DO NOTHING`.
+- **`ACTIVITY_UPLOADED` / `ACTIVITY_UPDATED` / `ACTIVITY_ANALYZED` (#521):** `Activity.save_bulk` обновляет строку, только если её `user_id` совпадает (`ON CONFLICT DO UPDATE ... WHERE`); чужая строка пропускается с warning в логе. То же действует для синка и bootstrap. У `activity_weather` и `activity_details` нет `user_id`, поэтому `_dispatch_activity_uploaded` после `save_bulk` проверяет `Activity.exists_for_user` и для чужой активности выходит до записи погоды и деталей и до постановки акторов.
 - **`ACTIVITY_DELETED` (#519):** `Activity.delete_for_user` ищет строку по `user_id` + `id`, чужую активность не удалит. Поддельное событие о своей активности тоже безвредно: `actor_delete_activity` удаляет только после 404 от Intervals.icu.
-- **Not covered:** per-tenant webhook signing — Phase 2 follow-up.
+- **Not covered:** per-tenant webhook signing — Phase 2 follow-up. До неё владелец секрета может прислать событие с настоящим `athlete_id` владельца или занять id активности раньше него: тогда строка достанется первому, а данные настоящего владельца будут пропускаться с warning.
 
 ---
 

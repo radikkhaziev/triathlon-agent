@@ -15,6 +15,7 @@ from api.routers.intervals.webhook import (
     _dispatch_wellness,
     _handle_webhook_event,
 )
+from data.db import Activity
 from data.db.dto import UserDTO
 
 # ---------------------------------------------------------------------------
@@ -620,6 +621,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = {1}
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             await _dispatch_activity_uploaded(user, event)
             mock_activity.save_bulk.assert_called_once()
             mock_details.send.assert_called_once()
@@ -646,6 +648,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = {1}
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             await _dispatch_activity_uploaded(user, event)
             mock_activity.save_bulk.assert_called_once()
             mock_details.send.assert_called_once()
@@ -680,6 +683,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = set()  # rename gated off — irrelevant here
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             mock_weather.upsert_from_dto = AsyncMock()  # @dual — awaited from async dispatcher
             mock_detail.patch = AsyncMock()
             await _dispatch_activity_uploaded(user, event)
@@ -712,6 +716,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = set()
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             mock_weather.upsert_from_dto = AsyncMock()
             mock_detail.patch = AsyncMock()
             await _dispatch_activity_uploaded(user, event)
@@ -735,6 +740,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = set()
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             mock_weather.upsert_from_dto = AsyncMock()
             mock_detail.patch = AsyncMock()
             await _dispatch_activity_uploaded(user, event)
@@ -764,6 +770,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = set()
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             mock_weather.upsert_from_dto = AsyncMock()
             mock_detail.patch = AsyncMock()
             await _dispatch_activity_uploaded(user, event)
@@ -792,6 +799,7 @@ class TestDispatchActivityUploaded:
         ):
             mock_settings.STRAVA_SIGNATURE_USER_IDS = set()
             mock_activity.save_bulk = AsyncMock()
+            mock_activity.exists_for_user = AsyncMock(return_value=True)
             mock_weather.upsert_from_dto = AsyncMock()
             mock_detail.patch = AsyncMock()
             await _dispatch_activity_uploaded(user, event)
@@ -802,6 +810,47 @@ class TestDispatchActivityUploaded:
             assert "cooldown_time_sec" not in patch_kwargs
             assert "polarization_index" not in patch_kwargs
             assert patch_kwargs["trimp"] == 65.2
+
+    @pytest.mark.asyncio
+    async def test_new_activity_passes_the_owner_check(self):
+        """Real ``Activity``: the check runs after save_bulk, so a new row is found."""
+        event = _make_event(ACTIVITY_UPLOADED_EVENT)
+        user = _make_user_dto()
+        with (
+            patch("api.routers.intervals.webhook.actor_update_activity_details") as mock_details,
+            patch("api.routers.intervals.webhook.actor_rename_activity"),
+        ):
+            await _dispatch_activity_uploaded(user, event)
+
+        activity_id = event.activity["id"]
+        assert await Activity.exists_for_user(user_id=user.id, activity_id=activity_id)
+        mock_details.send.assert_called_once_with(user=user, activity_id=activity_id)
+
+    @pytest.mark.asyncio
+    async def test_foreign_activity_stops_the_handler(self):
+        """T19: save_bulk skipped a row of another user → nothing else is written or sent."""
+        event = _make_event(ACTIVITY_UPLOADED_WITH_WEATHER_EVENT)
+        user = _make_user_dto()
+        with (
+            patch("api.routers.intervals.webhook.Activity") as mock_activity,
+            patch("api.routers.intervals.webhook.actor_update_activity_details") as mock_details,
+            patch("api.routers.intervals.webhook.actor_rename_activity") as mock_rename,
+            patch("api.routers.intervals.webhook.ActivityWeather") as mock_weather,
+            patch("api.routers.intervals.webhook.ActivityDetail") as mock_detail,
+            patch("api.routers.intervals.webhook.settings") as mock_settings,
+        ):
+            mock_settings.STRAVA_SIGNATURE_USER_IDS = {1}
+            mock_activity.save_bulk = AsyncMock(return_value=[])
+            mock_activity.exists_for_user = AsyncMock(return_value=False)
+            mock_weather.upsert_from_dto = AsyncMock()
+            mock_detail.patch = AsyncMock()
+            await _dispatch_activity_uploaded(user, event)
+
+            mock_activity.exists_for_user.assert_awaited_once_with(user_id=1, activity_id="i317960-2026-05-06-outdoor")
+            mock_weather.upsert_from_dto.assert_not_called()
+            mock_detail.patch.assert_not_called()
+            mock_details.send.assert_not_called()
+            mock_rename.send_with_options.assert_not_called()
 
 
 class TestDispatchActivityUpdated:
