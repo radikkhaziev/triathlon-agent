@@ -153,6 +153,8 @@ async def activity_details(
         "icu_training_load": round(activity.icu_training_load, 1) if activity.icu_training_load is not None else None,
         # What the TSS is based on: power | hr | pace | unknown, NULL without a TSS.
         "training_load_source": training_load_source(activity, sport_settings.load_order if sport_settings else None),
+        # The loads Intervals.icu calculated; keys match `training_load_source`.
+        "training_loads": {"power": activity.power_load, "hr": activity.hr_load, "pace": activity.pace_load},
         "average_hr": round(activity.average_hr) if activity.average_hr is not None else None,
         "rpe": activity.rpe,
         "source": activity.source,

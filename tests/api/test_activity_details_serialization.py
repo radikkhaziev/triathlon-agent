@@ -75,3 +75,4 @@ async def test_activity_response_names_the_tss_source(fields, expected) -> None:
     payload = await activity_details("i8", user=await User.get_by_id(1))
 
     assert payload["training_load_source"] == expected
+    assert payload["training_loads"] == {"power": fields.get("power_load"), "hr": fields.get("hr_load"), "pace": None}

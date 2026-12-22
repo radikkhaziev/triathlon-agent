@@ -1,11 +1,11 @@
 """Backfill the load fields of old activities, so that they show the TSS source (issue #532).
 
 The list endpoint returns `power_load`, `hr_load` and the other fields, so one request covers
-a year of one athlete. Only stored activities without any load are updated. The script starts
-no actors and sends no messages. It is safe to run it again.
+a year of one athlete. Only stored activities are updated. The script starts no actors and
+sends no messages. It is safe to run it again: a row that is already equal is not changed.
 
-The stored TSS is not changed. `other TSS` counts the updated rows whose TSS in Intervals.icu is
-now different: their source can stay unknown.
+The TSS is updated together with the loads. An old row can keep a TSS that Intervals.icu
+calculated again later, and such a TSS is equal to no load. `new TSS` counts these rows.
 
 Usage (in docker):
 
@@ -17,7 +17,7 @@ import time
 from datetime import date, timedelta
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 
 from data.db import Activity, get_sync_session
 from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError, IntervalsSyncClient
@@ -25,14 +25,13 @@ from data.intervals.dto import ActivityDTO
 
 _WINDOW = timedelta(days=365)
 _PAUSE_SEC = 0.2  # the API allows 10 requests per second for one IP
-_WITHOUT_LOADS = (Activity.power_load.is_(None), Activity.hr_load.is_(None), Activity.pace_load.is_(None))
 
 
 def _periods(user_id: int | None) -> list[tuple[int, date, date]]:
-    """(user_id, oldest, newest) of the activities that have a TSS and no loads."""
+    """(user_id, oldest, newest) of the activities that have a TSS."""
     query = (
         select(Activity.user_id, func.min(Activity.start_date_local), func.max(Activity.start_date_local))
-        .where(Activity.icu_training_load > 0, *_WITHOUT_LOADS)
+        .where(Activity.icu_training_load > 0)
         .group_by(Activity.user_id)
         .order_by(Activity.user_id)
     )
@@ -45,48 +44,50 @@ def _periods(user_id: int | None) -> list[tuple[int, date, date]]:
         ]
 
 
-def _update(user_id: int, activities: list[ActivityDTO]) -> tuple[int, int]:
-    """Returns the number of updated rows, and how many of them have another TSS in Intervals.icu."""
-    updated = other_tss = 0
+def _update(user_id: int, activities: list[ActivityDTO]) -> tuple[int, int, float]:
+    """Returns the number of changed rows, the number of rows with a new TSS, and the change of the TSS sum."""
+    # A record without any load is a stub, see `Activity.save_bulk`.
+    incoming = {a.id: a for a in activities if (a.power_load, a.hr_load, a.pace_load) != (None, None, None)}
+    changed = new_tss = 0
+    tss_delta = 0.0
     with get_sync_session() as session:
-        for a in activities:
-            if a.power_load is None and a.hr_load is None and a.pace_load is None:
-                continue
-            stored_tss = session.execute(
-                update(Activity)
-                .where(Activity.id == a.id, Activity.user_id == user_id, *_WITHOUT_LOADS)
-                .values({name: getattr(a, name) for name in Activity.LOAD_SOURCE_FIELDS})
-                .returning(Activity.icu_training_load)
-            ).all()
-            updated += len(stored_tss)
-            other_tss += sum(tss != a.icu_training_load for (tss,) in stored_tss)
+        rows = session.scalars(select(Activity).where(Activity.user_id == user_id, Activity.id.in_(incoming)))
+        for row in rows:
+            a = incoming[row.id]
+            if a.icu_training_load is not None and a.icu_training_load != row.icu_training_load:
+                new_tss += 1
+                tss_delta += a.icu_training_load - (row.icu_training_load or 0)
+                row.icu_training_load = a.icu_training_load
+            for name in Activity.LOAD_SOURCE_FIELDS:
+                setattr(row, name, getattr(a, name))
+            changed += session.is_modified(row)
         session.commit()
-    return updated, other_tss
+    return changed, new_tss, tss_delta
 
 
-def _backfill_user(user_id: int, oldest: date, newest: date) -> tuple[int, int]:
-    updated = other_tss = 0
+def _backfill_user(user_id: int, oldest: date, newest: date) -> tuple[int, int, float]:
+    totals = (0, 0, 0.0)
     with IntervalsSyncClient.for_user(user_id) as client:
         while oldest <= newest:
             end = min(oldest + _WINDOW, newest)
             counts = _update(user_id, client.get_activities(oldest=oldest, newest=end))
-            updated, other_tss = updated + counts[0], other_tss + counts[1]
+            totals = tuple(map(sum, zip(totals, counts)))
             oldest = end + timedelta(days=1)
             time.sleep(_PAUSE_SEC)
-    return updated, other_tss
+    return totals
 
 
 def backfill(user_id: int | None = None) -> None:
     for uid, oldest, newest in _periods(user_id):
         try:
-            updated, other_tss = _backfill_user(uid, oldest, newest)
+            changed, new_tss, tss_delta = _backfill_user(uid, oldest, newest)
         except IntervalsRateLimitError as e:
             print(f"user {uid}: rate limit, stopped. Run the script again later: {e}")
             return
         except (IntervalsAccessError, httpx.HTTPError) as e:
             print(f"user {uid}: skipped: {e}")
             continue
-        print(f"user {uid}: {oldest}..{newest}, updated {updated}, other TSS {other_tss}")
+        print(f"user {uid}: {oldest}..{newest}, updated {changed}, new TSS {new_tss} (sum {tss_delta:+.0f})")
 
 
 def main() -> None:
