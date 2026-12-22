@@ -22,7 +22,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Плавание** — `_primary_sport` → `_polarization_sport`: промпты запрашивают только run или ride. `swim` убран из `_TID_BANDS` и `_PI_TARGET_SPORTS`.
 - **EF** — одна единица на вид спорта: вело только `icu_efficiency_factor` (W/bpm, без мощности пусто), бег всегда скорость ÷ пульс (м/мин на удар, GAP, иначе pace), остальные виды пусто. Вело без мощности не входит в тренд EF, но его decoupling по-прежнему входит в тренд дрейфа. `ActivityDetail.save` получает `activity_type`. Второй fallback в `compute_efficiency_trend` удалён, подпись бега — `m/min/bpm`.
 - **`GET /widget.json`** и вкладка Load: состав полей и значений прежний, но PI, `pattern` и доли за 28 дней у части атлетов изменятся.
-- **Не сделано:** `python -m scripts.fix_ef_units --apply` на production. Запускать сразу после выкладки: до этого новый бег с мощностью (≈1.2) сравнивается со старыми значениями (≈2.0), и тренд, и сравнение с похожими тренировками покажут ложное падение. Скрипт необратим: сначала бэкап и dry-run.
+- **Старые значения EF** исправлены на production 2026-12-22 (`python -m scripts.fix_ef_units --apply`): очищено 2465 вело, 1449 плавание, 2413 прочих, пересчитано 691 бег. Ещё одна поездка очищена вручную: пульс уточнился после расчёта EF, и скрипт её не узнал. Повторный запуск изменений не находит.
 - **Tests:** `tests/metrics/test_polarization.py`, `tests/api/test_polarization.py`, `tests/api/test_widget.py`, `tests/bot/test_prompts_zones.py`, `tests/db/test_activity_detail.py`, `tests/db/test_fix_ef_units.py`, `tests/mcp/test_efficiency_trend.py`.
 
 ---
