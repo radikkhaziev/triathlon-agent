@@ -5,8 +5,10 @@ Tools are fetched dynamically from MCP server and tool calls are proxied via HTT
 
 import base64
 import copy
+import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 
 import anthropic
@@ -16,7 +18,7 @@ from bot.prompts import get_static_system_prompt, render_athlete_block
 from bot.tool_filter import filter_tools, select_tool_groups
 from bot.tools import MCPClient
 from config import CLAUDE_MODEL, settings
-from data.db import ApiUsageDaily
+from data.db import ApiUsageDaily, ChatTurn
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +66,8 @@ class ClaudeAgent:
         max_tokens: int = 8192,
         max_iterations: int = 10,
         tool_calls_filter: set[str] | None = None,
-    ) -> tuple[str, dict, list[dict]]:
-        """Run Claude API with tool-use loop. Returns (text, usage_totals, tool_calls).
+    ) -> tuple[str, dict, list[dict], str | None]:
+        """Run Claude API with tool-use loop. Returns (text, usage_totals, tool_calls, stop_reason).
 
         ``system`` can be a plain string (wrapped into a single ephemeral cache
         segment — legacy tests patch it as a string) or the already-shaped
@@ -100,6 +102,8 @@ class ClaudeAgent:
 
         iterations = 0
         while response.stop_reason == "tool_use" and iterations < max_iterations:
+            # Before the tools run: the chat log reads tool calls from here, also when one of them raises.
+            messages.append({"role": "assistant", "content": response.content})
             tool_results = []
             for block in response.content:
                 if block.type == "tool_use":
@@ -132,7 +136,6 @@ class ClaudeAgent:
                         }
                     )
 
-            messages.append({"role": "assistant", "content": response.content})
             messages.append({"role": "user", "content": tool_results})
 
             response = await self.client.messages.create(
@@ -150,7 +153,29 @@ class ClaudeAgent:
             logger.warning("tool-use loop ended with stop_reason=%s", response.stop_reason)
 
         text_blocks = [b.text for b in response.content if b.type == "text"]
-        return "\n".join(text_blocks), total_usage, tool_calls
+        return "\n".join(text_blocks), total_usage, tool_calls, response.stop_reason
+
+    @staticmethod
+    async def _record_turn(user_id: int, turn: dict, messages: list[dict], started: float, **outcome) -> None:
+        """Save the exchange to ``chat_turns``. Best-effort: never breaks the chat.
+
+        Tool calls are read from ``messages`` (the loop appends every assistant
+        turn there), so a call that fails midway still keeps the tools it asked for.
+        The log line carries no traceback: SQLAlchemy prints the statement
+        parameters, and those are the athlete's messages.
+        """
+        latency_ms = int((time.monotonic() - started) * 1000)
+        try:
+            tool_log = [
+                {"name": block.name, "input": block.input}
+                for message in messages
+                if message["role"] == "assistant"
+                for block in message["content"]
+                if block.type == "tool_use"
+            ]
+            await ChatTurn.record(user_id=user_id, tool_calls=tool_log, latency_ms=latency_ms, **turn, **outcome)
+        except Exception as exc:
+            logger.warning("Failed to record chat turn for user %s: %s", user_id, type(exc).__name__)
 
     @staticmethod
     def _accumulate_usage(totals: dict, response) -> None:
@@ -169,6 +194,7 @@ class ClaudeAgent:
         image_media_type: str = "image/jpeg",
         image_url: str | None = None,
         tool_calls_filter: set[str] | None = None,
+        source: str = "text",
     ) -> ChatResult:
         """Handle a free-form chat message. Stateless: no conversation history.
 
@@ -180,6 +206,7 @@ class ClaudeAgent:
         mcp_token: per-user MCP Bearer token. Falls back to global MCP_AUTH_TOKEN.
         tool_calls_filter: optional set of tool names — only matching calls
             are recorded. Use to avoid deep-copying unrelated large inputs.
+        source: who wrote ``user_message`` — stored in ``chat_turns.source``.
         """
         mcp = MCPClient(token=mcp_token)
         # Two-segment cache: static prompt stays hot across users/days, per-user
@@ -222,14 +249,29 @@ class ClaudeAgent:
         else:
             messages = [{"role": "user", "content": user_message}]
 
-        text, usage, tool_calls = await self._run_tool_use_loop(
-            mcp,
-            system,
-            messages,
-            tools,
-            max_tokens=4096,
-            tool_calls_filter=tool_calls_filter,
-        )
+        turn = {
+            "source": source,
+            "user_text": user_message,
+            "has_image": image_data is not None,
+            "tool_groups": sorted(groups),
+            "model": self.model,
+            "prompt_hash": hashlib.sha256(static_prompt.encode()).hexdigest()[:12],
+        }
+        started = time.monotonic()
+        try:
+            text, usage, tool_calls, stop_reason = await self._run_tool_use_loop(
+                mcp,
+                system,
+                messages,
+                tools,
+                max_tokens=4096,
+                tool_calls_filter=tool_calls_filter,
+            )
+        except Exception as exc:
+            await self._record_turn(user_id, turn, messages, started, error=f"{type(exc).__name__}: {exc}"[:500])
+            raise
+        outcome = {"bot_text": text or None, "stop_reason": stop_reason, **usage}
+        await self._record_turn(user_id, turn, messages, started, **outcome)
 
         nudge_boundary = False
         request_count = 0

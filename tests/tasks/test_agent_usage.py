@@ -2,7 +2,7 @@
 
 Covers:
 - ClaudeAgent._accumulate_usage: sums tokens including cache fields across calls
-- ClaudeAgent._run_tool_use_loop: returns (text, usage_dict, tool_calls), accumulates across iterations
+- ClaudeAgent._run_tool_use_loop: returns (text, usage_dict, tool_calls, stop_reason), accumulates across iterations
 - ClaudeAgent.chat: calls ApiUsageDaily.increment with correct kwargs; still returns
   text when increment raises (fire-and-forget)
 """
@@ -169,7 +169,7 @@ class TestAccumulateUsage:
 
 
 class TestRunToolUseLoop:
-    """ClaudeAgent._run_tool_use_loop returns (text, usage_dict, tool_calls) and accumulates usage."""
+    """ClaudeAgent._run_tool_use_loop returns (text, usage_dict, tool_calls, stop_reason) and accumulates usage."""
 
     async def test_returns_tuple_of_text_and_usage(self):
         """Single response with no tool use returns (text, dict, list) tuple."""
@@ -189,8 +189,9 @@ class TestRunToolUseLoop:
         )
 
         assert isinstance(result, tuple)
-        assert len(result) == 3
-        text, usage_dict, tool_calls = result
+        assert len(result) == 4
+        text, usage_dict, tool_calls, stop_reason = result
+        assert stop_reason == "end_turn"
         assert text == "Answer"
         assert isinstance(usage_dict, dict)
         assert tool_calls == []
@@ -222,7 +223,7 @@ class TestRunToolUseLoop:
         mcp = AsyncMock()
         mcp.call_tool.return_value = {"data": "ok"}
 
-        text, usage_dict, _ = await agent._run_tool_use_loop(
+        text, usage_dict, _, _ = await agent._run_tool_use_loop(
             mcp=mcp,
             system="sys",
             messages=[{"role": "user", "content": "hi"}],
@@ -301,7 +302,7 @@ class TestRunToolUseLoop:
         mcp = AsyncMock()
         mcp.call_tool.return_value = {}
 
-        text, usage_dict, _ = await agent._run_tool_use_loop(
+        text, usage_dict, _, _ = await agent._run_tool_use_loop(
             mcp=mcp,
             system="sys",
             messages=[{"role": "user", "content": "question"}],
@@ -331,7 +332,7 @@ class TestRunToolUseLoop:
         mcp = AsyncMock()
         mcp.call_tool.return_value = {}
 
-        _, usage_dict, _ = await agent._run_tool_use_loop(
+        _, usage_dict, _, _ = await agent._run_tool_use_loop(
             mcp=mcp, system="sys", messages=[{"role": "user", "content": "hi"}], tools=[]
         )
 

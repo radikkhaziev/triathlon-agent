@@ -14,6 +14,7 @@ from data.db import (
     ActivityHrv,
     ActivityWeather,
     ApiUsageDaily,
+    ChatTurn,
     MoodCheckin,
     Race,
     RacePlan,
@@ -65,6 +66,16 @@ def _seed(user_id: int, fit_dir: Path) -> Path:
         ActivityAchievement(user_id=user_id, activity_id=aid, achievement_id="p1", type="BEST_POWER"),
         Wellness(user_id=user_id, date=_DT),
         MoodCheckin(user_id=user_id, energy=3),
+        ChatTurn(
+            user_id=user_id,
+            source="text",
+            has_image=False,
+            tool_calls=[],
+            tool_groups=[],
+            model="m",
+            prompt_hash="h",
+            latency_ms=1,
+        ),
         StarTransaction(user_id=user_id, amount=50, charge_id=f"c{user_id}", payload="donate"),
         ApiUsageDaily(user_id=user_id, date=_DT),
     )
@@ -83,6 +94,7 @@ _SEEDED = (
     ActivityAchievement,
     Wellness,
     MoodCheckin,
+    ChatTurn,
 )
 
 

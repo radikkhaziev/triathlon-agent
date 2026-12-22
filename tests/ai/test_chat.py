@@ -4,6 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import select
+
+from data.db import ChatTurn, get_session
 
 # ---------------------------------------------------------------------------
 # ClaudeAgent.chat()
@@ -86,6 +89,94 @@ class TestClaudeAgentChat:
 
             result = await agent.chat("Вопрос")
         assert result.text == "Не удалось обработать запрос."
+
+
+# ---------------------------------------------------------------------------
+# chat_turns — every exchange is stored for analysis
+# ---------------------------------------------------------------------------
+
+
+def _make_agent(*responses):
+    from bot.agent import ClaudeAgent
+
+    agent = ClaudeAgent.__new__(ClaudeAgent)
+    agent.model = "claude-sonnet-5-5"
+    agent.client = MagicMock()
+    agent.client.messages.create = AsyncMock(side_effect=list(responses))
+    return agent
+
+
+def _mcp_patch(tool_result=None):
+    mock_mcp = MagicMock()
+    mock_mcp.list_tools = AsyncMock(return_value=[])
+    mock_mcp.call_tool = AsyncMock(return_value=tool_result or {})
+    return patch("bot.agent.MCPClient", return_value=mock_mcp)
+
+
+async def _turns() -> list[ChatTurn]:
+    async with get_session() as session:
+        return list((await session.execute(select(ChatTurn).order_by(ChatTurn.id))).scalars())
+
+
+class TestChatTurnLog:
+    async def test_exchange_is_stored(self):
+        agent = _make_agent(_make_text_response("Бегай в Z2."))
+
+        with _mcp_patch():
+            await agent.chat("Как бегать?", user_id=1, source="photo", image_data=b"jpg")
+
+        (turn,) = await _turns()
+        assert (turn.user_id, turn.source, turn.user_text, turn.bot_text) == (1, "photo", "Как бегать?", "Бегай в Z2.")
+        assert turn.has_image is True
+        assert (turn.input_tokens, turn.output_tokens, turn.stop_reason) == (100, 50, "end_turn")
+        assert (turn.model, turn.tool_calls, turn.error) == ("claude-sonnet-5-5", [], None)
+        assert len(turn.prompt_hash) == 12 and isinstance(turn.tool_groups, list)
+
+    async def test_tool_calls_are_stored_past_the_caller_filter(self):
+        """The log keeps every call; ``tool_calls_filter`` narrows only the replay list."""
+        tool_use = SimpleNamespace(type="tool_use", id="t1", name="get_wellness", input={"target_date": "2026-12-22"})
+        first = _make_text_response("")
+        first.stop_reason, first.content = "tool_use", [tool_use]
+        agent = _make_agent(first, _make_text_response("HRV в норме."))
+
+        with _mcp_patch({"hrv": 60, "big": "x" * 1000}):
+            result = await agent.chat("Как HRV?", user_id=1, tool_calls_filter=set())
+
+        (turn,) = await _turns()
+        assert result.tool_calls == []
+        assert turn.tool_calls == [{"name": "get_wellness", "input": {"target_date": "2026-12-22"}}]
+        assert (turn.input_tokens, turn.bot_text) == (200, "HRV в норме.")
+
+    async def test_failed_call_is_stored_with_the_error(self):
+        agent = _make_agent(RuntimeError("overloaded"))
+
+        with _mcp_patch(), pytest.raises(RuntimeError):
+            await agent.chat("Вопрос", user_id=1)
+
+        (turn,) = await _turns()
+        assert (turn.user_text, turn.bot_text, turn.error) == ("Вопрос", None, "RuntimeError: overloaded")
+        assert (turn.has_image, turn.input_tokens) == (False, None)
+
+    async def test_failed_tool_is_stored_with_its_name(self):
+        tool_use = SimpleNamespace(type="tool_use", id="t1", name="get_wellness", input={})
+        first = _make_text_response("")
+        first.stop_reason, first.content = "tool_use", [tool_use]
+        agent = _make_agent(first)
+
+        with _mcp_patch() as mcp_cls, pytest.raises(RuntimeError):
+            mcp_cls.return_value.call_tool.side_effect = RuntimeError("timeout")
+            await agent.chat("Как HRV?", user_id=1)
+
+        (turn,) = await _turns()
+        assert (turn.tool_calls, turn.error) == ([{"name": "get_wellness", "input": {}}], "RuntimeError: timeout")
+
+    async def test_log_failure_does_not_break_the_chat(self):
+        agent = _make_agent(_make_text_response("Ответ"))
+
+        with _mcp_patch(), patch("bot.agent.ChatTurn.record", new=AsyncMock(side_effect=RuntimeError("DB down"))):
+            result = await agent.chat("Вопрос", user_id=1)
+
+        assert result.text == "Ответ"
 
 
 # ---------------------------------------------------------------------------

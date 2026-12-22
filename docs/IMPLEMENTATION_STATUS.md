@@ -11,6 +11,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Chat exchanges are stored for analysis (2026-12-22)
+
+Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Приложение таблицу не читает, анализ — через `psql`.
+
+- **`ChatTurn`** (`data/db/tracking.py`, миграция `d1e2f3a4b5c6`) — строка на обмен, а не на сообщение: чат без истории. `tool_calls` хранит имена и входные параметры, без результатов. `prompt_hash` — первые 12 символов SHA-256 статического промпта, чтобы сравнивать ответы до и после правки.
+- **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: SQLAlchemy печатает параметры запроса, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
+- **`source`** — `text`, `photo` и `workout_dialog` написал атлет; `workout` и `adapt` — промпт собрал хендлер. `user_text` — текст, как он ушёл в модель, вместе с префиксами `[В ответ на: …]` и `[Контекст: …]`.
+- **Фото** — только флаг `has_image`, без ссылки: политика приватности говорит, что файлы фото не связаны с аккаунтом.
+- **Срок хранения** не ограничен. Таблица в `ERASED_BY_USER`: запрос на удаление данных стирает и её.
+- **Не сделано:** текст политики приватности (`privacy` в `webapp/src/i18n/*.json`) про хранение переписки не говорит — решение владельца.
+- **Tests:** `tests/ai/test_chat.py::TestChatTurnLog`, `tests/db/test_account_deletion.py`.
+
+---
+
 ## Expired user facts are marked daily (#244, 2026-12-22)
 
 Факты с прошедшим `expires_at` получают `deactivated_reason='expired'`. Миграций нет. Промпт не меняется: читатели и раньше скрывали такие факты.
