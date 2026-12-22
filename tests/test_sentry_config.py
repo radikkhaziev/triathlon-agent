@@ -248,25 +248,21 @@ class TestBeforeSendDatabaseErrors:
         event = {"exception": {"values": [{"value": text} for text in texts]}}
         return [exc["value"] for exc in _before_send(event, {})["exception"]["values"]]
 
-    def test_redacts_failing_row_and_keeps_sql(self):
+    def test_redacts_failing_row_to_the_end(self):
         text = (
             'null value in column "topic" violates not-null constraint\n'
             "DETAIL:  Failing row contains (1, null, asthma (mild)\nsince 2019, ru).\n"
             "HINT:  asthma\n"
             "[SQL: INSERT INTO user_facts (topic) VALUES ($1)]"
         )
-        assert self._scrub(text) == [
-            'null value in column "topic" violates not-null constraint\n'
-            "DETAIL: [REDACTED]\n"
-            "[SQL: INSERT INTO user_facts (topic) VALUES ($1)]"
-        ]
+        assert self._scrub(text) == ['null value in column "topic" violates not-null constraint\nDETAIL: [REDACTED]']
 
     def test_redacts_key_in_wrapped_and_driver_errors(self):
         """The driver error is a separate exception in the chain and has no ``[SQL:`` line."""
         driver = "duplicate key value\nDETAIL:  Key (chat_id)=(123456789) already exists."
         assert self._scrub(driver, f"{driver}\n[SQL: INSERT INTO users]") == [
             "duplicate key value\nDETAIL: [REDACTED]",
-            "duplicate key value\nDETAIL: [REDACTED]\n[SQL: INSERT INTO users]",
+            "duplicate key value\nDETAIL: [REDACTED]",
         ]
 
     @pytest.mark.parametrize("position", ["$2", "$2 in element #3 of executemany() sequence"])
@@ -275,8 +271,20 @@ class TestBeforeSendDatabaseErrors:
         text = f"{prefix}'asthma: mild\nsince 2019' (expected str, got 'asthma')"
         assert self._scrub(text, f"{text}\n[SQL: SELECT $2]") == [
             f"{prefix}[REDACTED]",
-            f"{prefix}[REDACTED]\n[SQL: SELECT $2]",
+            f"{prefix}[REDACTED]",
         ]
+
+    @pytest.mark.parametrize(
+        "prefix",
+        ["DETAIL:  Failing row contains (1, ", "invalid input for query argument $1: '"],
+    )
+    @pytest.mark.parametrize("tail", ["", "\n[SQL: SELECT $1]"])
+    def test_sql_marker_inside_a_value_does_not_end_the_cut(self, prefix, tail):
+        """A message of the athlete can hold the text that SQLAlchemy adds after the error."""
+        (scrubbed,) = self._scrub(f"{prefix}asthma\n[SQL: PRIVATE_VALUE{tail}")
+        assert scrubbed.endswith("[REDACTED]")
+        assert "asthma" not in scrubbed
+        assert "PRIVATE_VALUE" not in scrubbed
 
     def test_redacts_query_line_and_keeps_hint(self):
         """psycopg2 sends the query with the values already in it."""

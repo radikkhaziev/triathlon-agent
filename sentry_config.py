@@ -69,11 +69,12 @@ _SENSITIVE_SECRETSTR = re.compile(r"SecretStr\(\s*['\"][^'\"]+['\"]\s*\)")
 # Claude calls ``save_fact`` without ``topic``.
 _PYDANTIC_INPUT = re.compile(r"input_value=.*?(?=, input_type=)", re.DOTALL)
 # Database errors carry row values that ``hide_parameters`` does not cover (#539).
-# The first two patterns cut up to the ``[SQL: ...]`` line of SQLAlchemy or the end of the text.
+# The first two patterns cut to the end of the text, with the ``[SQL: ...]`` line of
+# SQLAlchemy: a row value can hold the same marker, so it cannot be the end of the cut.
 # DETAIL holds the failing row or key; HINT and CONTEXT follow it and are cut too.
-_PG_DETAIL = re.compile(r"DETAIL:.*?(?=\n\[SQL: |\Z)", re.DOTALL)
+_PG_DETAIL = re.compile(r"DETAIL:.*", re.DOTALL)
 # asyncpg rejects a value before it sends the query and quotes the value.
-_ASYNCPG_ARGUMENT = re.compile(r"(invalid input for query argument \$\d+[^:\n]*: ).*?(?=\n\[SQL: |\Z)", re.DOTALL)
+_ASYNCPG_ARGUMENT = re.compile(r"(invalid input for query argument \$\d+[^:\n]*: ).*", re.DOTALL)
 # psycopg2 puts the values into the query itself, and libpq quotes one line of that query.
 _PG_QUERY_LINE = re.compile(r"(LINE \d+: ).*")
 
