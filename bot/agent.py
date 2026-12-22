@@ -161,8 +161,8 @@ class ClaudeAgent:
 
         Tool calls are read from ``messages`` (the loop appends every assistant
         turn there), so a call that fails midway still keeps the tools it asked for.
-        The log line carries no traceback: SQLAlchemy prints the statement
-        parameters, and those are the athlete's messages.
+        The log line carries no traceback: the Postgres ``DETAIL`` quotes the failing
+        row, and that row holds the athlete's messages.
         """
         latency_ms = int((time.monotonic() - started) * 1000)
         try:
