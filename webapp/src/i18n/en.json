@@ -138,7 +138,7 @@
     "tip": {
       "decoupling": "How steady your heart rate stays on long easy efforts. We take your last few long sessions: under 5% — strong aerobic base; 5–10% — watch fuelling and hydration; over 10% — fatigue or a weak base.",
       "zones": "How your training time splits across intensity zones. Mostly easy plus a little hard work (polarized) is the goal. Too much medium-hard \"grey zone\" leaves you always a bit tired but never sharp.",
-      "ef": "Efficiency Factor — speed (or power) per heartbeat. When it rises you're doing more work for the same effort: the aerobic engine is getting stronger. A single week is noisy — watch the multi-week trend.",
+      "ef": "Efficiency Factor — power (bike) or speed (run) per heartbeat. When it rises you're doing more work for the same effort: the aerobic engine is getting stronger. A single week is noisy — watch the multi-week trend.",
       "drift": "Each dot is one session's heart-rate drift — how much HR crept up for the same effort. Green — healthy. Amber — watch hydration and pacing. Red — fatigue, dehydration, or a fading aerobic base.",
       "bike_readiness": "Three signals that together say if you're bike-ready for the chosen distance: Volume (fitness vs target), Long ride (your longest recent ride), and Durability (how well HR holds on long rides). All three green — ready.",
       "marathon_shape": "An overall score of how race-ready you are for the chosen road distance — from fitness, long-run capacity and durability."
@@ -265,7 +265,7 @@
     "tip": {
       "plan_vs_actual": "Plan vs actual comparison. Δ shows duration and load drift. Compliance ≥ 95% — on plan, 80–95% — close, below — off-plan.",
       "hr_zones": "Time spent in each heart-rate zone (% of total duration). Z1–Z2 — aerobic base, Z3 — tempo, Z4 — threshold, Z5+ — VO₂max and above. Zones are computed from your LTHR.",
-      "ef": "Efficiency Factor — power or pace per heart-rate unit. Rising means your aerobic system is more efficient. Compare across similar Z2 sessions.",
+      "ef": "Efficiency Factor — power (bike) or speed (run) per heartbeat. Rising means your aerobic system is more efficient. Compare across similar Z2 sessions.",
       "decoupling": "How much your heart rate drifted at the same power towards the end. < 5% — strong aerobic base, 5–10% — normal, > 10% — under-recovered or session too hard.",
       "if": "Intensity Factor — average intensity relative to threshold (Intervals reports it as a percent). ~75 ≈ endurance, ~85 ≈ tempo, > 100 — above FTP / LTHR.",
       "avg_hr": "Average heart rate for the session; «peak» is the maximum reached during this session (not your physiological max HR from settings). Warm-up and cool-down drag the average down.",

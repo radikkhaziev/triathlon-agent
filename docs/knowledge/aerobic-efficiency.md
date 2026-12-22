@@ -15,16 +15,18 @@ EF = Normalized Power (NP) / Average HR
 - **Comparison filter:** see [How the project calculates the EF trend](#how-the-project-calculates-the-ef-trend).
 - Alternative framing: *HR at fixed power* (e.g. average HR at 150 W) — easier to interpret, same information.
 
-EF is computed upstream by Intervals.icu as `icu_efficiency_factor`. If it is absent, the project uses the speed fallback described [below](#where-ef-comes-from).
+EF is computed upstream by Intervals.icu as `icu_efficiency_factor`. A ride without power has no EF, see [below](#where-ef-comes-from).
 
 ---
 
 ## Run — Efficiency Factor (EF)
 
 ```
-EF = Speed (m/s) / Average HR
+EF = Speed (m/min) / Average HR
 ```
 
+- Speed is GAP (grade-adjusted pace) if present, otherwise pace. Usual values are about 1.0–1.5.
+- Example: 3.0 m/s at 150 bpm → 3.0 × 60 / 150 = 1.2.
 - **Rising EF** = progress (faster at the same HR).
 - Alternative framing: *HR at fixed pace* (e.g. average HR at 6:00/km).
 - **Comparison filter:** see [How the project calculates the EF trend](#how-the-project-calculates-the-ef-trend).
@@ -38,13 +40,18 @@ Code: `mcp_server/tools/progress.py:compute_efficiency_trend`, `data/db/activity
 
 ### Where EF comes from
 
-1. `icu_efficiency_factor` from Intervals.icu, stored as is. Pauses are handled by Intervals.icu; the project does not exclude them itself.
-2. If Intervals.icu gives no value, `ActivityDetail.save` calculates `speed × 60 / average HR`, in metres per minute per beat. Speed is GAP (grade-adjusted pace) if present, otherwise pace.
-3. If the stored value is still empty, the trend calculates the same ratio from pace, **without** GAP.
+`ActivityDetail.save` stores one unit per sport. The trend only reads the stored value.
 
-The response labels the run unit `(m/s)/bpm`, but the fallback is in m/min per beat, 60 times larger. Compare the direction of the trend, not the absolute number.
+| Sport | Stored EF | Unit |
+|---|---|---|
+| Ride | `icu_efficiency_factor` from Intervals.icu, as is. Without power: empty | `W/bpm` |
+| Run | `run_efficiency_factor`: speed × 60 / average HR, speed is GAP or else pace | `m/min/bpm` |
+| Swim, Other | empty | — |
 
-The fallback is not limited to runs. A ride without power and without `icu_efficiency_factor` gets a speed-based value (about 3.6 at 30 km/h and 140 bpm). It is averaged with power-based values of about 1.5 and labelled `W/bpm`. If rides with and without power are mixed, the direction of the bike trend is not reliable either.
+- **A ride without power has no EF.** It is not in the EF trend, but its decoupling still counts in the drift trend. Speed on a bike depends on wind, drafting and terrain, and speed / HR is another unit (about 3.6 at 30 km/h and 140 bpm, against about 1.5 with power).
+- **A run with power uses the same formula as other runs.** For it Intervals.icu gives NP / HR, about 2.0, which cannot be averaged with m/min per beat. Running power also differs between devices.
+- **Pauses** are handled by Intervals.icu, in the power value as well as in speed and HR. The project does not exclude them itself.
+- **Rows stored before #534** can hold a value in the other unit until `scripts/fix_ef_units.py --apply` is run on the database. Until then the trend and the comparison with similar activities can mix units.
 
 ### Weekly aggregation
 
@@ -61,12 +68,13 @@ The fallback is not limited to runs. A ride without power and without `icu_effic
 | Variability index | not checked | ≤ 1.10 (skipped if absent) |
 | Time in HR zones 1 + 2 | not checked | ≥ 70% (skipped if absent) |
 | Decoupling value | not required | required |
+| EF value | required only if there is no decoupling | not required |
 
 The Z2 bounds are constants in the code (`_Z2_BIKE`, `_Z2_RUN`), not the athlete's own zones. If LTHR is not set for a sport, `strict_filter` returns no sessions for it. By default interval sessions **are** included, so a week of intervals and a week of easy runs are not directly comparable.
 
 ### Limits of comparability
 
-- **Terrain.** Only the GAP fallback corrects for hills. For values from Intervals.icu the project does not know whether grade was used. Compare similar routes.
+- **Terrain.** GAP corrects runs for hills. A run without GAP uses plain pace, so compare similar routes.
 - **Intensity.** EF depends on intensity. Use `strict_filter` to compare aerobic sessions only.
 - **Walking and trail.** Walking is not separated. It lowers speed more than HR, so EF drops without a loss of fitness.
 - **Heat, fatigue and HR sensor errors** change HR at the same speed. No filter corrects for them.

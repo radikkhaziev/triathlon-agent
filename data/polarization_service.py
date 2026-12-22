@@ -57,7 +57,7 @@ async def get_polarization_multi_window(
         empty = compute_polarization([])
         return {w: empty for w in _WINDOWS}, []
 
-    since = today - timedelta(days=max(_WINDOWS))
+    since = today - timedelta(days=max(_WINDOWS) - 1)
     activities, _ = await Activity.get_range(user_id, since, today)
     filtered = [(a.id, a.start_date_local) for a in activities if a.type == target]
 
@@ -76,7 +76,7 @@ async def get_polarization_multi_window(
 
     windows: dict[int, dict] = {}
     for w in _WINDOWS:
-        cutoff = str(today - timedelta(days=w))
+        cutoff = str(today - timedelta(days=w - 1))  # w dates, today included
         zt_window = [zt for dt_str, zt in dated_zt if dt_str >= cutoff]
         windows[w] = compute_polarization(zt_window)
 

@@ -18,7 +18,7 @@
 | Frontend gate | `webapp/src/App.tsx`, `webapp/src/components/SportsPicker.tsx`, `webapp/src/pages/Settings.tsx` |
 | Sport mapping | `data/sport_map.py` (`INTERVALS_TO_LOWER` / `LOWER_TO_INTERVALS` / `RAMP_PRIORITY` / `RAMP_SUPPORTED_INTERVALS`) |
 | Morning report ramp filter | `tasks/utils.py:user_ramp_sports`, called from `tasks/actors/reports.py` |
-| Prompt integration | `bot/prompts.py` (`_format_sports`, `_primary_sport`, `_zones_block(sports=...)`) |
+| Prompt integration | `bot/prompts.py` (`_format_sports`, `_polarization_sport` (до #534 `_primary_sport`), `_zones_block(sports=...)`) |
 | Migration | `migrations/versions/y5f6a7b8c9d0_replace_primary_sport_with_sports_jsonb.py` |
 | Tests | `tests/db/test_athlete_settings.py`, `tests/api/test_auth_me.py`, `tests/api/test_sports_endpoint.py`, `tests/tasks/test_ramp_suggestion.py`, `tests/bot/test_prompts_zones.py` |
 

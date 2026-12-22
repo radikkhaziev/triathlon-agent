@@ -19,7 +19,7 @@ from bot.prompts import (
     _format_sports,
     _pct_ranges,
     _pct_ranges_from_hr,
-    _primary_sport,
+    _polarization_sport,
     _zones_block,
     get_system_prompt_v2,
     get_system_prompt_weekly,
@@ -415,40 +415,36 @@ class TestPromptBuilderSportsInjection:
         assert "**Swim**" in out
 
 
-class TestPrimarySport:
-    """Phase 3: ``_primary_sport`` picks the lowercase enum that fills
-    hardcoded ``sport=...`` slots in morning/weekly prompt examples.
-
-    Resolution order is ``RAMP_PRIORITY = ("Run","Ride","Swim")`` so a
-    triathlete's primary stays Run (legacy expectation) while a single-
-    sport athlete gets their own discipline. NULL/empty → ``"run"``.
-    """
+class TestPolarizationSport:
+    """``_polarization_sport`` fills ``get_polarization_index(sport=...)`` in the
+    morning/weekly prompts. The tool supports only run and ride (#534)."""
 
     def test_none_falls_back_to_run(self):
-        assert _primary_sport(None) == "run"
+        assert _polarization_sport(None) == "run"
 
     def test_empty_falls_back_to_run(self):
-        assert _primary_sport([]) == "run"
+        assert _polarization_sport([]) == "run"
 
     def test_triathlete_primary_is_run(self):
-        """Run wins by RAMP_PRIORITY ordering — keeps legacy behaviour."""
-        assert _primary_sport(["swim", "ride", "run"]) == "run"
+        """Run comes first — keeps legacy behaviour."""
+        assert _polarization_sport(["swim", "ride", "run"]) == "run"
 
     def test_runner_only_returns_run(self):
-        assert _primary_sport(["run"]) == "run"
+        assert _polarization_sport(["run"]) == "run"
 
     def test_cyclist_only_returns_ride(self):
-        assert _primary_sport(["ride"]) == "ride"
+        assert _polarization_sport(["ride"]) == "ride"
 
-    def test_swimmer_only_returns_swim(self):
-        assert _primary_sport(["swim"]) == "swim"
+    def test_swimmer_only_falls_back_to_run(self):
+        """The tool has no swim: asking for it returned empty windows."""
+        assert _polarization_sport(["swim"]) == "run"
 
     def test_swim_ride_combo_picks_ride(self):
-        """Run > Ride > Swim priority — without Run, Ride wins."""
-        assert _primary_sport(["swim", "ride"]) == "ride"
+        """Without Run, Ride wins."""
+        assert _polarization_sport(["swim", "ride"]) == "ride"
 
     def test_run_swim_combo_picks_run(self):
-        assert _primary_sport(["swim", "run"]) == "run"
+        assert _polarization_sport(["swim", "run"]) == "run"
 
 
 class TestPhase3PromptIntegration:
@@ -505,7 +501,7 @@ class TestPhase3PromptIntegration:
         assert "get_polarization_index(sport='run')" not in out
 
     def test_morning_triathlete_unchanged_regression(self):
-        """Triathlete primary is Run by RAMP_PRIORITY — output identical
+        """Run comes first for a triathlete — output identical
         to the pre-Phase-3 hardcoded baseline."""
         with (
             patch(
@@ -528,7 +524,7 @@ class TestPhase3PromptIntegration:
 
     @pytest.mark.parametrize(
         ("sports", "primary"),
-        [(["run"], "run"), (["ride"], "ride"), (["swim", "ride", "run"], "run"), (None, "run")],
+        [(["run"], "run"), (["ride"], "ride"), (["swim"], "run"), (["swim", "ride", "run"], "run"), (None, "run")],
     )
     def test_weekly_sections_and_steps_are_consecutive(self, sports, primary):
         """Same six sections and seven steps for any set of sports: Claude renumbers

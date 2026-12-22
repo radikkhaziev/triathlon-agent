@@ -1041,17 +1041,25 @@ def polarization_index(low_pct: float, mid_pct: float, high_pct: float) -> float
 
     PI = log10((Z1 / Z2) × Z3), with Z1/Z2/Z3 the easy/moderate/hard share of time
     in percent. PI > 2.0 → polarized (hard share dominates moderate).
-    Returns None when Z2 or Z3 ≈ 0 (degenerate — fall back to the %-pattern).
+    Returns None when any share is 0 (degenerate) and when Z3 > Z1: the paper calls the
+    index not valid there (40/5/55 would score 2.64 and read as «polarized»). Z3 = Z1 is
+    still calculated, because the paper excludes only Z3 > Z1. On None, use the %-pattern.
 
     Note: the classic «80/12/8» polarized label (Esteve-Lanao) has Z2 > Z3 and scores
     PI ≈ 1.73 — pyramidal by the strict index. True polarized needs Z3 > Z2.
     """
-    if low_pct <= 0 or mid_pct <= 0 or high_pct <= 0:
+    if low_pct <= 0 or mid_pct <= 0 or high_pct <= 0 or high_pct > low_pct:
         return None
     return round(math.log10((low_pct / mid_pct) * high_pct), 2)
 
 
 def _classify_polarization(low: float, mid: float, high: float) -> str:
+    """Shape of the distribution, the same rule for every sport.
+
+    It is not the verdict: `delta_vs_target` compares the shares with the limits of the sport
+    and the phase. The two can differ, mostly for rides, which may hold more Z2: 70/28/2 is
+    `threshold` by shape and `on_target` for a ride in the base phase.
+    """
     if low > 90 and high < 3:
         return "too_easy"
     if low < 60 and high > 20:
@@ -1060,7 +1068,7 @@ def _classify_polarization(low: float, mid: float, high: float) -> str:
         return "threshold"
     if low >= 75 and mid <= 15 and high >= 5:
         return "polarized"
-    if low >= 70 and high >= 5:
+    if low >= 70:
         return "pyramidal"
     return "threshold"
 
@@ -1122,6 +1130,9 @@ def compute_polarization(hr_zone_times_list: list[list[int | float]]) -> dict:
 def compute_polarization_trends(windows: dict[int, dict]) -> list[str]:
     """Detect trend signals by comparing polarization across windows.
 
+    The sentences stay in English on purpose. The Load tab keeps the metric vocabulary in
+    English for all languages, and the morning prompt matches these phrases by text.
+
     Args:
         windows: {days: compute_polarization_result} for multiple windows (e.g. 7, 14, 28, 56).
 
@@ -1170,7 +1181,6 @@ def compute_polarization_trends(windows: dict[int, dict]) -> list[str]:
 # docs/knowledge/intensity-distribution.md.
 _TID_BANDS: dict[str, dict[str, tuple[float, float, float]]] = {
     "run": {"pyramidal": (84.0, 14.0, 10.0), "polarized": (80.0, 8.0, 15.0)},
-    "swim": {"pyramidal": (84.0, 14.0, 10.0), "polarized": (80.0, 8.0, 15.0)},
     "ride": {"pyramidal": (72.0, 32.0, 10.0), "polarized": (66.0, 24.0, 15.0)},
 }
 _PHASE_MODEL = {
@@ -1180,10 +1190,10 @@ _PHASE_MODEL = {
     "race": "polarized",
     "taper": "polarized",
 }
-# PI > 2.0 is a meaningful «polarized» gate only for run/swim. Cycling naturally carries
+# PI > 2.0 is a meaningful «polarized» gate only for run. Cycling naturally carries
 # more Z2 (Sperlich 2023), so a realistic ride-polarized target (Z2 ≈ 24%) scores PI ≈ 1.4
 # and could never satisfy a 2.0 gate — no PI target for ride.
-_PI_TARGET_SPORTS = {"run", "swim"}
+_PI_TARGET_SPORTS = {"run"}
 
 
 def _tid_band(sport_key: str, model: str) -> dict:
@@ -1201,7 +1211,7 @@ def _tid_band(sport_key: str, model: str) -> dict:
 def target_distribution(sport: str, phase: str | None = None) -> dict:
     """Target easy/moderate/hard band for a sport + training phase.
 
-    sport: "run" | "ride" | "swim" (unknown → run band).
+    sport: "run" | "ride" (unknown → run band). Swim is out of scope: its HR zones are noisy.
     phase: "base"/"build" → pyramidal target, "peak"/"race"/"taper" → polarized.
         None → returns both bands (base + race), flagged phase-dependent, since the
         athlete's macrocycle phase isn't resolved yet (auto-derivation = Phase 3).
