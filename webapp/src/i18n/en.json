@@ -215,11 +215,18 @@
     "col_actual": "Actual",
     "load_row": "Load",
     "tss_source": {
-      "power": "power",
-      "hr": "heart rate",
-      "pace": "pace",
-      "unknown": "source unknown"
+      "power": "by power",
+      "hr": "by heart rate",
+      "pace": "by pace",
+      "no_match": "The TSS does not match any calculated load. It may have been edited by hand.",
+      "no_data": "No data on how the TSS was calculated."
     },
+    "load_method": {
+      "power": "Power",
+      "hr": "Heart rate",
+      "pace": "Pace"
+    },
+    "load_used": "used for TSS",
     "race": "Race",
     "conditions": "Conditions",
     "your_notes": "Your notes",
@@ -273,7 +280,7 @@
       "vi": "Variability Index — how punchy the ride was: NP / average power. ≈ 1.0 — steady (Z2, TT), above 1.1 — punchy (intervals, group ride, hills).",
       "pace": "Pace in min/km. Across similar sessions it shows whether you ran faster or slower than usual at comparable duration and intensity.",
       "ess": "TRIMP-equivalent — HR-based training stress. 100 ≈ 1 hour at LTHR. TSS can come from power, heart rate or pace; ESS is always HR-based.",
-      "tss": "Training Stress Score — total session load relative to your threshold. 100 ≈ 1 hour at FTP / LTHR. Computed from power, heart rate or pace — the source is shown next to it. ESS is always HR-based.",
+      "tss": "Training Stress Score — total session load relative to your threshold. 100 ≈ 1 hour at FTP / LTHR. Computed from power, heart rate or pace. ESS is always HR-based.",
       "dfa": {
         "ra": "Readiness (Ra) — DFA α1 readiness: how stable your aerobic threshold is at low HR vs your own baseline. «+» — above base, «−» — under-recovered. ±5% is the noise band, not a signal.",
         "da": "Durability (Da) — DFA α1 durability: how well the threshold holds **toward the end** of the session. «+» — preserved under fatigue, «−» — fell apart (weak aerobic base or session too hard).",
