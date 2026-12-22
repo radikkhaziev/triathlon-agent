@@ -3,8 +3,8 @@ from __future__ import annotations
 import datetime as _dt
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -89,6 +89,46 @@ class MoodCheckin(Base):
             .order_by(cls.timestamp.asc())
         )
         return list(result.scalars().all())
+
+
+class ChatTurn(Base):
+    """One chat exchange: what the athlete sent and what the bot answered.
+
+    Written by ``ClaudeAgent.chat`` for offline analysis, never read by the app.
+    No retention limit; the rows go with the athlete's data deletion request.
+    """
+
+    __tablename__ = "chat_turns"
+    __table_args__ = (Index("ix_chat_turns_user_id_created_at", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE", name="fk_chat_turns_user_id_users"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    # Typed by the athlete: "text", "photo", "workout_dialog". Prompt built by a handler: "workout", "adapt".
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    user_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # as sent to the model, with reply context
+    has_image: Mapped[bool] = mapped_column(Boolean, nullable=False)  # no link: photos stay unlinked
+    bot_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # NULL: no text blocks or the call failed
+    tool_calls: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)  # [{"name", "input"}], no results
+    tool_groups: Mapped[list[str]] = mapped_column(JSONB, nullable=False)  # what the keyword filter picked
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    prompt_hash: Mapped[str] = mapped_column(String, nullable=False)  # static system prompt, to compare versions
+    stop_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Tokens are NULL when the call failed: the spend is unknown, not zero.
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_creation_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    @classmethod
+    @with_session
+    async def record(cls, user_id: int, *, session: AsyncSession, **fields) -> None:
+        session.add(cls(user_id=user_id, **fields))
+        await session.commit()
 
 
 class ApiUsageDaily(Base):

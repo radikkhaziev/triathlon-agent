@@ -761,6 +761,7 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
                 image_data=bytes(photo_bytes),
                 image_url=image_url,
                 tool_calls_filter=_RACE_TOOLS | _UNDOABLE_TOOL_NAMES,
+                source="photo",
             )
 
         pending_race = _extract_pending_preview(result.tool_calls, _RACE_TOOLS)
@@ -1099,6 +1100,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
                 mcp_token=user.mcp_token,
                 user_id=user.id,
                 tool_calls_filter=set(_PREVIEWABLE_TOOLS.keys()) | _UNDOABLE_TOOL_NAMES,
+                source="workout",
             )
         response_text = result.text
         tool_calls = result.tool_calls
@@ -1163,6 +1165,7 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
                 mcp_token=user.mcp_token,
                 user_id=user.id,
                 tool_calls_filter=set(_PREVIEWABLE_TOOLS.keys()) | _UNDOABLE_TOOL_NAMES,
+                source="workout_dialog",
             )
         response_text = result.text
         tool_calls = result.tool_calls
@@ -1454,7 +1457,9 @@ async def handle_adapt_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
     try:
         async with keep_typing(query.message.chat):
-            result = await agent.chat(prompt, mcp_token=user.mcp_token, user_id=user.id, tool_calls_filter=set())
+            result = await agent.chat(
+                prompt, mcp_token=user.mcp_token, user_id=user.id, tool_calls_filter=set(), source="adapt"
+            )
         response = result.text
     except Exception:
         logger.exception("Adapt workout failed")
