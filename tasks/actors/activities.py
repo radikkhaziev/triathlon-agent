@@ -456,21 +456,20 @@ def _actor_update_analityc_tables(
         hrv_row.dfa_timeseries = resultDTO.dfa_timeseries
         hrv_row.pa_today = resultDTO.pa_today
 
-        if thresholds := resultDTO.thresholds:
-            hrv_row.hrvt1_hr = thresholds.hrvt1_hr
-            hrv_row.hrvt1_power = thresholds.hrvt1_power
-            hrv_row.hrvt1_pace = thresholds.hrvt1_pace
-            hrv_row.hrvt2_hr = thresholds.hrvt2_hr
-            hrv_row.hrvt2_pace = thresholds.hrvt2_pace
-            hrv_row.hrvt2_power = thresholds.hrvt2_power
-            hrv_row.threshold_r_squared = thresholds.r_squared
-            hrv_row.threshold_confidence = thresholds.confidence
-            hrv_row.hrvt1_confidence = thresholds.hrvt1_confidence
-            hrv_row.hrvt2_confidence = thresholds.hrvt2_confidence
+        # A result without thresholds or Ra clears the values of an earlier run.
+        thresholds = resultDTO.thresholds
+        hrv_row.hrvt1_hr = thresholds.hrvt1_hr if thresholds else None
+        hrv_row.hrvt1_power = thresholds.hrvt1_power if thresholds else None
+        hrv_row.hrvt1_pace = thresholds.hrvt1_pace if thresholds else None
+        hrv_row.hrvt2_hr = thresholds.hrvt2_hr if thresholds else None
+        hrv_row.hrvt2_pace = thresholds.hrvt2_pace if thresholds else None
+        hrv_row.hrvt2_power = thresholds.hrvt2_power if thresholds else None
+        hrv_row.threshold_r_squared = thresholds.r_squared if thresholds else None
+        hrv_row.threshold_confidence = thresholds.confidence if thresholds else None
+        hrv_row.hrvt1_confidence = thresholds.hrvt1_confidence if thresholds else None
+        hrv_row.hrvt2_confidence = thresholds.hrvt2_confidence if thresholds else None
 
-        if ra_result := resultDTO.ra_result:
-            hrv_row.ra_pct = ra_result.ra_pct
-
+        hrv_row.ra_pct = resultDTO.ra_result.ra_pct if resultDTO.ra_result else None
         hrv_row.da_pct = resultDTO.da_result.da_pct if resultDTO.da_result else None
 
         session.commit()
@@ -485,14 +484,9 @@ def _actor_send_activity_notification(
     user: UserDTO,
     activity_id: str,
 ):
-    # Run/Ride with a failed HRV extraction (``too_short`` / ``no_rr_data`` /
-    # ``low_quality``) keeps the pre-fallback behavior of this actor — skip
-    # the notification. Only ``resultDTO=None`` (the non-HRV-eligible sports
-    # that never enter the FIT pipeline: Swim / Walk / Hike / WeightTraining)
-    # is allowed to fall through to the empty-HRV rendering path below.
-    if resultDTO is not None and resultDTO.status != "processed":
-        return
-
+    # ``resultDTO`` is the previous pipeline step's result; the message is built from the DB rows.
+    # Its status does not gate the notification: a Run/Ride without usable RR data (``no_rr_data`` /
+    # ``too_short`` / ``low_quality``) gets the same card as Swim, without the HRV blocks (#510).
     with get_sync_session() as session:
         activity_row: Activity | None = session.get(Activity, activity_id)
         hrv_row: ActivityHrv | None = session.get(ActivityHrv, activity_id)
@@ -532,7 +526,8 @@ def _actor_send_activity_notification(
         return
     # FIT pipeline skips non-Run/Ride types (HRV_ELIGIBLE_TYPES), so swim /
     # walk / strength activities reach us with ``resultDTO=None`` and no
-    # persisted ``ActivityHrv`` row. Fall back to a non-persisted sentinel so
+    # persisted ``ActivityHrv`` row (a Run/Ride without usable RR data has a
+    # row whose HRV fields are all None). Fall back to a non-persisted sentinel so
     # the formatter can still render the base line. Each HRV block in
     # ``build_post_activity_message`` is gated on the corresponding
     # ``hrv.<field> is not None`` check — with every DFA/Ra/HRVT1/Da field
@@ -551,7 +546,10 @@ def _actor_send_activity_notification(
 
     if _is_ramp_test_activity(user.id, activity_row):
         failure_reason = None
-        if hrv_row.hrvt1_hr is None:
+        if hrv_row.processing_status in ("no_rr_data", "low_quality"):
+            # No DFA series to diagnose: the status itself is the reason.
+            failure_reason = {"code": hrv_row.processing_status}
+        elif hrv_row.hrvt1_hr is None:
             failure_reason = diagnose_hrv_thresholds(
                 hrv_row.dfa_timeseries or [],
                 work_segments=_load_work_segments(activity_id),
