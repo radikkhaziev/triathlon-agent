@@ -444,6 +444,8 @@ export interface ActivityWeatherInfo {
   max_snow_mm: number | null
 }
 
+export type TrainingLoadMethod = 'power' | 'hr' | 'pace'
+
 export interface ActivityDetailsResponse {
   activity_id: string
   type: string | null
@@ -453,7 +455,9 @@ export interface ActivityDetailsResponse {
   icu_training_load: number | null
   // What the TSS is based on. "unknown" for a TSS edited by hand or without
   // data; null when there is no TSS.
-  training_load_source: 'power' | 'hr' | 'pace' | 'unknown' | null
+  training_load_source: TrainingLoadMethod | 'unknown' | null
+  // The loads Intervals.icu calculated; the TSS is normally one of them.
+  training_loads: Record<TrainingLoadMethod, number | null>
   average_hr: number | null
   rpe: number | null
   // Where the activity came from, e.g. GARMIN_CONNECT.
