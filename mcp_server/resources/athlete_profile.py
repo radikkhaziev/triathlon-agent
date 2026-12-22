@@ -2,7 +2,7 @@
 
 from mcp.server.fastmcp import FastMCP
 
-from data.db import AthleteGoal, AthleteSettings
+from data.db import AthleteGoal, AthleteSettings, focus_goal
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from mcp_server.context import get_current_user_id
 from tasks.dto import local_today
@@ -18,16 +18,16 @@ def render_race_goal_resource(goals: list[AthleteGoalDTO]) -> str:
     Output shapes:
       * **0 goals** — single line «No active goal set.»
       * **1 goal**  — block with no label.
-      * **2 goals** — RACE_A then Nearest, separated by blank line.
+      * **2+ goals** — one block per goal in the given order, separated by a
+        blank line, labelled by category; ``(focus)`` marks the season anchor.
     """
     if not goals:
         return "No active goal set."
 
     lines: list[str] = []
 
-    def _emit(g: AthleteGoalDTO, label: str) -> None:
-        prefix = f"{label}: " if label else ""
-        lines.append(f"{prefix}{g.event_name}")
+    def _emit(g: AthleteGoalDTO, title: str) -> None:
+        lines.append(title)
         lines.append(f"  Date: {g.event_date}")
         lines.append(f"  Sport: {g.sport_type}")
         # Overall ``ctl_target=0``: legit «no load» target during full taper /
@@ -46,11 +46,13 @@ def render_race_goal_resource(goals: list[AthleteGoalDTO]) -> str:
                 lines.append(f"  CTL Target ({sport}): {target}")
 
     if len(goals) == 1:
-        _emit(goals[0], label="")
+        _emit(goals[0], goals[0].event_name)
     else:
-        _emit(goals[0], label="RACE_A")
-        lines.append("")
-        _emit(goals[1], label="Nearest")
+        focus = focus_goal(goals)
+        for i, g in enumerate(goals):
+            if i:
+                lines.append("")
+            _emit(g, f"{g.category}: {g.event_name}{' (focus)' if g is focus else ''}")
 
     return "\n".join(lines)
 
@@ -100,12 +102,9 @@ def register_resources(mcp: FastMCP) -> None:
 
     @mcp.resource("athlete://goal")
     async def race_goal() -> str:
-        """Current race goal(s) — RACE_A always (if set) plus the nearest race
-        if it differs from RACE_A (typically a B/C tune-up). See #323 Strand D
-        for the «focus on RACE_A; nearest is tactical context» framing.
-        """
+        """All active future race goals by date. With several goals, ``(focus)`` marks the one to plan around."""
         user_id = get_current_user_id()
-        goals: list[AthleteGoalDTO] = await AthleteGoal.get_goals_for_prompt(user_id, local_today())
+        goals: list[AthleteGoalDTO] = await AthleteGoal.get_goals_for_settings(user_id, local_today())
         return render_race_goal_resource(goals)
 
     @mcp.resource("athlete://thresholds")
