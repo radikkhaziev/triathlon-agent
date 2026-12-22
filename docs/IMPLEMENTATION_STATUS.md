@@ -42,6 +42,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Sentry gets no SQL parameters and no row values (#539, 2026-12-22)
+
+При ошибке запроса его данные уходили в Sentry в тексте исключения: SQLAlchemy добавляет `[parameters: (...)]`, Postgres — `DETAIL` со значениями строки или ключа.
+
+- **Параметры** — оба движка в `data/db/common.py` созданы с `hide_parameters=True`. `[SQL: ...]` остаётся. Движок миграций не менялся: Sentry там не инициализируется.
+- **`DETAIL` от Postgres** — `_scrub_text` вырезает всё от `DETAIL:` до `[SQL: ` или до конца текста, вместе с HINT и CONTEXT. Это закрывает и `Failing row contains (...)`, и `Key (...)=(...)`.
+- **Ошибка asyncpg до отправки запроса** — в `invalid input for query argument $N: ...` вырезается значение, номер аргумента остаётся.
+- **Строка `LINE N: ...`** — sync-движок (psycopg2) подставляет значения в запрос на клиенте, и Postgres показывает фрагмент запроса с ними. Фрагмент вырезается, HINT после него остаётся.
+- **Цена** — значений параметров нет и в локальных логах, и в тексте ошибки, который MCP возвращает Claude. `DETAIL` в локальных логах остаётся.
+- **Известный остаток** — значения в основном сообщении Postgres, например `invalid input syntax for type integer: "..."`.
+- **Tests:** `tests/db/test_common.py`, `tests/test_sentry_config.py::TestBeforeSendDatabaseErrors`.
+
+---
+
 ## Sentry gets no stackframe local vars and no actor arguments (#520, #538, 2026-12-22)
 
 При ошибке в чате в Sentry уходили локальные переменные стека, а в них текст промпта: факты памяти, профиль, тренировки. Теперь `init_sentry` передаёт `include_local_variables=False` для API, воркеров и бота.
@@ -73,7 +87,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Приложение таблицу не читает, анализ — через `psql`.
 
 - **`ChatTurn`** (`data/db/tracking.py`, миграция `d1e2f3a4b5c6`) — строка на обмен, а не на сообщение: чат без истории. `tool_calls` хранит имена и входные параметры, без результатов. `prompt_hash` — первые 12 символов SHA-256 статического промпта, чтобы сравнивать ответы до и после правки.
-- **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: SQLAlchemy печатает параметры запроса, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
+- **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: `DETAIL` от Postgres содержит значения строки, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
 - **`source`** — `text`, `photo` и `workout_dialog` написал атлет; `workout` и `adapt` — промпт собрал хендлер. `user_text` — текст, как он ушёл в модель, вместе с префиксами `[В ответ на: …]` и `[Контекст: …]`.
 - **Фото** — только флаг `has_image`, без ссылки: политика приватности говорит, что файлы фото не связаны с аккаунтом.
 - **Срок хранения** не ограничен. Таблица в `ERASED_BY_USER`: запрос на удаление данных стирает и её.
