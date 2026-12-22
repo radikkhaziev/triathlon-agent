@@ -2,14 +2,22 @@
 
 from datetime import date, timedelta
 
-from data.db import TrainingLog
+from data.db import TrainingLog, get_session
 from data.db.user import User
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
 
 
+async def _add_log(**fields) -> TrainingLog:
+    row = TrainingLog(**fields)
+    async with get_session() as session:
+        session.add(row)
+        await session.commit()
+    return row
+
+
 async def _create_complete_row(*, user_id: int, dt: str, category: str, hrv: str, zone: str, delta: float):
     """Create a training_log row with all the fields the aggregator filters on."""
-    await TrainingLog.create(
+    await _add_log(
         user_id=user_id,
         date=dt,
         sport="Ride",
@@ -76,7 +84,7 @@ class TestComputePersonalPatterns:
             await _create_complete_row(user_id=1, dt=_datestr(i), category="good", hrv="green", zone="Z2", delta=1.0)
         # 5 rows missing post_recovery_score — counted in total but not complete
         for i in range(MIN_COMPLETE_ENTRIES, MIN_COMPLETE_ENTRIES + 5):
-            await TrainingLog.create(
+            await _add_log(
                 user_id=1,
                 date=_datestr(i),
                 source="humango",

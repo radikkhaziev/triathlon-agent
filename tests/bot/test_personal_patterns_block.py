@@ -3,7 +3,15 @@
 from datetime import date, timedelta
 
 from bot.prompts import _render_personal_patterns, render_athlete_block
-from data.db import TrainingLog
+from data.db import TrainingLog, get_session
+
+
+async def _add_log(**fields) -> TrainingLog:
+    row = TrainingLog(**fields)
+    async with get_session() as session:
+        session.add(row)
+        await session.commit()
+    return row
 
 
 def _datestr(days_ago: int) -> str:
@@ -79,7 +87,7 @@ class TestRenderAthleteBlockIntegration:
     async def test_no_patterns_block_when_below_threshold(self, _test_db):
         # 5 complete rows — below 30 threshold, block must not render.
         for i in range(5):
-            await TrainingLog.create(
+            await _add_log(
                 user_id=1,
                 date=_datestr(i),
                 source="humango",
@@ -98,7 +106,7 @@ class TestRenderAthleteBlockIntegration:
 
     async def test_patterns_block_rendered_at_threshold(self, _test_db):
         for i in range(30):
-            await TrainingLog.create(
+            await _add_log(
                 user_id=1,
                 date=_datestr(i),
                 source="humango",
