@@ -26,6 +26,7 @@ from bot.prompts import (
     render_athlete_block,
 )
 from data.db.dto import AthleteThresholdsDTO
+from data.metrics import compute_polarization_trends
 
 
 def _settings(**kw):
@@ -473,6 +474,25 @@ class TestPhase3PromptIntegration:
         ):
             out = get_system_prompt_v2(user_id=1, language="ru")
         assert "get_polarization_index(sport='run')" in out
+
+    def test_morning_polarization_block_matches_the_tool_response(self):
+        """The tool returns ready-made sentences and three separate limits (#498)."""
+        with (
+            patch("bot.prompts.AthleteSettings.get_thresholds", return_value=self._thr(["run"])),
+            patch("bot.prompts.AthleteGoal.get_goals_for_prompt", return_value=[]),
+        ):
+            out = get_system_prompt_v2(user_id=1, language="ru")
+        for absent in ("threshold_warning", "too_hard", "gray_zone_drift", "deload_week", "перетренировки"):
+            assert absent not in out
+        hard = {"low_pct": 50, "mid_pct": 10, "high_pct": 40, "pattern": "too_hard"}
+        easy = {"low_pct": 90, "mid_pct": 5, "high_pct": 5, "pattern": "polarized"}
+        signals = compute_polarization_trends({7: easy, 14: hard, 28: hard})
+        signals += compute_polarization_trends({14: easy, 56: hard})
+        for phrase in ("High share of intense work", "Deload week", "Taper mode"):
+            assert phrase in out
+            assert any(s.startswith(phrase) for s in signals)
+        for field in ("low_pct_target", "mid_pct_max", "high_pct_max"):
+            assert field in out
 
     def test_morning_cyclist_uses_ride_in_polarization(self):
         with (

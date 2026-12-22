@@ -232,7 +232,6 @@ def _polarization_sport(window: dict) -> dict | None:
             "model": target["model"],
             "low_pct_target": target["low_pct_target"],
             "mid_pct_max": target["mid_pct_max"],
-            "high_pct_target": target["high_pct_target"],
             "high_pct_max": target["high_pct_max"],
             "pi_target_min": target["pi_target_min"],
         },

@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Polarization target as three limits, signal renamed (#498, 2026-12-22)
+
+Цель поляризации больше не читается как распределение с суммой 104%. Миграций нет, вердикты и пороги прежние.
+
+- **`high_pct_target` удалён** из `target` везде: `get_polarization_index`, `/api/polarization`, `GET /widget.json`. Остались easy ~`low_pct_target` (допуск 5 п.п.), Z2 ≤ `mid_pct_max`, hard ≤ `high_pct_max`.
+- **Сигнал** «Overtraining risk…» → «High share of intense work: N% over 2 weeks». Ключ `pattern = too_hard` прежний, ярлык в вебаппе — «High intensity share».
+- **Утренний промпт** больше не перечисляет ключи сигналов, которых нет в ответе. В `tasks/tools.py` виды спорта тула — run и ride, как в сервисе.
+- **Документация:** пример PI по шагам, граничные случаи Treff 2019, расчёт долей времени в зонах — `docs/knowledge/intensity-distribution.md`; расчёт тренда EF — `docs/knowledge/aerobic-efficiency.md`.
+- **Не закрыто:** источник TSS; доля High завышена при 7 зонах; PI считается и при Hard > Easy, хотя по статье он невалиден.
+- **Tests:** `tests/metrics/test_polarization.py`, `tests/bot/test_prompts_zones.py`, `tests/test_widget_service.py`, `tests/api/test_widget.py`.
+
+---
+
 ## Owner check in Activity.save_bulk (#521, 2026-12-22)
 
 Активность обновляется только от имени её владельца. Миграций нет, существующие данные не менялись.
