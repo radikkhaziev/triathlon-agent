@@ -297,8 +297,8 @@ class TestActorFetchActivityDetails:
         mock_client.get_activity_intervals.assert_called_once_with("i12345")
 
     def test_calls_activity_detail_save(self):
-        """Actor calls ActivityDetail.save with ID, detail_data, and intervals_data
-        (plus an explicit session kwarg — the actor checks the activity owner in
+        """Actor calls ActivityDetail.save with ID, detail_data, intervals_data and
+        the sport (plus an explicit session kwarg — the actor checks the activity owner in
         the same session)."""
         from tasks.actors.activities import actor_update_activity_details
 
@@ -325,6 +325,7 @@ class TestActorFetchActivityDetails:
         mock_save.assert_called_once()
         args, kwargs = mock_save.call_args
         assert args == ("i12345", detail_data, intervals_data)
+        assert kwargs["activity_type"] == "Run"
         assert "session" in kwargs
 
     def test_returns_early_when_no_detail_data(self):

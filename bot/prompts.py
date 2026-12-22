@@ -5,7 +5,6 @@ from datetime import timedelta
 from data.db import Activity, AthleteGoal, AthleteSettings
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
-from data.sport_map import RAMP_PRIORITY
 from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
@@ -47,7 +46,7 @@ Important context on training load data:
    "наблюдение о тренде" — возвращает средний recovery_delta по pre-категории / max-зоне /
    HRV-статусу и распределение compliance. Это индивидуальные
    реакции, которых нет в общих метриках. Не выдумывай поля типа "recovery hours" — их там нет.
-8. get_polarization_index(sport='{primary_sport}') — распределение времени по зонам (Low/Mid/High).
+8. get_polarization_index(sport='{polarization_sport}') — распределение времени по зонам (Low/Mid/High).
    Возвращает 4 окна (7d/14d/28d/56d) + coaching signals.
    signals — готовые фразы: передай смысл на языке ответа и добавь короткий совет.
    - Много Z3 или растёт серая зона → замедли лёгкие; tempo на Z4+ меняй, только если hard в пределе.
@@ -132,7 +131,7 @@ Athlete profile:
 3. get_training_load(date={today}) — текущий CTL/ATL/TSB
 4. get_efficiency_trend(days_back=30) — аэробный тренд
 5. get_goal_progress() — прогресс к цели
-6. get_polarization_index(sport='{primary_sport}') — распределение зон (pattern + PI + target/delta + signals)
+6. get_polarization_index(sport='{polarization_sport}') — распределение зон (pattern + PI + target/delta + signals)
 7. **Готовность к гонке:** для ближайшей RACE_A из get_goal_progress с days_remaining > 0 — ОДНА строка в 📈 Прогресс:
    «🏁 {{event}} ({{event_date}}): CTL {{current_ctl}} из {{target_ctl}} ({{pct}}%), {{weeks_remaining}} нед.»
    Если days_remaining ≤ 21 — вызови get_taper_plan(goal_id=...) и допиши TSB в день старта из projected_race_day.
@@ -203,23 +202,15 @@ def _format_sports(sports: list[str] | None) -> str:
     return ", ".join(_SPORT_DISPLAY.get(s, s) for s in sports)
 
 
-def _primary_sport(sports: list[str] | None) -> str:
-    """Pick the lowercase enum that should fill hardcoded ``sport=...`` slots
-    in the morning/weekly prompt examples (Phase 3 of USER_SPORTS_SPEC §11.3).
+def _polarization_sport(sports: list[str] | None) -> str:
+    """Sport for the ``get_polarization_index`` call in the morning/weekly prompts
+    (USER_SPORTS_SPEC §11.3).
 
-    Uses ``RAMP_PRIORITY`` ordering so a triathlete's primary stays Run
-    (legacy expectation), and a runner-only / cyclist-only / swimmer-only
-    athlete gets their own discipline. NULL/empty ``user.sports`` (gate
-    not yet passed) falls back to ``"run"`` — matches the prompt's
-    pre-Phase-3 behaviour so the rollout window is regression-free.
+    The tool supports only run and ride. Run comes first, so a triathlete gets Run.
+    Everyone else — NULL/empty ``user.sports`` or a swim-only athlete — gets ``"run"``:
+    without runs the tool answers ``insufficient_data``.
     """
-    if not sports:
-        return "run"
-    for capitalized in RAMP_PRIORITY:
-        lower = capitalized.lower()
-        if lower in sports:
-            return lower
-    return "run"
+    return "ride" if sports and "ride" in sports and "run" not in sports else "run"
 
 
 def _render_goals_block(goals: list[AthleteGoalDTO]) -> str:
@@ -257,7 +248,7 @@ def get_system_prompt_weekly(user_id: int, language: str = "ru") -> str:
         today=today_date.isoformat(),
         athlete_age=t.age or 0,
         sports=_format_sports(t.sports),
-        primary_sport=_primary_sport(t.sports),
+        polarization_sport=_polarization_sport(t.sports),
         goals_block=_render_goals_block(goals),
         lthr_run=t.lthr_run or "—",
         lthr_bike=t.lthr_bike or "—",
@@ -275,7 +266,7 @@ def get_system_prompt_v2(user_id: int, language: str = "ru") -> str:
         today=today_date.isoformat(),
         athlete_age=t.age or 0,
         sports=_format_sports(t.sports),
-        primary_sport=_primary_sport(t.sports),
+        polarization_sport=_polarization_sport(t.sports),
         goals_block=_render_goals_block(goals),
         lthr_run=t.lthr_run or "—",
         lthr_bike=t.lthr_bike or "—",

@@ -13,6 +13,7 @@ from data.db.dto import AthleteThresholdsDTO
 from data.metrics import decoupling_status, is_valid_for_decoupling
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,8 @@ async def compute_efficiency_trend(
     strict_filter: bool = False,
 ) -> dict:
     """Core efficiency trend logic — usable from API and MCP."""
-    since = date.today() - timedelta(days=days_back)
-    activities, _ = await Activity.get_range(user_id, since, date.today())
+    today = local_today()
+    activities, _ = await Activity.get_range(user_id, today - timedelta(days=days_back), today)
 
     # Filter by sport
     target_sports = {sport.lower()} if sport else {"bike", "run", "swim"}
@@ -170,14 +171,12 @@ async def compute_efficiency_trend(
         }
 
         if sg in ("bike", "run"):
-            ef = detail.efficiency_factor
-            # Fallback: compute EF from speed/HR when Intervals.icu doesn't provide it
-            if (not ef or ef <= 0) and detail.pace and detail.pace > 0 and act.average_hr and act.average_hr > 0:
-                ef = (detail.pace * 60) / act.average_hr  # m/s → m/min / HR
-            if not ef or ef <= 0:
+            ef = detail.efficiency_factor if detail.efficiency_factor and detail.efficiency_factor > 0 else None
+            # A ride without power has no EF, but its cardiac drift still counts.
+            if ef is None and detail.decoupling is None:
                 continue
-            entry["ef"] = round(ef, 4)
-            entry["decoupling"] = round(detail.decoupling, 1) if detail.decoupling else None
+            entry["ef"] = round(ef, 4) if ef else None
+            entry["decoupling"] = round(detail.decoupling, 1) if detail.decoupling is not None else None
             entry["np"] = detail.normalized_power if sg == "bike" else None
             entry["pace"] = round(detail.pace, 4) if detail.pace else None
             if detail.decoupling is not None:
@@ -214,7 +213,7 @@ async def compute_efficiency_trend(
             if sg in ("bike", "run"):
                 ef_values = [w["ef_mean"] for w in weekly if w["ef_mean"]]
                 sport_resp["metric"] = "efficiency_factor"
-                sport_resp["unit"] = "W/bpm" if sg == "bike" else "(m/s)/bpm"
+                sport_resp["unit"] = "W/bpm" if sg == "bike" else "m/min/bpm"
                 sport_resp["trend"] = _trend_pct(ef_values)
             elif sg == "swim":
                 pace_values = [w["pace_mean"] for w in weekly if w["pace_mean"]]
@@ -240,7 +239,7 @@ async def compute_efficiency_trend(
                         "value": last_val,
                         "status": decoupling_status(last_val),
                         "date": last_date,
-                        "days_since": (date.today() - date.fromisoformat(last_date)).days,
+                        "days_since": (today - date.fromisoformat(last_date)).days,
                     },
                 }
 
