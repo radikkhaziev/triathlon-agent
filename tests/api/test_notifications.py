@@ -20,6 +20,9 @@ def _make_activity(**overrides):
         "start_date_local": "2026-03-24",
         "type": "Ride",
         "icu_training_load": 85.0,
+        "power_load": None,
+        "hr_load": None,
+        "pace_load": None,
         "moving_time": 4800,  # 1h20m
         "average_hr": 138.0,
     }
@@ -686,6 +689,37 @@ class TestPostActivityEnrichment:
         msg = build_post_activity_message(_make_activity(), _make_hrv(), detail=detail)
         assert "HR  " not in msg
         assert "Pwr " not in msg
+
+    @pytest.mark.parametrize(
+        ("language", "loads", "expected"),
+        [
+            ("ru", {"power_load": 85, "hr_load": 80}, "| TSS 85 (мощность)"),
+            ("ru", {"power_load": 80, "hr_load": 85}, "| TSS 85 (пульс)"),
+            ("ru", {"pace_load": 85}, "| TSS 85 (темп)"),
+            ("ru", {}, "| TSS 85 (источник неизвестен)"),
+            ("en", {"power_load": 85}, "| TSS 85 (power)"),
+            ("en", {"hr_load": 85}, "| TSS 85 (heart rate)"),
+            ("en", {"pace_load": 85}, "| TSS 85 (pace)"),
+            ("en", {}, "| TSS 85 (source unknown)"),
+        ],
+    )
+    def test_header_names_the_tss_source(self, language, loads, expected):
+        set_language(language)
+        try:
+            msg = build_post_activity_message(_make_activity(**loads), _make_hrv())
+        finally:
+            set_language("ru")
+        assert msg.split("\n")[0].endswith(expected)
+
+    def test_load_order_decides_between_equal_loads(self):
+        activity = _make_activity(power_load=85, hr_load=85)
+        assert "(мощность)" in build_post_activity_message(activity, _make_hrv())
+        assert "(пульс)" in build_post_activity_message(activity, _make_hrv(), load_order="HR_POWER_PACE")
+
+    def test_no_source_without_tss(self):
+        header = build_post_activity_message(_make_activity(icu_training_load=None), _make_hrv()).split("\n")[0]
+        assert "TSS" not in header
+        assert "(" not in header
 
     def test_legacy_signature_still_works(self):
         """Old callers that pass only (activity, hrv) keep working — back-compat."""

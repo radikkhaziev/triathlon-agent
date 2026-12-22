@@ -399,3 +399,15 @@ msgstr "Use a chest strap and turn on HRV recording on the watch. An optical sen
 
 msgid "Проверь нагрудный датчик: смочи электроды, затяни ремень, замени батарейку."
 msgstr "Check the chest strap: wet the electrodes, tighten the strap, replace the battery."
+
+msgid "мощность"
+msgstr "power"
+
+msgid "пульс"
+msgstr "heart rate"
+
+msgid "темп"
+msgstr "pace"
+
+msgid "источник неизвестен"
+msgstr "source unknown"

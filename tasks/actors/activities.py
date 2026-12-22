@@ -532,7 +532,7 @@ def _actor_send_activity_notification(
     # ``build_post_activity_message`` is gated on the corresponding
     # ``hrv.<field> is not None`` check — with every DFA/Ra/HRVT1/Da field
     # left at its column default (None) on the sentinel, those blocks are
-    # skipped and the message degrades to ``{emoji} {sport} {dur} | TSS {N}``.
+    # skipped and the message degrades to ``{emoji} {sport} {dur} | TSS {N} ({source})``.
     # ``activity_type`` is NOT NULL on the model; setting it keeps future
     # formatter additions safe if they ever read ``hrv.activity_type``.
     if hrv_row is None:
@@ -593,6 +593,7 @@ def _actor_send_activity_notification(
         return
 
     race_row = Race.get_by_activity(user.id, activity_id) if activity_row.is_race else None
+    settings = AthleteSettings.get(user.id, activity_row.type) if activity_row.type else None
     summary = build_post_activity_message(
         activity_row,
         hrv_row,
@@ -600,6 +601,7 @@ def _actor_send_activity_notification(
         detail=detail_row,
         weather=weather_row,
         achievements=achievements_rows,
+        load_order=settings.load_order if settings else None,
     )
     link_row = [build_activity_link_button(activity_id)]
     if activity_row.rpe is None:

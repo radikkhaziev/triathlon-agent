@@ -77,6 +77,9 @@ class AthleteSettings(Base):
     pace_zones: Mapped[list | None] = mapped_column(JSON, nullable=True)
     pace_zone_names: Mapped[list | None] = mapped_column(JSON, nullable=True)  # ["Zone 1", "Zone 2", ...]
 
+    # Which load Intervals.icu prefers as the TSS, e.g. POWER_HR_PACE.
+    load_order: Mapped[str | None] = mapped_column(String, nullable=True)
+
     # WEBHOOK_DATA_CAPTURE Phase 1: MMP (Mean-Max Power) model from
     # SPORT_SETTINGS_UPDATED.mmp_model. Only Ride sport_settings carries this
     # block — Run/Swim rows leave these NULL.
@@ -113,6 +116,7 @@ class AthleteSettings(Base):
         power_zone_names: list | None = None,
         pace_zones: list | None = None,
         pace_zone_names: list | None = None,
+        load_order: str | None = None,
         critical_power: float | None = None,
         w_prime: float | None = None,
         p_max: float | None = None,
@@ -134,6 +138,7 @@ class AthleteSettings(Base):
             power_zone_names=power_zone_names,
             pace_zones=pace_zones,
             pace_zone_names=pace_zone_names,
+            load_order=load_order,
             critical_power=critical_power,
             w_prime=w_prime,
             p_max=p_max,
@@ -156,6 +161,7 @@ class AthleteSettings(Base):
                 "power_zone_names": func.coalesce(excl.power_zone_names, cls.power_zone_names),
                 "pace_zones": func.coalesce(excl.pace_zones, cls.pace_zones),
                 "pace_zone_names": func.coalesce(excl.pace_zone_names, cls.pace_zone_names),
+                "load_order": func.coalesce(excl.load_order, cls.load_order),
                 "critical_power": func.coalesce(excl.critical_power, cls.critical_power),
                 "w_prime": func.coalesce(excl.w_prime, cls.w_prime),
                 "p_max": func.coalesce(excl.p_max, cls.p_max),

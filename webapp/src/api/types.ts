@@ -451,6 +451,9 @@ export interface ActivityDetailsResponse {
   moving_time: number
   duration: string | null
   icu_training_load: number | null
+  // What the TSS is based on. "unknown" for a TSS edited by hand or without
+  // data; null when there is no TSS.
+  training_load_source: 'power' | 'hr' | 'pace' | 'unknown' | null
   average_hr: number | null
   rpe: number | null
   // Where the activity came from, e.g. GARMIN_CONNECT.

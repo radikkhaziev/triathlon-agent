@@ -218,7 +218,9 @@ class TestActorSyncAthleteSettings:
         from tasks.actors.athlets import actor_sync_athlete_settings
 
         settings = [
-            SportSettingsDTO(id=1, types=["Ride", "VirtualRide"], lthr=148, max_hr=179, ftp=250),
+            SportSettingsDTO(
+                id=1, types=["Ride", "VirtualRide"], lthr=148, max_hr=179, ftp=250, load_order="HR_POWER_PACE"
+            ),
             SportSettingsDTO(
                 id=2,
                 types=["Run", "VirtualRun"],
@@ -250,6 +252,7 @@ class TestActorSyncAthleteSettings:
         assert ride_call.kwargs["lthr"] == 148
         assert ride_call.kwargs["max_hr"] == 179
         assert ride_call.kwargs["ftp"] == 250
+        assert ride_call.kwargs["load_order"] == "HR_POWER_PACE"
         assert ride_call.kwargs["threshold_pace"] is None
         assert ride_call.kwargs["pace_units"] is None
         # Run: threshold_pace converted from m/s to sec/km (1000/3.5 ≈ 285.7)

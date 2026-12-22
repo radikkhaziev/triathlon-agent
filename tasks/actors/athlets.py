@@ -89,6 +89,7 @@ def actor_sync_athlete_settings(
             power_zone_names=ss.power_zone_names,
             pace_zones=ss.pace_zones,
             pace_zone_names=ss.pace_zone_names,
+            load_order=ss.load_order,
             critical_power=mmp.critical_power if mmp else None,
             w_prime=mmp.w_prime if mmp else None,
             p_max=mmp.p_max if mmp else None,

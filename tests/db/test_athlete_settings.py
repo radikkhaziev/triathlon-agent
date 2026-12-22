@@ -120,3 +120,11 @@ class TestIsStale:
         assert await asyncio.to_thread(AthleteSettings.is_stale, 1, max_age=_DAY) is True
         await AthleteSettings.upsert(user_id=1, sport="Ride", ftp=250)
         assert await asyncio.to_thread(AthleteSettings.is_stale, 1, max_age=_DAY) is False
+
+
+async def test_load_order_survives_an_upsert_without_it(_test_db):
+    """The ramp-test path upserts one threshold and must keep the synced order."""
+    await AthleteSettings.upsert(user_id=1, sport="Ride", load_order="HR_POWER_PACE")
+    await AthleteSettings.upsert(user_id=1, sport="Ride", ftp=250)
+
+    assert (await AthleteSettings.get(1, "Ride")).load_order == "HR_POWER_PACE"

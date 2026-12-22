@@ -166,7 +166,13 @@ export default function Activity() {
               {hrZones && hrZones.some(v => v > 0) && <HrZoneDonut zones={hrZones} t={t} />}
 
               {/* Key metrics — prototype 2-col + featured ESS row */}
-              <KeyMetrics d={d} avgHr={data.average_hr} t={t} />
+              <KeyMetrics
+                d={d}
+                avgHr={data.average_hr}
+                // The Plan vs Actual row already shows the TSS of a planned activity.
+                tss={data.paired_workout?.icu_training_load != null ? null : tssWithSource(data, t)}
+                t={t}
+              />
 
               {/* Sport-specific detail (current-only superset — restyled) */}
               <div className="grid grid-cols-2 gap-2">
@@ -395,11 +401,21 @@ function HrZoneDonut({ zones, t }: { zones: number[]; t: TFn }) {
   )
 }
 
-function KeyMetrics({ d, avgHr, t }: { d: ActivityDetails; avgHr: number | null; t: TFn }) {
+function tssSourceLabel(data: ActivityDetailsResponse, t: (k: string) => string): string | undefined {
+  return data.training_load_source ? t(`activities.tss_source.${data.training_load_source}`) : undefined
+}
+
+// "58 TSS · power"; null without a TSS.
+function tssWithSource(data: ActivityDetailsResponse, t: (k: string) => string): string | null {
+  if (!data.icu_training_load) return null
+  return [`${Math.round(data.icu_training_load)} TSS`, tssSourceLabel(data, t)].filter(Boolean).join(' · ')
+}
+
+function KeyMetrics({ d, avgHr, tss, t }: { d: ActivityDetails; avgHr: number | null; tss: string | null; t: TFn }) {
   // Single-key tip state — one panel open at a time across all metrics in
   // the card so the layout never stacks dark panels. Click the same icon to
   // close. Same pattern as MetricDetail.tsx (Halo InfoIcon/InfoPanel).
-  type Tip = 'ef' | 'decoupling' | 'if' | 'avg_hr' | 'ess'
+  type Tip = 'ef' | 'decoupling' | 'if' | 'avg_hr' | 'ess' | 'tss'
   const [openTip, setOpenTip] = useState<Tip | null>(null)
   const toggle = (k: Tip) => setOpenTip(prev => (prev === k ? null : k))
 
@@ -459,6 +475,16 @@ function KeyMetrics({ d, avgHr, t }: { d: ActivityDetails; avgHr: number | null;
         </div>
       )}
       {openTip === 'ess' && <InfoPanel>{t('activities.tip.ess')}</InfoPanel>}
+      {tss && (
+        <div className="mt-3.5 flex items-center justify-between border-t border-halo-border pt-3">
+          <div className="flex items-center text-[11px] font-semibold text-halo-ink-dim">
+            <span>{t('activities.load_row')}</span>
+            <InfoIcon open={openTip === 'tss'} onClick={() => toggle('tss')} />
+          </div>
+          <span className="text-[14px] font-semibold tabular-nums text-halo-ink">{tss}</span>
+        </div>
+      )}
+      {openTip === 'tss' && <InfoPanel>{t('activities.tip.tss')}</InfoPanel>}
     </div>
   )
 }
@@ -733,6 +759,16 @@ function ActivityHero({
   )
 }
 
+type PlanActualRow = {
+  label: string
+  plan: string
+  actual: string
+  actualNote?: string // small line under the actual value
+  delta: string
+  tone: string
+  tip?: string
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Plan vs Actual mini-table — design `BActivityWorkout` (lines 2125-2153).
 // Compliance pill top-right + per-row Plan / Actual / Δ. We render only
@@ -750,7 +786,7 @@ function PlanVsActualMini({
   planned: { duration_secs: number | null; icu_training_load: number | null }
   t: (k: string) => string
 }) {
-  const rows: { label: string; plan: string; actual: string; delta: string; tone: string; tip?: string }[] = []
+  const rows: PlanActualRow[] = []
   const toneOf = (pct: number): string => {
     const a = Math.abs(pct)
     if (a <= 3) return 'var(--color-status-green)'
@@ -785,6 +821,7 @@ function PlanVsActualMini({
       label: t('activities.load_row'),
       plan: `${Math.round(planned.icu_training_load)} TSS`,
       actual: `${Math.round(actual.icu_training_load)} TSS`,
+      actualNote: tssSourceLabel(actual, t),
       delta: `${delta >= 0 ? '+' : ''}${Math.round(delta)}`,
       tone: toneOf(pct),
       tip: 'tss',
@@ -811,7 +848,7 @@ function PlanVsActualMiniBody({
   compTone,
   t,
 }: {
-  rows: { label: string; plan: string; actual: string; delta: string; tone: string; tip?: string }[]
+  rows: PlanActualRow[]
   compliance: number | null | undefined
   compTone: string
   t: (k: string) => string
@@ -873,6 +910,10 @@ function PlanVsActualMiniBody({
               {r.delta}
             </div>
           </div>
+          {/* Own line: inside the 78px column a long note wraps and shifts the columns. */}
+          {r.actualNote && (
+            <div className="-mt-2.5 pb-2.5 pr-[54px] text-right text-[11px] text-halo-ink-dim">{r.actualNote}</div>
+          )}
           {r.tip && openTip === r.tip && (
             <div className="pb-2.5">
               <InfoPanel>{t(`activities.tip.${r.tip}`)}</InfoPanel>
