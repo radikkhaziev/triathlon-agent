@@ -22,7 +22,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Гонка** — запуски по одному дню идут по очереди: актор блокирует строку `wellness` (`FOR UPDATE`) и пишет все строки дня одной транзакцией. Второе соединение для записи нельзя: взаимную блокировку с `erase_user_data` Postgres тогда не видит. `delete_for_user` ждёт конца запуска (`FOR KEY SHARE` на активностях).
 - **Миграция `f3a4b5c6d7e8`** — удаляет повторы одной активности (остаётся плановая строка, затем строка с POST, с меньшим id; ссылка на гонку переходит к ней) и создаёт partial unique index `uq_training_log_user_activity`. `downgrade` строки не возвращает.
 - **Старые строки с общим планом** не исправляются: лишняя строка с планом видна в `get_training_log` и меняет доли compliance в `get_personal_patterns`. Из окон по умолчанию (14 и 90 дней) они выходят сами, при большем `days_back` остаются. Новым строкам они не мешают.
-- **Вне рамок:** сумма частей одной поездки; такое же сопоставление «первый воркаут того же спорта» в `get_weight_compliance`.
+- **Вне рамок:** сумма частей одной поездки; такое же сопоставление «первый воркаут того же спорта» в `get_workout_compliance`.
 - **Tests:** `tests/tasks/test_training_log_actors.py`, `tests/db/test_training_log.py`.
 
 ---
