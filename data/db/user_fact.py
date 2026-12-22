@@ -117,7 +117,7 @@ class UserFact(Base):
         # Lock the topic's active slice before the count so the post-insert
         # eviction sees a consistent view across concurrent writers.
         # ``expires_at > now()`` matches ``list_active`` — a row that's
-        # lapsed but not yet cleaned up by the expired-cron (issue #244)
+        # lapsed but not yet marked by the daily cron (``expire_lapsed``)
         # shouldn't count toward the cap or it'd kick out a healthy fact
         # before a reader ever shows the expired ghost.
         active_in_topic = (
@@ -269,6 +269,26 @@ class UserFact(Base):
         session.commit()
         return result.rowcount > 0
 
+    @classmethod
+    @dual
+    def expire_lapsed(cls, *, session: Session) -> int:
+        """Mark facts past their ``expires_at`` as deactivated with reason
+        ``expired``. Returns the number of marked rows.
+
+        Covers all users on purpose: this is audit cleanup for the daily
+        ``scheduler_expire_user_facts_job``, never call it from a user request.
+        ``<=`` is the exact complement of the readers' ``expires_at > now()``.
+        ``deactivated_at`` is the moment the fact lapsed, but not before
+        ``created_at``: a fact can be saved with a date already in the past.
+        """
+        result = session.execute(
+            update(cls)
+            .where(cls.deactivated_at.is_(None), cls.expires_at <= func.now())
+            .values(deactivated_at=func.greatest(cls.expires_at, cls.created_at), deactivated_reason="expired")
+        )
+        session.commit()
+        return result.rowcount
+
     # ------------------------------------------------------------------
     #  Readers
     # ------------------------------------------------------------------
@@ -283,10 +303,9 @@ class UserFact(Base):
         re-checking ``cache_hit_rate_chat``.
 
         Expired facts (``expires_at < now()``) are filtered out — spec §3
-        treats them as inactive for all reader purposes, even though no cron
-        has yet set ``deactivated_at`` on them. A future cleanup job will
-        back-fill ``deactivated_reason='expired'`` for audit; this filter
-        keeps them out of the prompt immediately regardless.
+        treats them as inactive for all reader purposes. ``expire_lapsed``
+        marks them once a day for audit; this filter keeps them out of the
+        prompt from the moment they lapse.
         """
         return list(
             session.execute(

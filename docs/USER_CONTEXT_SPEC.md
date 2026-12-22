@@ -70,6 +70,7 @@ Schema живёт в миграции `b8d1c4e7f0a3` + ORM `data/db/user_fact.py
 - `source VARCHAR(16)` — `tool` (Claude вызвал `save_fact`) / `extractor` (Phase 2) / `user` (Settings UI, Phase 3).
 - `expires_at` — опционально. Пример: «жена беременна, срок октябрь» → `expires_at='2026-10-31'`.
 - `deactivated_at` / `deactivated_reason` — audit trail вытеснений, физически не удаляем. `reason ∈ {topic_cap, hard_cap, user_request, expired, contradicted}`. Отдельная колонка `superseded_by` НЕ заводилась — cap-chain расследования rare, replacement в том же topic находится через `created_at DESC`.
+- `expired` ставит ежедневный крон 04:15 Belgrade (`scheduler_expire_user_facts_job` → `UserFact.expire_lapsed`, один `UPDATE` на всех пользователей): `deactivated_at = expires_at`, но не раньше `created_at`. Это только audit — читатели скрывают факт сразу после `expires_at`, не дожидаясь крона.
 
 Partial index `ix_user_facts_active(user_id, topic, created_at DESC) WHERE deactivated_at IS NULL` — активных фактов десятки максимум, индекс компактный + cap-вытеснение работает index-only.
 
@@ -364,8 +365,9 @@ cached_system = [
 |---|---|---|
 | `facts_written_per_user_per_week` | count `user_facts` WHERE `source='tool'`, `created_at >= now()-7d` | Базовая активность записи. Цель: ≥1 факт/неделя на активного юзера. |
 | `undo_tap_rate` | (count `deactivated_reason='user_request'` within 10min of `created_at`) / `facts_written` | Если >30% — Claude слишком жадный, нужно ужесточать docstring. |
-| `topic_distribution` | `SELECT topic, count(*) FROM user_facts WHERE deactivated_at IS NULL GROUP BY topic` | Ловим разрастание синонимов (`food_preference` vs `nutrition`). >3 near-synonyms → пропишем enum. |
-| `cap_evictions_per_week` | count `deactivated_reason='topic_cap'` | Высокий rate на одном topic → увеличить N с 3 до 5, или это спам от Claude. |
+| `topic_distribution` | `SELECT topic, count(*) FROM user_facts WHERE deactivated_at IS NULL AND (expires_at IS NULL OR expires_at > now()) GROUP BY topic` | Ловим разрастание синонимов (`food_preference` vs `nutrition`). >3 near-synonyms → пропишем enum. |
+| `cap_evictions_per_week` | count `deactivated_reason IN ('topic_cap', 'hard_cap')` | Высокий rate на одном topic → увеличить N с 3 до 5, или это спам от Claude. |
+| `expired_per_week` | count `deactivated_reason='expired'`, `deactivated_at >= now()-7d` (поле `expired_7d`) | Сколько фактов ушло по TTL. Отдельно от `cap_evictions`: истечение — норма, а не давление на cap. |
 | `fact_citation_rate` ⚠ best-effort | heuristic: count сообщений, где в ответе Claude встречается substring любого активного факта / total chat messages | Proxy для «факты реально используются». **Подводные камни:** Claude парафразит («болит колено» → «травма ноги») — substring match промахнётся. Метрика low-signal, **не используется** для gating-решений (вроде «выключить facts-блок»), только как лёгкий sanity check. Альтернатива (структурный `cited_fact_ids` в ответе) меняет chat-protocol — откладываем. |
 | `cache_hit_rate_chat` | `api_usage_daily.cache_read_tokens / input_tokens` по чат-вызовам | Хотим ≥70% на активных диалогах. Падение после релиза = facts-блок ломает кэш (порядок блоков кривой). |
 | `tool_facts_per_100_msgs` | `facts_written / chat_messages * 100` за 30 дней, **только если `chat_messages >= 100`** | **Триггер Phase 2**: если ratio <3 при достаточной выборке — Claude не зовёт tool, пора включать extractor (см. §11.3). |

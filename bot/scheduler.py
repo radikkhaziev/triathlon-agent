@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 
 from config import settings
-from data.db import AthleteGoal, User, UserBackfillState, UserDTO, get_session
+from data.db import AthleteGoal, User, UserBackfillState, UserDTO, UserFact, get_session
 from data.db.backfill import parse_quota_pause
 from tasks.actors import (
     actor_bootstrap_step,
@@ -81,6 +81,16 @@ async def scheduler_deactivate_inactive_users_job() -> None:
     ids = await User.deactivate_stale(threshold_days=30)
     if ids:
         logger.info("Deactivated %d stale users: %s", len(ids), ids)
+
+
+async def scheduler_expire_user_facts_job() -> None:
+    """Mark facts past their ``expires_at`` as ``expired`` (issue #244).
+
+    Audit only: readers already hide these facts. See ``UserFact.expire_lapsed``.
+    """
+    count = await UserFact.expire_lapsed()
+    if count:
+        logger.info("Marked %d lapsed user facts as expired", count)
 
 
 async def scheduler_resend_data_erasures() -> None:
@@ -286,6 +296,14 @@ async def create_scheduler() -> AsyncIOScheduler:
         scheduler_deactivate_inactive_users_job,
         trigger=CronTrigger(hour=4, minute=0, timezone=settings.TIMEZONE),
         id="scheduler_deactivate_inactive_users_job",
+        misfire_grace_time=7200,
+        coalesce=True,
+    )
+
+    scheduler.add_job(
+        scheduler_expire_user_facts_job,
+        trigger=CronTrigger(hour=4, minute=15, timezone=settings.TIMEZONE),
+        id="scheduler_expire_user_facts_job",
         misfire_grace_time=7200,
         coalesce=True,
     )

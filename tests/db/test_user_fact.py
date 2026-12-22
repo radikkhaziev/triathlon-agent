@@ -13,6 +13,7 @@ isolation). The invariants under test:
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -220,7 +221,7 @@ class TestFactValidator:
 
 
 class TestExpiredFactsSkipCapAccounting:
-    """Expired-but-not-yet-deactivated rows (no expired-cron yet) must NOT
+    """Expired rows that the daily cron has not marked yet must NOT
     inflate cap counters. Otherwise ``save_with_cap`` would kick out a fresh
     healthy fact before the expired ghost ever shows up to the reader, and
     the soft-warning / hard-cap would fire earlier than policy allows.
@@ -230,10 +231,6 @@ class TestExpiredFactsSkipCapAccounting:
         """Cap=3 on ``preference``. Seed 3 facts, mark one already expired,
         save a 4th — nothing should be evicted (expired slot counted as free).
         """
-        from datetime import datetime, timedelta, timezone
-
-        from data.db.common import get_session
-
         past = datetime.now(timezone.utc) - timedelta(days=1)
         future = datetime.now(timezone.utc) + timedelta(days=30)
 
@@ -245,7 +242,7 @@ class TestExpiredFactsSkipCapAccounting:
             ids.append(r["fact_id"])
 
         # Flip one of them to already-expired (simulates a fact past its TTL
-        # but not yet reaped by the cron — issue #244 follow-up).
+        # but not yet marked by the daily cron).
         async with get_session() as s:
             fact = await s.get(UserFact, ids[0])
             fact.expires_at = past
@@ -259,10 +256,6 @@ class TestExpiredFactsSkipCapAccounting:
         """``count_active`` must match ``list_active`` — expired row not
         counted, so soft-warning / hard-cap decisions stay honest.
         """
-        from datetime import datetime, timedelta, timezone
-
-        from data.db.common import get_session
-
         past = datetime.now(timezone.utc) - timedelta(days=1)
         r = await UserFact.save_with_cap(user_id=1, topic="preference", fact="will expire")
         async with get_session() as s:
@@ -273,6 +266,73 @@ class TestExpiredFactsSkipCapAccounting:
         count = await UserFact.count_active(user_id=1)
         visible = await UserFact.list_active(user_id=1)
         assert count == len(visible), "count_active diverges from list_active — cap math will drift"
+
+
+class TestExpireLapsed:
+    """``expire_lapsed`` marks lapsed facts of all users and touches nothing else."""
+
+    @staticmethod
+    async def _add(**kwargs) -> int:
+        """Insert a fact directly: ``save_with_cap`` cannot set ``created_at``."""
+        async with get_session() as session:
+            row = UserFact(**{"user_id": 1, "topic": "travel", "fact": "x", "source": "tool", **kwargs})
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    @staticmethod
+    async def _get(fact_id: int) -> UserFact:
+        async with get_session() as session:
+            return await session.get(UserFact, fact_id)
+
+    async def test_lapsed_fact_is_marked_at_its_expiry(self, _test_db):
+        now = datetime.now(timezone.utc)
+        expires_at = now - timedelta(days=3)
+        fact_id = await self._add(created_at=now - timedelta(days=30), expires_at=expires_at)
+
+        assert await UserFact.expire_lapsed() == 1
+
+        row = await self._get(fact_id)
+        assert row.deactivated_at == expires_at
+        assert row.deactivated_reason == "expired"
+
+    async def test_fact_that_lapsed_before_creation_uses_created_at(self, _test_db):
+        created_at = datetime.now(timezone.utc) - timedelta(days=5)
+        fact_id = await self._add(created_at=created_at, expires_at=created_at - timedelta(days=200))
+
+        assert await UserFact.expire_lapsed() == 1
+        assert (await self._get(fact_id)).deactivated_at == created_at
+
+    async def test_other_facts_are_not_changed(self, _test_db):
+        now = datetime.now(timezone.utc)
+        deactivated_at = now - timedelta(days=10)
+        indefinite = await self._add()
+        valid = await self._add(expires_at=now + timedelta(days=1))
+        forgotten = await self._add(
+            created_at=now - timedelta(days=30),
+            expires_at=now - timedelta(days=1),
+            deactivated_at=deactivated_at,
+            deactivated_reason="user_request",
+        )
+
+        assert await UserFact.expire_lapsed() == 0
+
+        for fact_id in (indefinite, valid):
+            row = await self._get(fact_id)
+            assert row.deactivated_at is None
+            assert row.deactivated_reason is None
+        row = await self._get(forgotten)
+        assert row.deactivated_at == deactivated_at
+        assert row.deactivated_reason == "user_request"
+
+    async def test_covers_all_users_and_second_run_is_a_noop(self, _test_db):
+        await _ensure_user(2)
+        past = datetime.now(timezone.utc) - timedelta(days=1)
+        ids = [await self._add(user_id=user_id, expires_at=past) for user_id in (1, 2)]
+
+        assert await UserFact.expire_lapsed() == 2
+        assert [(await self._get(i)).deactivated_reason for i in ids] == ["expired", "expired"]
+        assert await UserFact.expire_lapsed() == 0
 
 
 class TestPromptInjectionTenantIsolation:

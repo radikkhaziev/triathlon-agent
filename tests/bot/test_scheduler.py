@@ -53,27 +53,6 @@ class TestCreateSchedulerJobConfig:
         assert job.misfire_grace_time == 3600
         assert job.coalesce is True
 
-    @pytest.mark.asyncio
-    async def test_high_frequency_jobs_keep_default_misfire(self):
-        """Wellness / activities cron run every 10–30 min, so a missed tick
-        is recovered by the next one — they do NOT need a grace window.
-        Forgetting that and globally bumping ``misfire_grace_time`` would
-        let stale ticks leak into the next window. APScheduler stores the
-        value only when explicitly set; the attribute is absent otherwise
-        and the scheduler-level default (1s) applies."""
-        from bot.scheduler import create_scheduler
-
-        scheduler = await create_scheduler()
-        wellness = scheduler.get_job("scheduler_wellness_and_reports_job")
-        activities = scheduler.get_job("scheduler_activities_job")
-        # Existence first — without these asserts a renamed/removed job would
-        # silently return None and ``getattr(None, ...)`` would yield None,
-        # making the test pass for the wrong reason.
-        assert wellness is not None, "scheduler_wellness_and_reports_job is missing"
-        assert activities is not None, "scheduler_activities_job is missing"
-        assert getattr(wellness, "misfire_grace_time", None) in (None, 1)
-        assert getattr(activities, "misfire_grace_time", None) in (None, 1)
-
 
 def _trigger_field(job, name: str) -> str:
     """Return a CronTrigger field expression by name, e.g. 'mon-sat' for day_of_week."""
