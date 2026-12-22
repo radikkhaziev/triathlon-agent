@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Expired user facts are marked daily (#244, 2026-12-22)
+
+Факты с прошедшим `expires_at` получают `deactivated_reason='expired'`. Миграций нет. Промпт не меняется: читатели и раньше скрывали такие факты.
+
+- **`UserFact.expire_lapsed`** — один `UPDATE` на всех пользователей. `deactivated_at = expires_at`, но не раньше `created_at`: факт можно сохранить с уже прошедшей датой.
+- **`scheduler_expire_user_facts_job`** — ежедневно 04:15 Belgrade, без актора, по образцу `deactivate_stale`. Старые строки пометит первый запуск.
+- **`get_fact_metrics`** — новое поле `expired_7d`; `active_total` и `active_by_topic` больше не считают истёкшие факты.
+- **Tests:** `tests/db/test_user_fact.py::TestExpireLapsed`, `tests/bot/test_scheduler_expire_facts.py`, `tests/mcp/test_fact_metrics.py`.
+
+---
+
 ## Polarization target as three limits, signal renamed (#498, 2026-12-22)
 
 Цель поляризации больше не читается как распределение с суммой 104%. Миграций нет, вердикты и пороги прежние.
