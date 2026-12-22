@@ -621,6 +621,17 @@ class ActivityHrv(Base):
         return out
 
 
+def run_efficiency_factor(gap: float | None, pace: float | None, avg_hr: float | None) -> float | None:
+    """EF of a run: speed (m/min) / average HR, usually about 1.0-1.5.
+
+    Speed is GAP (grade-adjusted, m/s) to normalize terrain, otherwise pace (m/s).
+    """
+    speed = gap if gap and gap > 0 else pace
+    if not speed or speed <= 0 or not avg_hr or avg_hr <= 0:
+        return None
+    return round(speed * 60 / avg_hr, 6)
+
+
 class ActivityDetail(Base):
     """Extended activity statistics from Intervals.icu API."""
 
@@ -689,7 +700,6 @@ class ActivityDetail(Base):
         "calories": ("calories", _coerce_int),
         "icu_intensity": ("intensity_factor", _coerce_float),
         "icu_variability_index": ("variability_index", _coerce_float),
-        "icu_efficiency_factor": ("efficiency_factor", _coerce_float),
         "icu_power_hr": ("power_hr", _coerce_float),
         "decoupling": ("decoupling", _coerce_float),
         "trimp": ("trimp", _coerce_float),
@@ -711,9 +721,13 @@ class ActivityDetail(Base):
         detail_json: dict,
         intervals_json: list[dict] | None = None,
         *,
+        activity_type: str | None,
         session: Session,
     ) -> ORMDTO:
-        """Upsert activity details from Intervals.icu API response."""
+        """Upsert activity details from Intervals.icu API response.
+
+        `activity_type` is the canonical `Activity.type`: the unit of EF depends on it.
+        """
         row = session.get(cls, activity_id)
         is_new = row is None
         if is_new:
@@ -733,16 +747,21 @@ class ActivityDetail(Base):
         if intervals_json is not None:
             row.intervals = intervals_json
 
-        # Compute EF fallback if Intervals.icu didn't provide it.
-        # EF = speed (m/min) / avg HR — gives values ~1.0-1.5.
-        # For Run: use GAP (grade-adjusted pace) to normalize terrain effects.
-        if not row.efficiency_factor:
-            speed = row.gap if row.gap and row.gap > 0 else row.pace
+        # One unit of EF per sport, so that a trend never mixes units (#534).
+        # Ride: W/bpm from Intervals.icu; without power there is no EF.
+        # Run: always our m/min per beat. Intervals.icu gives W/bpm for runs with power.
+        # As for the other columns, a field that is absent from the response keeps the stored value.
+        if activity_type == "Ride":
+            if "icu_efficiency_factor" in detail_json:
+                row.efficiency_factor = _coerce_float(detail_json["icu_efficiency_factor"])
+        elif activity_type == "Run":
             # average_heartrate isn't in _DETAIL_FIELD_MAP (it lives on Activity, not
             # ActivityDetail), so it bypasses the map's coercion — coerce defensively here.
             avg_hr = _coerce_float(detail_json.get("average_heartrate") or detail_json.get("average_hr"))
-            if speed and speed > 0 and avg_hr and avg_hr > 0:
-                row.efficiency_factor = round((speed * 60) / avg_hr, 6)
+            if avg_hr:
+                row.efficiency_factor = run_efficiency_factor(row.gap, row.pace, avg_hr)
+        else:
+            row.efficiency_factor = None
 
         is_changed = is_new or session.is_modified(row)
         session.commit()

@@ -11,6 +11,22 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Polarization and EF trend: one meaning per number (#534, 2026-12-22)
+
+Убраны расхождения, которые #498 описал в knowledge. Миграций схемы нет; старые значения EF правит разовый скрипт.
+
+- **PI** — `None` при Hard > Easy (Treff 2019). При равенстве считается, как раньше.
+- **`pattern`** — `pyramidal` больше не требует Hard ≥ 5%: 86 / 14 / 0 раньше читалось как `threshold` при вердикте `on_target`. `pattern` описывает форму, `verdict` — пределы спорта и фазы, на вело они могут расходиться.
+- **Окна** — 7 дней = 7 дат, включая сегодня (было 8), так же 14 / 28 / 56.
+- **Сигналы** остаются английскими намеренно: словарь метрик вкладки Load, и утренний промпт сопоставляет фразы по тексту.
+- **Плавание** — `_primary_sport` → `_polarization_sport`: промпты запрашивают только run или ride. `swim` убран из `_TID_BANDS` и `_PI_TARGET_SPORTS`.
+- **EF** — одна единица на вид спорта: вело только `icu_efficiency_factor` (W/bpm, без мощности пусто), бег всегда скорость ÷ пульс (м/мин на удар, GAP, иначе pace), остальные виды пусто. Вело без мощности не входит в тренд EF, но его decoupling по-прежнему входит в тренд дрейфа. `ActivityDetail.save` получает `activity_type`. Второй fallback в `compute_efficiency_trend` удалён, подпись бега — `m/min/bpm`.
+- **`GET /widget.json`** и вкладка Load: состав полей и значений прежний, но PI, `pattern` и доли за 28 дней у части атлетов изменятся.
+- **Не сделано:** `python -m scripts.fix_ef_units --apply` на production. Запускать сразу после выкладки: до этого новый бег с мощностью (≈1.2) сравнивается со старыми значениями (≈2.0), и тренд, и сравнение с похожими тренировками покажут ложное падение. Скрипт необратим: сначала бэкап и dry-run.
+- **Tests:** `tests/metrics/test_polarization.py`, `tests/api/test_polarization.py`, `tests/api/test_widget.py`, `tests/bot/test_prompts_zones.py`, `tests/db/test_activity_detail.py`, `tests/db/test_fix_ef_units.py`, `tests/mcp/test_efficiency_trend.py`.
+
+---
+
 ## TSS source of each activity (#532, 2026-12-22)
 
 У каждой активности с TSS видно, на чём он основан: мощность, пульс или темп. Источник показывают `get_activities`, `get_activity_details`, сообщение после тренировки (`| TSS 41 (мощность)`) и страница `/activity/:id`.
@@ -85,7 +101,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Сигнал** «Overtraining risk…» → «High share of intense work: N% over 2 weeks». Ключ `pattern = too_hard` прежний, ярлык в вебаппе — «High intensity share».
 - **Утренний промпт** больше не перечисляет ключи сигналов, которых нет в ответе. В `tasks/tools.py` виды спорта тула — run и ride, как в сервисе.
 - **Документация:** пример PI по шагам, граничные случаи Treff 2019, расчёт долей времени в зонах — `docs/knowledge/intensity-distribution.md`; расчёт тренда EF — `docs/knowledge/aerobic-efficiency.md`.
-- **Не закрыто:** источник TSS; доля High завышена при 7 зонах; PI считается и при Hard > Easy, хотя по статье он невалиден.
+- **Не закрыто:** источник TSS; доля High завышена при 7 зонах. PI при Hard > Easy закрыт в #534.
 - **Tests:** `tests/metrics/test_polarization.py`, `tests/bot/test_prompts_zones.py`, `tests/test_widget_service.py`, `tests/api/test_widget.py`.
 
 ---

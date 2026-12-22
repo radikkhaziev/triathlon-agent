@@ -687,6 +687,7 @@ def actor_update_activity_details(
             activity_id,
             detail_data,
             intervals_data,
+            activity_type=activity.type,
             session=session,
         )
         if not result.is_changed and not force:

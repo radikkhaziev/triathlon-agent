@@ -177,7 +177,7 @@ Ra baseline = average Pa over last 14 days (≥3 data points required).
 | `calories` | Integer, nullable | kcal |
 | `intensity_factor` | Float, nullable | IF = NP/FTP (from Intervals.icu) |
 | `variability_index` | Float, nullable | VI = NP/avg power |
-| `efficiency_factor` | Float, nullable | EF from Intervals.icu |
+| `efficiency_factor` | Float, nullable | Ride: EF from Intervals.icu (W/bpm). Run: our speed / HR (m/min per beat). NULL for other sports and rides without power |
 | `power_hr` | Float, nullable | power:HR ratio |
 | `decoupling` | Float, nullable | aerobic decoupling % (<5% = good aerobic base) |
 | `trimp` | Float, nullable | training impulse |

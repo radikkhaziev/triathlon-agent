@@ -1570,18 +1570,12 @@ class TestBikeReadiness:
 
     @pytest.fixture(autouse=True)
     def _freeze_progress_today(self):
-        """`compute_efficiency_trend` (mcp_server/tools/progress.py:107) calls
-        bare `date.today()` to compute its 84-day window. The module-level
-        `_freeze_today` only pins the dashboard endpoint's notion of today —
-        without this extra patch, the helper's window drifts with wall-clock
-        time and the decoupling / EF-trend assertions become date-fragile."""
-
-        class _FrozenDate(date):
-            @classmethod
-            def today(cls):
-                return _FIXED_TODAY
-
-        with patch("mcp_server.tools.progress.date", _FrozenDate):
+        """`compute_efficiency_trend` (mcp_server/tools/progress.py) has its own
+        `local_today` for the 84-day window. The module-level `_freeze_today`
+        only pins the dashboard endpoint's notion of today — without this extra
+        patch, the helper's window drifts with wall-clock time and the
+        decoupling / EF-trend assertions become date-fragile."""
+        with patch("mcp_server.tools.progress.local_today", return_value=_FIXED_TODAY):
             yield
 
     async def test_returns_12_weeks_newest_first(self, client):

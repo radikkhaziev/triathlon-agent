@@ -1,19 +1,22 @@
-"""Tests for ActivityDetail.save — upsert + EF fallback computation."""
+"""Tests for ActivityDetail.save — upsert + EF by sport."""
 
 from datetime import date
 
+import pytest
+
 from data.db import Activity, ActivityDetail, ActivityWeather
+from data.db.common import get_sync_session
 from data.intervals.dto import ActivityDTO
 
 
-def _seed_activity(activity_id: str = "i900") -> None:
+def _seed_activity(activity_id: str = "i900", activity_type: str = "Run") -> None:
     Activity.save_bulk(
         1,
         activities=[
             ActivityDTO(
                 id=activity_id,
                 start_date_local=date(2026, 4, 1),
-                type="Run",
+                type=activity_type,
                 moving_time=3600,
                 average_hr=150.0,
             )
@@ -21,12 +24,62 @@ def _seed_activity(activity_id: str = "i900") -> None:
     )
 
 
-class TestEfficiencyFactorFallback:
+class TestRideEfficiencyFactor:
+    """W/bpm from Intervals.icu or nothing: speed / HR is another unit (#534)."""
+
+    def test_intervals_value_is_kept(self):
+        _seed_activity("i907", "Ride")
+        result = ActivityDetail.save(
+            "i907",
+            {"pace": 8.0, "average_heartrate": 150, "icu_efficiency_factor": 1.42},
+            activity_type="Ride",
+        )
+        assert result.row.efficiency_factor == 1.42
+
+    def test_without_power_there_is_no_ef(self):
+        _seed_activity("i908", "Ride")
+        result = ActivityDetail.save("i908", {"pace": 8.3, "average_heartrate": 140}, activity_type="Ride")
+        assert result.row.efficiency_factor is None
+
+    def test_resave_clears_an_old_speed_value(self):
+        _seed_activity("i909", "Ride")
+        with get_sync_session() as s:
+            s.add(ActivityDetail(activity_id="i909", pace=8.3, efficiency_factor=3.557143))
+            s.commit()
+        data = {"pace": 8.3, "average_heartrate": 140, "icu_efficiency_factor": None}
+        result = ActivityDetail.save("i909", data, activity_type="Ride")
+        assert result.is_changed
+        assert result.row.efficiency_factor is None
+
+
+@pytest.mark.parametrize(("activity_type", "ef"), [("Ride", 1.42), ("Run", 1.2)])
+def test_response_without_hr_and_power_keeps_the_stored_ef(activity_type, ef):
+    """Intervals.icu can answer with a stub that has a duration but no metrics."""
+    _seed_activity("i917", activity_type)
+    data = {"pace": 3.0, "average_heartrate": 150, "icu_efficiency_factor": 1.42}
+    ActivityDetail.save("i917", data, activity_type=activity_type)
+    result = ActivityDetail.save("i917", {"moving_time": 3600}, activity_type=activity_type)
+    assert result.row.efficiency_factor == ef
+
+
+@pytest.mark.parametrize("activity_type", ["Swim", "Other", None])
+def test_other_sports_have_no_ef(activity_type):
+    _seed_activity("i914", activity_type or "Other")
+    result = ActivityDetail.save(
+        "i914",
+        {"pace": 1.0, "average_heartrate": 130, "icu_efficiency_factor": 1.2},
+        activity_type=activity_type,
+    )
+    assert result.row.efficiency_factor is None
+
+
+class TestRunEfficiencyFactor:
     def test_computes_ef_from_numeric_speed_and_hr(self):
         _seed_activity("i901")
         result = ActivityDetail.save(
             "i901",
             {"pace": 3.0, "average_heartrate": 150},
+            activity_type="Run",
         )
         assert result.row.efficiency_factor == round((3.0 * 60) / 150, 6)
 
@@ -35,6 +88,7 @@ class TestEfficiencyFactorFallback:
         result = ActivityDetail.save(
             "i902",
             {"pace": 2.5, "gap": 3.5, "average_heartrate": 140},
+            activity_type="Run",
         )
         assert result.row.efficiency_factor == round((3.5 * 60) / 140, 6)
 
@@ -44,6 +98,7 @@ class TestEfficiencyFactorFallback:
         result = ActivityDetail.save(
             "i903",
             {"pace": "5:30", "average_heartrate": 145},
+            activity_type="Run",
         )
         # Coerced to None on assignment — pins the fix at the API boundary, not the EF check.
         assert result.row.pace is None
@@ -54,6 +109,7 @@ class TestEfficiencyFactorFallback:
         result = ActivityDetail.save(
             "i904",
             {"gap": "5:30", "pace": 3.0, "average_heartrate": 150},
+            activity_type="Run",
         )
         assert result.row.efficiency_factor == round((3.0 * 60) / 150, 6)
 
@@ -62,6 +118,7 @@ class TestEfficiencyFactorFallback:
         result = ActivityDetail.save(
             "i905",
             {"pace": 3.0, "average_heartrate": "n/a"},
+            activity_type="Run",
         )
         assert result.row.efficiency_factor is None
 
@@ -70,16 +127,26 @@ class TestEfficiencyFactorFallback:
         result = ActivityDetail.save(
             "i906",
             {"pace": 0, "gap": 0, "average_heartrate": 150},
+            activity_type="Run",
         )
         assert result.row.efficiency_factor is None
 
-    def test_intervals_provided_ef_is_kept(self):
-        _seed_activity("i907")
+    def test_intervals_value_from_running_power_is_not_used(self):
+        """Intervals.icu gives NP / HR for a run with power: W/bpm, not m/min per beat."""
+        _seed_activity("i915")
         result = ActivityDetail.save(
-            "i907",
-            {"pace": 3.0, "average_heartrate": 150, "icu_efficiency_factor": 1.42},
+            "i915",
+            {"pace": 2.5, "gap": 3.0, "average_heartrate": 150, "icu_efficiency_factor": 2.03},
+            activity_type="Run",
         )
-        assert result.row.efficiency_factor == 1.42
+        assert result.row.efficiency_factor == 1.2
+
+    def test_resave_with_the_same_data_is_not_a_change(self):
+        """The actor stops here, so a repeated webhook does not restart the pipeline."""
+        _seed_activity("i916")
+        data = {"pace": 3.0, "average_heartrate": 150, "icu_efficiency_factor": 2.03}
+        ActivityDetail.save("i916", data, activity_type="Run")
+        assert not ActivityDetail.save("i916", data, activity_type="Run").is_changed
 
 
 class TestActivityDetailPatch:
@@ -101,8 +168,6 @@ class TestActivityDetailPatch:
         ActivityDetail.patch("i910", rolling_ftp=215, ctl_snapshot=22.0)
         row = ActivityDetail.get_for_activity("i910") if hasattr(ActivityDetail, "get_for_activity") else None
         if row is None:
-            from data.db.common import get_sync_session
-
             with get_sync_session() as s:
                 row = s.get(ActivityDetail, "i910")
         assert row is not None
@@ -111,12 +176,10 @@ class TestActivityDetailPatch:
         assert row.trimp is None  # untouched
 
     def test_omitted_field_stays_unchanged(self):
-        _seed_activity("i911")
-        ActivityDetail.save("i911", {"trimp": 80.0, "icu_efficiency_factor": 1.5})
+        _seed_activity("i911", "Ride")
+        ActivityDetail.save("i911", {"trimp": 80.0, "icu_efficiency_factor": 1.5}, activity_type="Ride")
         # Patch only rolling_ftp; trimp and EF must stay where save() left them.
         ActivityDetail.patch("i911", rolling_ftp=240)
-        from data.db.common import get_sync_session
-
         with get_sync_session() as s:
             row = s.get(ActivityDetail, "i911")
         assert row.rolling_ftp == 240
@@ -128,8 +191,6 @@ class TestActivityDetailPatch:
         ActivityDetail.patch("i912", rolling_ftp=200)
         # Explicit None is distinct from the _UNSET sentinel — it must clear.
         ActivityDetail.patch("i912", rolling_ftp=None)
-        from data.db.common import get_sync_session
-
         with get_sync_session() as s:
             row = s.get(ActivityDetail, "i912")
         assert row.rolling_ftp is None
@@ -138,8 +199,6 @@ class TestActivityDetailPatch:
         _seed_activity("i913")
         ActivityDetail.patch("i913", rolling_ftp=210, atl_snapshot=38.0)
         ActivityDetail.patch("i913", rolling_ftp=210, atl_snapshot=38.0)
-        from data.db.common import get_sync_session
-
         with get_sync_session() as s:
             row = s.get(ActivityDetail, "i913")
         assert row.rolling_ftp == 210
@@ -167,8 +226,6 @@ class TestActivityWeatherUpsert:
             average_clouds=20.0,
         )
         ActivityWeather.upsert_from_dto(dto)
-        from data.db.common import get_sync_session
-
         with get_sync_session() as s:
             row = s.get(ActivityWeather, "i920")
         assert row is not None
@@ -191,8 +248,6 @@ class TestActivityWeatherUpsert:
                 id="i921", start_date_local=date(2026, 5, 1), type="Run", has_weather=True, average_weather_temp=25.0
             )
         )
-        from data.db.common import get_sync_session
-
         with get_sync_session() as s:
             row = s.get(ActivityWeather, "i921")
         assert row.avg_temp_c == 25.0  # second write wins

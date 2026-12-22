@@ -54,6 +54,20 @@ class TestComputePolarization:
         result = compute_polarization(zt)
         assert result["pattern"] == "pyramidal"
 
+    def test_little_hard_and_moderate_z2_is_pyramidal(self):
+        """86/14/0 is on target for a run in base, so it must not read as gray zone (#534)."""
+        result = compute_polarization([[4000, 4600, 1400, 0, 0]])
+        assert (result["low_pct"], result["mid_pct"], result["high_pct"]) == (86.0, 14.0, 0)
+        assert result["pattern"] == "pyramidal"
+        delta = delta_vs_target(86.0, 14.0, 0, target_distribution("run", phase="base"))
+        assert delta["verdict"] == "on_target"
+
+    def test_pattern_ignores_the_sport_and_verdict_does_not(self):
+        """70/28/2: gray-zone shape, yet inside the limits of a ride in base."""
+        assert compute_polarization([[3000, 4000, 2800, 200, 0]])["pattern"] == "threshold"
+        delta = delta_vs_target(70.0, 28.0, 2.0, target_distribution("ride", phase="base"))
+        assert delta["verdict"] == "on_target"
+
     def test_multiple_activities(self):
         """Aggregates across multiple activities."""
         zt = [
@@ -173,6 +187,14 @@ class TestPolarizationIndex:
         """No hard time → undefined index, returns None."""
         assert polarization_index(95.0, 5.0, 0.0) is None
 
+    def test_hard_above_easy_is_not_valid(self):
+        """Treff et al. exclude Z3 > Z1; without the guard 40/5/55 scores 2.64 (#534)."""
+        assert polarization_index(40.0, 5.0, 55.0) is None
+        assert compute_polarization([[400, 0, 50, 550, 0]])["polarization_index"] is None
+
+    def test_hard_equal_to_easy_is_still_calculated(self):
+        assert polarization_index(45.0, 10.0, 45.0) == 2.31
+
     def test_compute_polarization_exposes_index(self):
         """compute_polarization output carries polarization_index."""
         result = compute_polarization([[2400, 1200, 400, 200, 200]])
@@ -220,10 +242,9 @@ class TestTargetDistribution:
         assert ride["low_pct_target"] < run["low_pct_target"]
 
     def test_ride_polarized_has_no_pi_gate(self):
-        """PI>2 gate is run/swim-only; ride carries more Z2 and can't reach it."""
+        """PI>2 gate is run-only; ride carries more Z2 and can't reach it."""
         assert target_distribution("ride", phase="peak")["pi_target_min"] is None
         assert target_distribution("run", phase="peak")["pi_target_min"] == 2.0
-        assert target_distribution("swim", phase="peak")["pi_target_min"] == 2.0
 
     def test_unknown_sport_falls_back_to_run(self):
         assert target_distribution("kayak", phase="base") == target_distribution("run", phase="base")

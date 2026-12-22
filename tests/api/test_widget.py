@@ -316,9 +316,9 @@ class TestPayload:
         assert strain["week_tss"] == round(card["weekly_load"]) == payload["recap7d"]["tss"]
         assert strain["week_delta"] == round(card["weekly_load_delta"])
 
-    async def test_polarization_window_includes_the_day_28_days_ago(self):
+    async def test_polarization_window_is_28_dates_with_today(self):
         await _seed(_wellness(17, ctl=46.0, atl=57.7))
-        for days_ago, zone_times in ((28, [3600, 0, 0, 0, 0]), (29, [0, 0, 0, 3600, 0])):
+        for days_ago, zone_times in ((27, [3600, 0, 0, 0, 0]), (28, [0, 0, 0, 3600, 0])):
             activity = _activity(f"d{days_ago}", 18, "Run", 3600, 50)
             activity.start_date_local = (NOW.date() - timedelta(days=days_ago)).isoformat()
             await _seed(activity)
