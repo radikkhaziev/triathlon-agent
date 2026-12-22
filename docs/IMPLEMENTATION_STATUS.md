@@ -11,6 +11,41 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Expired user facts are marked daily (#244, 2026-12-22)
+
+Факты с прошедшим `expires_at` получают `deactivated_reason='expired'`. Миграций нет. Промпт не меняется: читатели и раньше скрывали такие факты.
+
+- **`UserFact.expire_lapsed`** — один `UPDATE` на всех пользователей. `deactivated_at = expires_at`, но не раньше `created_at`: факт можно сохранить с уже прошедшей датой.
+- **`scheduler_expire_user_facts_job`** — ежедневно 04:15 Belgrade, без актора, по образцу `deactivate_stale`. Старые строки пометит первый запуск.
+- **`get_fact_metrics`** — новое поле `expired_7d`; `active_total` и `active_by_topic` больше не считают истёкшие факты.
+- **Tests:** `tests/db/test_user_fact.py::TestExpireLapsed`, `tests/bot/test_scheduler_expire_facts.py`, `tests/mcp/test_fact_metrics.py`.
+
+---
+
+## Polarization target as three limits, signal renamed (#498, 2026-12-22)
+
+Цель поляризации больше не читается как распределение с суммой 104%. Миграций нет, вердикты и пороги прежние.
+
+- **`high_pct_target` удалён** из `target` везде: `get_polarization_index`, `/api/polarization`, `GET /widget.json`. Остались easy ~`low_pct_target` (допуск 5 п.п.), Z2 ≤ `mid_pct_max`, hard ≤ `high_pct_max`.
+- **Сигнал** «Overtraining risk…» → «High share of intense work: N% over 2 weeks». Ключ `pattern = too_hard` прежний, ярлык в вебаппе — «High intensity share».
+- **Утренний промпт** больше не перечисляет ключи сигналов, которых нет в ответе. В `tasks/tools.py` виды спорта тула — run и ride, как в сервисе.
+- **Документация:** пример PI по шагам, граничные случаи Treff 2019, расчёт долей времени в зонах — `docs/knowledge/intensity-distribution.md`; расчёт тренда EF — `docs/knowledge/aerobic-efficiency.md`.
+- **Не закрыто:** источник TSS; доля High завышена при 7 зонах; PI считается и при Hard > Easy, хотя по статье он невалиден.
+- **Tests:** `tests/metrics/test_polarization.py`, `tests/bot/test_prompts_zones.py`, `tests/test_widget_service.py`, `tests/api/test_widget.py`.
+
+---
+
+## Owner check in Activity.save_bulk (#521, 2026-12-22)
+
+Активность обновляется только от имени её владельца. Миграций нет, существующие данные не менялись.
+
+- **`Activity.save_bulk`** — `ON CONFLICT DO UPDATE` с условием на `user_id`. Чужая строка пропускается с warning в логе; остальная пачка записывается. Возвращаемое значение прежнее: id новых строк.
+- **`_dispatch_activity_uploaded`** — выходит после `save_bulk`, если активность чужая: погода, детали и акторы не затрагиваются.
+- **Не закрыто:** секрет вебхука один на всё приложение, событие с настоящим `athlete_id` владельца проверка не остановит. См. T19 в `docs/MULTI_TENANT_SECURITY_SPEC.md`.
+- **Tests:** `tests/db/test_activity_save_bulk.py::TestSaveBulkOwnerCheck`, `tests/api/test_webhook_dispatch.py::TestDispatchActivityUploaded`.
+
+---
+
 ## HRV analysis status and Da fix (#497, 2026-12-22)
 
 Бот и страница активности называют причину, по которой нет DFA a1. Миграций нет.
@@ -454,6 +489,7 @@ Post-activity Telegram notification (`tasks/formatter.py:build_post_activity_mes
 - **`format_pace`** — switched truncation → rounding so 290.6 s/km → 4:51 (not 4:50). Affects derived paces in the new card; ramp-test path already feeds an int, so no behavioral change there.
 - **i18n** — `ощущается → feels` / `встречный → headwind` added to `locale/en/.../messages.po`, compiled via `pybabel compile`.
 - **Tests** — `tests/api/test_notifications.py::TestPostActivityEnrichment` (27 cases: distance/elevation, EF/decoupling thresholds, weather, polarization gating, achievements (all four types, sort by window, no cap), zone bars (proportional + full-width padding), legacy signature). `tests/tasks/test_activity_actors.py::TestActivityNotificationTenantGuard` — tenant-mismatch regression. All 83 in the affected suite pass.
+- **HRV status no longer gates the card (#510, 2026-12-22)** — `_actor_send_activity_notification` used to return silently when the FIT analysis of a Run/Ride ended as `no_rr_data` / `too_short` / `low_quality` (a rule from the HRV-only message, before this rewrite). On production that hid the card for about 88% of Run/Ride activities (1661 of 1890 in 90 days, 39 users). The check is removed: these activities get the same card as Swim, without the DFA / Ra / HRVT1 / Da lines, and a ramp test gets the ramp message with a reason taken from the status (`no_rr_data` → no RR intervals, use a chest strap; `low_quality` → noisy RR signal; `too_short` → `too_few_points`). `_actor_update_analityc_tables` now clears thresholds and Ra when a rerun has none, so a failed reprocessing cannot leave old values in the card or trigger a zone auto-update. Not done here: a second notification when data arrives later (#529) and the AI text of `POST_WORKOUT_REPORT_SPEC.md`. Tests: `tests/tasks/test_activity_actors.py::TestActivityNotificationHrvStatus`.
 - **Out of scope** — Plan compliance % surfacing in the card (would need a `paired_event_id` → `ScheduledWorkout` lookup; defer until a use case emerges).
 
 ---

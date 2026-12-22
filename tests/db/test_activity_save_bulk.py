@@ -5,8 +5,10 @@ for detecting newly inserted vs. updated rows.
 """
 
 from datetime import date
+from unittest.mock import patch
 
-from data.db import Activity
+from data.db import Activity, User
+from data.db.common import get_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
 
@@ -123,6 +125,60 @@ class TestSaveBulkXmaxNewIds:
         activities = [_make_activity(id=f"j23{i}") for i in range(3)]
         result = await Activity.save_bulk(1, activities=activities)
         assert set(result) == {"j230", "j231", "j232"}
+
+
+# ---------------------------------------------------------------------------
+# save_bulk — owner check (T19, issue 521)
+# ---------------------------------------------------------------------------
+
+
+async def _add_other_user() -> None:
+    async with get_session() as session:
+        session.add(User(id=2, chat_id="other_user", role="athlete"))
+        await session.commit()
+
+
+async def _get_activity(activity_id: str) -> Activity:
+    async with get_session() as session:
+        return await session.get(Activity, activity_id)
+
+
+class TestSaveBulkOwnerCheck:
+    """An existing row is updated only on behalf of its owner."""
+
+    async def test_foreign_row_is_not_changed(self):
+        await _add_other_user()
+        await Activity.save_bulk(1, activities=[_make_activity(id="j250")])
+        before = await _get_activity("j250")
+
+        foreign = _make_activity(id="j250", dt=date(2026, 3, 16), type="Ride", load=10.0, average_hr=99.0)
+        with patch("data.db.activity.logger") as mock_logger:
+            assert await Activity.save_bulk(2, activities=[foreign]) == []
+
+        after = await _get_activity("j250")
+        columns = [c.key for c in Activity.__table__.columns]
+        assert {c: getattr(after, c) for c in columns} == {c: getattr(before, c) for c in columns}
+        mock_logger.warning.assert_called_once()
+        assert mock_logger.warning.call_args.args[1:] == (2, ["j250"])
+
+    async def test_foreign_row_does_not_block_the_rest_of_the_batch(self):
+        await _add_other_user()
+        await Activity.save_bulk(1, activities=[_make_activity(id="j260")])
+
+        batch = [_make_activity(id="j260", average_hr=99.0), _make_activity(id="j261")]
+        assert await Activity.save_bulk(2, activities=batch) == ["j261"]
+
+        assert (await _get_activity("j260")).average_hr == 145.0
+        assert (await _get_activity("j261")).user_id == 2
+
+    async def test_own_row_is_updated_without_warning(self):
+        await Activity.save_bulk(1, activities=[_make_activity(id="j270")])
+
+        with patch("data.db.activity.logger") as mock_logger:
+            await Activity.save_bulk(1, activities=[_make_activity(id="j270", average_hr=155.0)])
+
+        assert (await _get_activity("j270")).average_hr == 155.0
+        mock_logger.warning.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

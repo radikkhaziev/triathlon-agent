@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 
 from data.db import ApiUsageDaily, User, UserFact
 from data.db.common import get_session
@@ -155,32 +155,28 @@ async def get_fact_metrics() -> dict:
     """Fact-memory stats for the current user. Pair with list_facts to answer
     "what have you learned about me lately?". Returns: active_total,
     active_by_topic, facts_written_7d, undo_tap_rate_7d, cap_evictions_7d,
-    tool_facts_per_100_msgs_30d, cache_hit_rate_chat_7d.
+    expired_7d, tool_facts_per_100_msgs_30d, cache_hit_rate_chat_7d.
     """
     user_id = get_current_user_id()
     now = datetime.now(timezone.utc)
     since_7d = now - timedelta(days=7)
 
     async with get_session() as session:
-        # --- Active totals ---
-        active_total = int(
-            (
-                await session.execute(
-                    select(func.count(UserFact.id)).where(
-                        UserFact.user_id == user_id, UserFact.deactivated_at.is_(None)
-                    )
-                )
-            ).scalar_one()
-        )
+        # --- Active totals (same definition of "active" as UserFact.list_active) ---
         topic_rows = (
             await session.execute(
                 select(UserFact.topic, func.count(UserFact.id))
-                .where(UserFact.user_id == user_id, UserFact.deactivated_at.is_(None))
+                .where(
+                    UserFact.user_id == user_id,
+                    UserFact.deactivated_at.is_(None),
+                    or_(UserFact.expires_at.is_(None), UserFact.expires_at > func.now()),
+                )
                 .group_by(UserFact.topic)
                 .order_by(func.count(UserFact.id).desc())
             )
         ).all()
         active_by_topic = {topic: int(cnt) for topic, cnt in topic_rows}
+        active_total = sum(active_by_topic.values())
 
         # --- 7-day write activity (source='tool' is the only writer in Phase 1,
         #     keeping the filter makes the metric extractor-proof in Phase 2). ---
@@ -223,6 +219,19 @@ async def get_fact_metrics() -> dict:
                     select(func.count(UserFact.id)).where(
                         UserFact.user_id == user_id,
                         UserFact.deactivated_reason.in_(("topic_cap", "hard_cap")),
+                        UserFact.deactivated_at >= since_7d,
+                    )
+                )
+            ).scalar_one()
+        )
+
+        # --- Facts past their expires_at, marked by the daily cron ---
+        expired_7d = int(
+            (
+                await session.execute(
+                    select(func.count(UserFact.id)).where(
+                        UserFact.user_id == user_id,
+                        UserFact.deactivated_reason == "expired",
                         UserFact.deactivated_at >= since_7d,
                     )
                 )
@@ -273,6 +282,7 @@ async def get_fact_metrics() -> dict:
         "facts_written_7d": writes_7d,
         "undo_tap_rate_7d": undo_tap_rate_7d,
         "cap_evictions_7d": cap_evictions_7d,
+        "expired_7d": expired_7d,
         "tool_facts_per_100_msgs_30d": tool_facts_per_100_msgs_30d,
         "cache_hit_rate_chat_7d": cache_hit_rate_chat_7d,
     }

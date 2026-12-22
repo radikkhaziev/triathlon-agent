@@ -129,7 +129,7 @@ class TestPolarizationTrends:
             14: {"mid_pct": 10, "low_pct": 50, "high_pct": 40, "pattern": "too_hard"},
         }
         signals = compute_polarization_trends(windows)
-        assert any("Overtraining risk" in s for s in signals)
+        assert signals == ["High share of intense work: 40% over 2 weeks"]
 
     def test_no_signals_when_optimal(self):
         """All windows polarized, no drift → no signals."""
@@ -192,6 +192,15 @@ class TestTargetDistribution:
         assert t["base"]["model"] == "pyramidal"
         assert t["race"]["model"] == "polarized"
         assert t["race"]["pi_target_min"] == 2.0
+
+    def test_band_has_one_easy_goal_and_two_ceilings(self):
+        """No separate hard «target»: the limits must not read as a distribution (#498)."""
+        t = target_distribution("run", phase="base")
+        assert {k: v for k, v in t.items() if "_pct_" in k} == {
+            "low_pct_target": 84.0,
+            "mid_pct_max": 14.0,
+            "high_pct_max": 10.0,
+        }
 
     def test_phase_base_is_pyramidal(self):
         t = target_distribution("run", phase="base")

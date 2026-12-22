@@ -654,6 +654,35 @@ class TestHrvRowWrites:
 
         assert self._row().da_pct is None
 
+    def test_failed_reprocessing_clears_old_thresholds_and_ra(self):
+        """A failed second run must not leave values that the notification would show (#510)."""
+        with get_sync_session() as session:
+            session.add(
+                ActivityHrv(
+                    activity_id="i1",
+                    activity_type="Run",
+                    processing_status="processed",
+                    hrvt1_hr=150,
+                    hrvt2_hr=165,
+                    threshold_r_squared=0.9,
+                    threshold_confidence="high",
+                    ra_pct=-8.0,
+                )
+            )
+            session.commit()
+
+        _actor_update_analityc_tables(FitProcessingResultDTO(status="low_quality"), _user(), "i1")
+
+        row = self._row()
+        assert row.processing_status == "low_quality"
+        assert (row.hrvt1_hr, row.hrvt2_hr, row.threshold_r_squared, row.threshold_confidence, row.ra_pct) == (
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+
 
 # ---------------------------------------------------------------------------
 # actor_send_user_morning_report
@@ -1337,6 +1366,75 @@ class TestActivityNotificationLinkButton:
         link_btn = keyboard[0][0]
         assert "callback_data" not in link_btn
         assert link_btn["web_app"]["url"].endswith("/activity/i999")
+
+
+_HRV_STATUSES = ["processed", "no_rr_data", "too_short", "low_quality"]
+
+
+class TestActivityNotificationHrvStatus:
+    """The FIT-analysis status does not gate the notification (#510): a Run/Ride
+    without usable RR data gets the card without the HRV blocks, and a ramp test
+    gets the ramp message with the reason.
+    """
+
+    def _run(self, status, *, is_ramp=False):
+        from tasks.actors.activities import _actor_send_activity_notification
+
+        activity = Activity(
+            id="i999", user_id=1, type="Run", start_date_local=str(date.today()), moving_time=2978, is_race=False
+        )
+        hrv = ActivityHrv(activity_id="i999", activity_type="Run", processing_status=status)
+
+        def _session_get(model, _id):
+            return {Activity: activity, ActivityHrv: hrv}.get(model)
+
+        session = MagicMock(
+            get=_session_get, execute=MagicMock(return_value=MagicMock(scalars=MagicMock(return_value=iter([]))))
+        )
+        session_ctx = MagicMock()
+        session_ctx.__enter__ = MagicMock(return_value=session)
+        session_ctx.__exit__ = MagicMock(return_value=False)
+
+        tg_mock = MagicMock()
+        with (
+            patch("tasks.actors.activities.get_sync_session", return_value=session_ctx),
+            patch("tasks.actors.activities._is_ramp_test_activity", return_value=is_ramp),
+            patch("tasks.actors.activities._load_work_segments", return_value=None),
+            patch("tasks.actors.activities.AthleteSettings.get", return_value=None),
+            patch("tasks.actors.activities.actor_update_zones") as update_zones,
+            patch("tasks.actors.activities.TelegramTool", return_value=tg_mock),
+        ):
+            _actor_send_activity_notification(FitProcessingResultDTO(status=status), _user(id=1), "i999")
+
+        tg_mock.send_message.assert_called_once()
+        update_zones.send.assert_not_called()
+        return tg_mock.send_message.call_args.kwargs
+
+    @pytest.mark.parametrize("status", _HRV_STATUSES)
+    def test_notification_is_sent_for_every_status(self, status):
+        sent = self._run(status)
+
+        assert "49m" in sent["text"]
+        for hrv_block in ("DFA a1", "Ra:", "HRVT1", "Da:"):
+            assert hrv_block not in sent["text"]
+        keyboard = sent["reply_markup"]["inline_keyboard"]
+        assert keyboard[0][0]["callback_data"].startswith("rpe:i999:")
+        assert keyboard[-1][0]["web_app"]["url"].endswith("/activity/i999")
+
+    @pytest.mark.parametrize(
+        "status, reason",
+        [
+            ("no_rr_data", "в записи нет RR-интервалов"),
+            ("low_quality", "RR-сигнал слишком шумный"),
+            ("too_short", "(0 < 20)"),  # diagnose_hrv_thresholds: too_few_points
+        ],
+    )
+    def test_ramp_test_without_rr_data_gets_the_reason(self, status, reason):
+        sent = self._run(status, is_ramp=True)
+
+        assert "Ramp Test" in sent["text"]
+        assert reason in sent["text"]
+        assert sent["reply_markup"] is None
 
 
 class TestGenerateAndSaveWeeklyReport:

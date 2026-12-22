@@ -12,10 +12,10 @@ EF = Normalized Power (NP) / Average HR
 
 - **Rising EF** = progress (more watts at the same HR).
 - Example: EF 1.52 → 1.61 over 8 weeks = growing aerobic base.
-- **Comparison filter:** only steady-state Z2 sessions (exclude intervals, exclude races), minimum 30 min.
+- **Comparison filter:** see [How the project calculates the EF trend](#how-the-project-calculates-the-ef-trend).
 - Alternative framing: *HR at fixed power* (e.g. average HR at 150 W) — easier to interpret, same information.
 
-EF is computed upstream by Intervals.icu as `icu_efficiency_factor` — no need to recompute the math, only to filter which activities are comparable.
+EF is computed upstream by Intervals.icu as `icu_efficiency_factor`. If it is absent, the project uses the speed fallback described [below](#where-ef-comes-from).
 
 ---
 
@@ -27,8 +27,49 @@ EF = Speed (m/s) / Average HR
 
 - **Rising EF** = progress (faster at the same HR).
 - Alternative framing: *HR at fixed pace* (e.g. average HR at 6:00/km).
-- **Comparison filter:** only Z2 easy runs, minimum 20 min, exclude intervals and hill repeats.
+- **Comparison filter:** see [How the project calculates the EF trend](#how-the-project-calculates-the-ef-trend).
 - Also informative: aerobic decoupling (Pa:Hr drift) — see [decoupling.md](decoupling.md). Decoupling < 5% on a Z2 run means the underlying aerobic base is sound at that intensity.
+
+---
+
+## How the project calculates the EF trend
+
+Code: `mcp_server/tools/progress.py:compute_efficiency_trend`, `data/db/activity.py:ActivityDetail.save`.
+
+### Where EF comes from
+
+1. `icu_efficiency_factor` from Intervals.icu, stored as is. Pauses are handled by Intervals.icu; the project does not exclude them itself.
+2. If Intervals.icu gives no value, `ActivityDetail.save` calculates `speed × 60 / average HR`, in metres per minute per beat. Speed is GAP (grade-adjusted pace) if present, otherwise pace.
+3. If the stored value is still empty, the trend calculates the same ratio from pace, **without** GAP.
+
+The response labels the run unit `(m/s)/bpm`, but the fallback is in m/min per beat, 60 times larger. Compare the direction of the trend, not the absolute number.
+
+The fallback is not limited to runs. A ride without power and without `icu_efficiency_factor` gets a speed-based value (about 3.6 at 30 km/h and 140 bpm). It is averaged with power-based values of about 1.5 and labelled `W/bpm`. If rides with and without power are mixed, the direction of the bike trend is not reliable either.
+
+### Weekly aggregation
+
+- The weekly value is a **simple mean** over the sessions of an ISO week. A 30-minute run weighs as much as a 2-hour run.
+- The trend is the change from the **first** week with data to the **last** one. More than +1% is `rising`, less than −1% is `falling`. One unusual first or last week can change the result.
+
+### Which sessions are included
+
+| | Default | `strict_filter=True` |
+|---|---|---|
+| Races | excluded | excluded |
+| Minimum duration | bike 30 min, run 20 min | bike 60 min, run 45 min |
+| Average HR in Z2 | not checked | bike 68–83% LTHR, run 72–89% LTHR |
+| Variability index | not checked | ≤ 1.10 (skipped if absent) |
+| Time in HR zones 1 + 2 | not checked | ≥ 70% (skipped if absent) |
+| Decoupling value | not required | required |
+
+The Z2 bounds are constants in the code (`_Z2_BIKE`, `_Z2_RUN`), not the athlete's own zones. If LTHR is not set for a sport, `strict_filter` returns no sessions for it. By default interval sessions **are** included, so a week of intervals and a week of easy runs are not directly comparable.
+
+### Limits of comparability
+
+- **Terrain.** Only the GAP fallback corrects for hills. For values from Intervals.icu the project does not know whether grade was used. Compare similar routes.
+- **Intensity.** EF depends on intensity. Use `strict_filter` to compare aerobic sessions only.
+- **Walking and trail.** Walking is not separated. It lowers speed more than HR, so EF drops without a loss of fitness.
+- **Heat, fatigue and HR sensor errors** change HR at the same speed. No filter corrects for them.
 
 ---
 
@@ -100,9 +141,10 @@ Spread of splits inside a main set. The tighter the splits, the better the pacin
 
 ## Comparability filters (for trend analysis)
 
+General methodology. What the code applies is in [Which sessions are included](#which-sessions-are-included).
 For a trend in EF or SWOLF to be meaningful, compare only sessions that are actually comparable:
 
 1. **Minimum duration:** bike ≥ 30 min, run ≥ 20 min, swim ≥ 15 min.
-2. **Steady-state Z2 only:** average HR inside the Z2 band from LTHR. The live system uses the athlete's own zones synced from Intervals.icu (`athlete_settings.hr_zones`); bike 68–83% / run 72–82% are fallback defaults only (see `docs/BUSINESS_RULES.md`).
+2. **Steady-state Z2 only:** average HR inside the Z2 band from LTHR. The code uses fixed bounds: bike 68–83%, run 72–89% of LTHR, only with `strict_filter`.
 3. **Exclude:** interval sessions, races, brick sessions.
 4. Optional stricter filter: `variability_index < 1.05` to exclude interval sessions, `decoupling < 10 %` to exclude sessions with severe cardiac drift.

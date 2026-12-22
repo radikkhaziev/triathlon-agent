@@ -87,7 +87,11 @@ class Activity(Base):
         *,
         session: Session,
     ) -> list[str]:
-        """Upsert completed activities from Intervals.icu. Returns IDs of newly created rows."""
+        """Upsert completed activities from Intervals.icu. Returns IDs of newly created rows.
+
+        A row that belongs to another user is skipped with a warning (T19 in
+        ``docs/MULTI_TENANT_SECURITY_SPEC.md``).
+        """
         user_id = user if isinstance(user, int) else user.id
         if not activities:
             return []
@@ -115,7 +119,12 @@ class Activity(Base):
         ]
 
         incoming_ids = [v["id"] for v in values]
-        existing_ids = set(row[0] for row in session.execute(select(cls.id).where(cls.id.in_(incoming_ids))))
+        owners = {
+            row.id: row.user_id for row in session.execute(select(cls.id, cls.user_id).where(cls.id.in_(incoming_ids)))
+        }
+        foreign_ids = [aid for aid, owner_id in owners.items() if owner_id != user_id]
+        if foreign_ids:
+            logger.warning("Activity.save_bulk: user_id=%d does not own activities %s, skipped", user_id, foreign_ids)
 
         stmt = insert(cls).values(values)
         # is_race / sub_type: locally tagged races (via bot tag_race) must survive re-sync.
@@ -147,10 +156,11 @@ class Activity(Base):
                 "paired_event_id": func.coalesce(stmt.excluded.paired_event_id, cls.paired_event_id),
                 "last_synced_at": stmt.excluded.last_synced_at,
             },
+            where=cls.user_id == stmt.excluded.user_id,
         )
         session.execute(stmt)
         session.commit()
-        return [aid for aid in incoming_ids if aid not in existing_ids]
+        return [aid for aid in incoming_ids if aid not in owners]
 
     @classmethod
     @with_sync_session

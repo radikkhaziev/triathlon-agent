@@ -1156,21 +1156,22 @@ def compute_polarization_trends(windows: dict[int, dict]) -> list[str]:
 
     # Too hard (14d)
     if w14 and w14["pattern"] == "too_hard":
-        signals.append("Overtraining risk — too much high intensity over 2 weeks")
+        signals.append(f"High share of intense work: {w14['high_pct']}% over 2 weeks")
 
     return signals
 
 
 # Sport- and phase-calibrated target intensity distribution.
-# Band = (low_target, mid_max, high_target, high_max) in % of time.
+# Band = (low_target, mid_max, high_max) in % of time: an easy goal and two ceilings.
+# These are independent limits, not a distribution, so they do not add up to 100.
 # base/build → pyramidal (more easy, Z3 < Z2); peak/race → polarized (Z3 > Z2, PI > 2).
 # Cycling naturally carries more Z2, so its easy target is lower / Z2 ceiling higher.
 # Sources: Esteve-Lanao 2007, Stöggl & Sperlich 2015, Sperlich 2023 — see
 # docs/knowledge/intensity-distribution.md.
-_TID_BANDS: dict[str, dict[str, tuple[float, float, float, float]]] = {
-    "run": {"pyramidal": (84.0, 14.0, 6.0, 10.0), "polarized": (80.0, 8.0, 12.0, 15.0)},
-    "swim": {"pyramidal": (84.0, 14.0, 6.0, 10.0), "polarized": (80.0, 8.0, 12.0, 15.0)},
-    "ride": {"pyramidal": (72.0, 32.0, 6.0, 10.0), "polarized": (66.0, 24.0, 10.0, 15.0)},
+_TID_BANDS: dict[str, dict[str, tuple[float, float, float]]] = {
+    "run": {"pyramidal": (84.0, 14.0, 10.0), "polarized": (80.0, 8.0, 15.0)},
+    "swim": {"pyramidal": (84.0, 14.0, 10.0), "polarized": (80.0, 8.0, 15.0)},
+    "ride": {"pyramidal": (72.0, 32.0, 10.0), "polarized": (66.0, 24.0, 15.0)},
 }
 _PHASE_MODEL = {
     "base": "pyramidal",
@@ -1186,13 +1187,12 @@ _PI_TARGET_SPORTS = {"run", "swim"}
 
 
 def _tid_band(sport_key: str, model: str) -> dict:
-    low_t, mid_max, high_t, high_max = _TID_BANDS[sport_key][model]
+    low_t, mid_max, high_max = _TID_BANDS[sport_key][model]
     pi_target = _PI_POLARIZED_THRESHOLD if (model == "polarized" and sport_key in _PI_TARGET_SPORTS) else None
     return {
         "model": model,
         "low_pct_target": low_t,
         "mid_pct_max": mid_max,
-        "high_pct_target": high_t,
         "high_pct_max": high_max,
         "pi_target_min": pi_target,
     }
@@ -1240,7 +1240,7 @@ def delta_vs_target(low_pct: float, mid_pct: float, high_pct: float, band: dict)
     mid_over = round(mid_pct - band["mid_pct_max"], 1)
     high_over = round(high_pct - band["high_pct_max"], 1)
     # Append in severity order so issues[0] (the headline verdict) surfaces the most
-    # dangerous problem: overtraining risk first, then aerobic-base deficit, then gray zone.
+    # dangerous problem: too much intense work first, then aerobic-base deficit, then gray zone.
     issues: list[str] = []
     if high_over > 0:
         issues.append("too_much_hard")
