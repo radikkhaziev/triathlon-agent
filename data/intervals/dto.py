@@ -95,6 +95,7 @@ class SportSettingsDTO(BaseModel):
     power_zone_names: list[str] | None = None
     pace_zones: list[float] | None = None
     pace_zone_names: list[str] | None = None
+    load_order: str | None = None  # e.g. POWER_HR_PACE
     mmp_model: MmpModelDTO | None = None
 
 
@@ -171,6 +172,12 @@ class ActivityDTO(BaseModel):
     start_date_local: date
     type: str | None = None  # Normalized: Ride | Run | Swim | Other
     icu_training_load: float | None = None
+    # Loads by source; `icu_training_load` is one of them unless edited by hand.
+    power_load: int | None = None
+    hr_load: int | None = None
+    pace_load: int | None = None
+    hr_load_type: str | None = None  # AVG_HR | HR_ZONES | HRSS
+    pace_load_type: str | None = None  # SWIM | RUN
     moving_time: int | None = None  # seconds
     average_hr: float | None = Field(None, alias="average_heartrate")  # API field: average_heartrate
     is_race: bool = Field(False, alias="race")

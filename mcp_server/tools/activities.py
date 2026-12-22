@@ -4,8 +4,8 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from data.db import Activity, ActivityHrv, get_session
-from data.utils import hrv_analysis_status
+from data.db import Activity, ActivityHrv, AthleteSettings, get_session
+from data.utils import hrv_analysis_status, training_load_source
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 
@@ -17,6 +17,7 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
     `hrv_status` says why DFA a1 is missing: no_rr_data (no RR intervals in the recording; needs a chest strap
     with HRV recording on), low_quality, too_short (too little RR data), no_fit_file, activity_too_short (< 15 min),
     unsupported_type (not Ride/Run), not_processed (no result stored).
+    `training_load_source` is what the TSS is based on: power, hr, pace or unknown (edited by hand or no data).
     """
     end = date.fromisoformat(target_date) if target_date else date.today()
     start = end - timedelta(days=days_back)
@@ -49,6 +50,8 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
     if not rows:
         return {"count": 0, "from": str(start), "to": str(end), "activities": []}
 
+    load_orders = {s.sport: s.load_order for s in await AthleteSettings.get_all(user_id)}
+
     activities = []
     for r in rows:
         duration = None
@@ -61,6 +64,7 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
             "date": r.start_date_local,
             "type": r.type,
             "training_load": r.icu_training_load,
+            "training_load_source": training_load_source(r, load_orders.get(r.type)),
             "duration": duration,
             "duration_secs": r.moving_time,
             "is_race": bool(r.is_race),

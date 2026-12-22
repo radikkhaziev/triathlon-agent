@@ -200,6 +200,27 @@ def hrv_analysis_status(activity: Activity, hrv: ActivityHrv | None) -> str:
     return "not_processed"
 
 
+_LOAD_FIELDS = {"POWER": "power", "HR": "hr", "PACE": "pace"}
+_DEFAULT_LOAD_ORDER = "POWER_HR_PACE"  # the Intervals.icu default
+
+
+def training_load_source(activity: Activity, load_order: str | None) -> str | None:
+    """What the TSS is based on: power, hr or pace. None without a TSS, "unknown" if no load equals it.
+
+    Intervals.icu does not name the source, so it is the load equal to the TSS. ``load_order``
+    (``AthleteSettings.load_order`` of the sport) decides between equal loads. A TSS edited by hand
+    and a row without the load fields are "unknown".
+    """
+    if not activity.icu_training_load:
+        return None
+    tss = round(activity.icu_training_load)
+    for key in (load_order or _DEFAULT_LOAD_ORDER).split("_"):
+        source = _LOAD_FIELDS.get(key)
+        if source and getattr(activity, f"{source}_load") == tss:
+            return source
+    return "unknown"
+
+
 def serialize_activity_hrv(hrv: ActivityHrv) -> dict:
     """Convert ActivityHrv to a plain dict for JSON response."""
     return {

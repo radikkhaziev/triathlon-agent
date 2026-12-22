@@ -7,6 +7,7 @@ import httpx
 import pytest
 from dramatiq import Retry
 
+from data.db import Activity
 from data.intervals.client import (
     BASE_URL,
     MAX_RETRIES,
@@ -238,6 +239,11 @@ async def test_disconnect_app_sends_delete_with_the_athletes_token():
 def test_activity_list_asks_for_the_device():
     spec = IntervalsSyncClient(athlete_id="i1", access_token="k")._spec_get_activities()
     assert "device_name" in spec.kwargs["params"]["fields"].split(",")
+
+
+def test_activity_list_asks_for_the_load_source_fields():
+    spec = IntervalsSyncClient(athlete_id="i1", access_token="k")._spec_get_activities()
+    assert set(Activity.LOAD_SOURCE_FIELDS) <= set(spec.kwargs["params"]["fields"].split(","))
 
 
 def test_activity_without_a_start_date_does_not_fail_the_list():

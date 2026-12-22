@@ -6,9 +6,25 @@ from sqlalchemy import exists, select
 
 from api.deps import get_data_user_id, require_viewer
 from config import settings
-from data.db import Activity, ActivityDetail, ActivityHrv, ActivityWeather, Race, ScheduledWorkout, User, get_session
+from data.db import (
+    Activity,
+    ActivityDetail,
+    ActivityHrv,
+    ActivityWeather,
+    AthleteSettings,
+    Race,
+    ScheduledWorkout,
+    User,
+    get_session,
+)
 from data.polarization_service import get_polarization_multi_window
-from data.utils import format_duration, hrv_analysis_status, serialize_activity_details, serialize_activity_hrv
+from data.utils import (
+    format_duration,
+    hrv_analysis_status,
+    serialize_activity_details,
+    serialize_activity_hrv,
+    training_load_source,
+)
 from mcp_server.tools.progress import compute_activity_comparison, compute_efficiency_trend
 from tasks.dto import local_today
 
@@ -126,6 +142,8 @@ async def activity_details(
         # stay attached; the function opens its own read sessions for the pool.
         comparison = await compute_activity_comparison(uid, activity, detail)
 
+    sport_settings = await AthleteSettings.get(uid, activity.type) if activity.type else None
+
     return {
         "activity_id": activity.id,
         "type": activity.type,
@@ -133,6 +151,8 @@ async def activity_details(
         "moving_time": activity.moving_time,
         "duration": format_duration(activity.moving_time),
         "icu_training_load": round(activity.icu_training_load, 1) if activity.icu_training_load is not None else None,
+        # What the TSS is based on: power | hr | pace | unknown, NULL without a TSS.
+        "training_load_source": training_load_source(activity, sport_settings.load_order if sport_settings else None),
         "average_hr": round(activity.average_hr) if activity.average_hr is not None else None,
         "rpe": activity.rpe,
         "source": activity.source,

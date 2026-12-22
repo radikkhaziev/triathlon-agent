@@ -11,6 +11,21 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## TSS source of each activity (#532, 2026-12-22)
+
+У каждой активности с TSS видно, на чём он основан: мощность, пульс или темп. Источник показывают `get_activities`, `get_activity_details`, сообщение после тренировки (`| TSS 41 (мощность)`) и страница `/activity/:id`.
+
+- **Данные** (миграция `e2f3a4b5c6d7`) — `activities.power_load` / `hr_load` / `pace_load` / `hr_load_type` / `pace_load_type` и `athlete_settings.load_order`. Колонки в `activities`, а не в `activity_details`: `ACTIVITY_UPDATED` и `ACTIVITY_ANALYZED` пишут только `activities`, поэтому после пересчёта TSS источник обновляется вместе с ним.
+- **Правило** — `data/utils.py:training_load_source`. Intervals.icu источник не называет, поэтому это нагрузка, равная TSS; при равенстве нескольких решает `load_order` вида спорта, без него — `POWER_HR_PACE`. TSS, исправленный вручную, и активность без этих полей — `unknown` («источник неизвестен»).
+- **Запись** — `Activity.save_bulk` меняет пять полей только вместе. Запись без единой нагрузки (заглушка) сохранённый набор не трогает.
+- **Списочный endpoint** отдаёт эти поля, если назвать их в `fields=` (проверено 2026-12-22).
+- **Старые активности** — `scripts/backfill_training_load_source.py`: один запрос на год истории атлета, повторный запуск безопасен. До запуска у них «источник неизвестен».
+- **Webapp** — `training_load_source` в `GET /api/activity/{id}/details`. С планом источник стоит под фактом в строке «Нагрузка», без плана — в строке под ESS. Подсказки `tss` и `ess` больше не говорят, что TSS считается только по мощности или темпу.
+- **Не показывают источник** (решение владельца): недельный и вечерний отчёты, сообщение о гонке, календарь и список недели в webapp.
+- **Tests:** `tests/data/test_training_load_source.py`, `tests/mcp/test_training_load_source.py`, `tests/db/test_activity_save_bulk.py::TestLoadSourceFields`, `tests/api/test_activity_details_serialization.py`, `tests/scripts/test_backfill_training_load_source.py`.
+
+---
+
 ## Sentry gets no stackframe local vars and no actor arguments (#520, #538, 2026-12-22)
 
 При ошибке в чате в Sentry уходили локальные переменные стека, а в них текст промпта: факты памяти, профиль, тренировки. Теперь `init_sentry` передаёт `include_local_variables=False` для API, воркеров и бота.
