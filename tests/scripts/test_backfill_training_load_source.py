@@ -13,8 +13,8 @@ from data.intervals.dto import ActivityDTO
 from scripts import backfill_training_load_source as script
 
 
-def _dto(activity_id: str, **loads) -> ActivityDTO:
-    return ActivityDTO(id=activity_id, start_date_local=date(2026, 1, 1), icu_training_load=99, **loads)
+def _dto(activity_id: str, tss: float | None = 41, **loads) -> ActivityDTO:
+    return ActivityDTO(id=activity_id, start_date_local=date(2026, 1, 1), icu_training_load=tss, **loads)
 
 
 @pytest.fixture
@@ -55,17 +55,17 @@ async def _loads() -> dict[str, tuple]:
     return {aid: (a.power_load, a.hr_load, a.icu_training_load) for aid, a in found.items() if a}
 
 
-async def test_updates_only_own_stored_rows_without_loads(run):
+async def test_updates_only_own_stored_rows(run):
     answer = [
         _dto("a1", power_load=41),
-        _dto("a2"),
-        _dto("a3", hr_load=8),
+        _dto("a2", tss=99),  # a stub: no loads
+        _dto("a3", tss=8, hr_load=8),
         _dto("b1", hr_load=1),
         _dto("new", hr_load=1),
     ]
     await run(user_1=lambda **_: answer)
 
-    assert await _loads() == {"a1": (41, None, 41), "a2": (None, None, 41), "a3": (None, 7, 41), "b1": (None, None, 41)}
+    assert await _loads() == {"a1": (41, None, 41), "a2": (None, None, 41), "a3": (None, 8, 8), "b1": (None, None, 41)}
 
 
 async def test_requests_cover_the_period_without_gaps(run):
@@ -97,8 +97,20 @@ async def test_one_user(run):
     clients[2].get_activities.assert_called_once()
 
 
-async def test_reports_rows_with_another_tss(run, capsys):
-    same = _dto("a2", power_load=41).model_copy(update={"icu_training_load": 41.0})
-    await run(user_1=lambda **_: [_dto("a1", power_load=99), same])
+async def test_missing_tss_does_not_replace_the_stored_one(run):
+    await run(user_1=lambda **_: [_dto("a1", tss=None, hr_load=40)])
 
-    assert "user 1: 2024-05-01..2026-01-01, updated 2, other TSS 1" in capsys.readouterr().out
+    assert (await _loads())["a1"] == (None, 40, 41)
+
+
+async def test_second_run_changes_nothing(run, capsys):
+    def answer(oldest, newest):
+        return [_dto("a1", tss=50, power_load=50), _dto("a2", power_load=41)] if newest == date(2026, 1, 1) else []
+
+    await run(user_id=1, user_1=answer)
+    await run(user_id=1, user_1=answer)
+
+    assert capsys.readouterr().out.splitlines() == [
+        "user 1: 2024-05-01..2026-01-01, updated 2, new TSS 1 (sum +9)",
+        "user 1: 2024-05-01..2026-01-01, updated 0, new TSS 0 (sum +0)",
+    ]
