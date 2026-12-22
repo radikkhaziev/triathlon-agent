@@ -13,7 +13,7 @@
 | MCP tools | `mcp_server/tools/user_facts.py` (`save_fact` / `list_facts` / `deactivate_fact` / `reactivate_fact` / `get_fact_metrics`) |
 | Static prompt + render | `bot/prompts.py:get_static_system_prompt`, `render_athlete_block`, `_facts_block` |
 | Two-segment cache | `bot/agent.py:_run_tool_use_loop` (system: list[dict] с двумя `cache_control`) |
-| Undo registry | `bot/main.py:_UNDOABLE_TOOLS`, `_extract_pending_undoable`, `fact_undo` callback |
+| Undo registry | `bot/main.py:_UNDOABLE_TOOLS`, `_extract_turn_undoables`, `_undo_row`, `_stash_undo`, `fact_undo` callback |
 | Tool filter inclusion | `bot/tool_filter.py` (tracking group, ALWAYS_INCLUDE) |
 
 **Related:**
@@ -141,10 +141,17 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 1. Tool коммитит сразу в tool-use-loop. `save_fact` пишет `source='tool'`, `deactivate_fact` ставит `deactivated_at=now()`.
 2. `handle_chat_message` зовёт `agent.chat(..., tool_calls_filter={"save_fact", "deactivate_fact"})` и получает `ChatResult.tool_calls`.
-3. Если среди tool_calls есть любой из них — handler читает `fact_id` из `tool_call.result`, кладёт в `context.user_data` и **добавляет к ответному сообщению** inline-кнопку:
+3. `_extract_turn_undoables` собирает **все** мутации хода в порядке вызова (`fact_id` из `tool_call.result`). Упавшие вызовы и `deactivated: false` пропускаются: откатывать нечего. Список уходит в `context.user_data`, а к ответному сообщению **добавляется одна** inline-кнопка:
    - `save_fact` → «🗑 Забудь это» (undo = `deactivate_fact`)
    - `deactivate_fact` → «↩️ Вернуть» (undo = `reactivate_fact`)
-4. Callback `fact_undo`: pop stash из `user_data` + прямой `MCPClient.call_tool(undo_tool, undo_args)` без повторной Claude-инференции.
+   - несколько мутаций → «↩️ Отменить всё (N)»
+4. Callback `fact_undo`: pop stash из `user_data` + прямой `MCPClient.call_tool(undo_tool, undo_args)` на каждую мутацию, **с последней к первой**, без повторной Claude-инференции. Сбой одного вызова не прерывает остальные; пользователь видит «Отменено X из N».
+
+**Почему одна кнопка на ход, а не по кнопке на факт (#242).** Главный случай нескольких мутаций — замена факта (`deactivate_fact` + `save_fact`): правильная отмена убирает новый факт и возвращает старый вместе. Обратный порядок нужен для «save X → deactivate X»: X должен остаться неактивным.
+
+**Известные ограничения:**
+- Один факт из нескольких кнопкой не отменить — только текстом («забудь про семью»).
+- Факты, вытесненные по cap (`evicted_ids`), откат не возвращает: `reactivate` не проверяет cap.
 
 **Симметричная защита для `deactivate_fact`:** если Claude галлюцинирует и деактивирует валидный факт, пользователь узнает об этом дни спустя. Асимметрия (save защищён, deactivate нет) создаёт silent data-loss. Один registry покрывает оба случая.
 

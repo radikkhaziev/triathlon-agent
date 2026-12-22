@@ -16,7 +16,16 @@ import sentry_sdk
 from sqlalchemy import select as sa_select
 from sqlalchemy import text
 from sqlalchemy import update as sa_update
-from telegram import Chat, ChatMember, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Update, WebAppInfo
+from telegram import (
+    Chat,
+    ChatMember,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LabeledPrice,
+    Message,
+    Update,
+    WebAppInfo,
+)
 from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -666,7 +675,7 @@ async def handle_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         pending_race = _extract_pending_preview(result.tool_calls, _RACE_TOOLS)
         context.user_data["pending_race"] = pending_race
 
-        undoable = _extract_pending_undoable(result.tool_calls)
+        undoables = _extract_turn_undoables(result.tool_calls)
 
         # Next-message TTL: clear the previous undo button before sending the
         # new response so stale buttons don't linger across turns.
@@ -676,9 +685,9 @@ async def handle_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         if pending_race is not None:
             rows.append([InlineKeyboardButton("✅ Отправить в Intervals", callback_data="race_push")])
             rows.append([InlineKeyboardButton("❌ Отмена", callback_data="race_cancel")])
-        if undoable is not None:
-            payload, cfg = undoable
-            rows.append([_undo_button(cfg.button_text)])
+        undo_row = _undo_row(undoables)
+        if undo_row is not None:
+            rows.append(undo_row)
         reply_markup = InlineKeyboardMarkup(rows) if rows else None
 
         try:
@@ -689,20 +698,7 @@ async def handle_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             logger.warning("HTML render failed, falling back to plain text", exc_info=True)
             sent = await update.message.reply_text(result.text, reply_markup=reply_markup)
 
-        if undoable is not None:
-            payload, _cfg = undoable
-            context.user_data[_LAST_UNDOABLE_KEY] = payload
-            context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
-            if context.job_queue is not None:
-                context.job_queue.run_once(
-                    _expire_undo_button,
-                    when=_UNDO_EXPIRE_SECONDS,
-                    data={
-                        "chat_id": sent.chat_id,
-                        "message_id": sent.message_id,
-                        "tg_user_id": update.effective_user.id,
-                    },
-                )
+        _stash_undo(context, sent, update.effective_user.id, undoables)
 
         if should_show_nudge(user, result.nudge_boundary, result.request_count):
             # Nudge send is best-effort — never let it surface an outer error
@@ -767,16 +763,16 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
         pending_race = _extract_pending_preview(result.tool_calls, _RACE_TOOLS)
         context.user_data["pending_race"] = pending_race
 
-        undoable = _extract_pending_undoable(result.tool_calls)
+        undoables = _extract_turn_undoables(result.tool_calls)
         await _clear_prior_undo_button(context, update.effective_chat.id)
 
         rows: list[list[InlineKeyboardButton]] = []
         if pending_race is not None:
             rows.append([InlineKeyboardButton("✅ Отправить в Intervals", callback_data="race_push")])
             rows.append([InlineKeyboardButton("❌ Отмена", callback_data="race_cancel")])
-        if undoable is not None:
-            _payload, cfg = undoable
-            rows.append([_undo_button(cfg.button_text)])
+        undo_row = _undo_row(undoables)
+        if undo_row is not None:
+            rows.append(undo_row)
         reply_markup = InlineKeyboardMarkup(rows) if rows else None
 
         try:
@@ -787,20 +783,7 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
             logger.warning("HTML render failed, falling back to plain text", exc_info=True)
             sent = await update.message.reply_text(result.text, reply_markup=reply_markup)
 
-        if undoable is not None:
-            payload, _cfg = undoable
-            context.user_data[_LAST_UNDOABLE_KEY] = payload
-            context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
-            if context.job_queue is not None:
-                context.job_queue.run_once(
-                    _expire_undo_button,
-                    when=_UNDO_EXPIRE_SECONDS,
-                    data={
-                        "chat_id": sent.chat_id,
-                        "message_id": sent.message_id,
-                        "tg_user_id": update.effective_user.id,
-                    },
-                )
+        _stash_undo(context, sent, update.effective_user.id, undoables)
 
         if should_show_nudge(user, result.nudge_boundary, result.request_count):
             nudge_text = get_nudge_text()
@@ -885,9 +868,8 @@ _RACE_TOOLS = {"suggest_race"}
 class UndoableTool(NamedTuple):
     """Config for a tool whose mutation can be reversed by a single tap."""
 
-    # (input, result) → fact_id for the undo. ``save_fact`` reads ``result``;
-    # ``deactivate_fact`` reads ``input`` (id is in the args the model passed).
-    extract_id: Callable[[dict, dict | None], int | None]
+    # result → fact_id for the undo, None when the tool changed nothing.
+    extract_id: Callable[[dict], int | None]
     undo_tool: str  # MCP tool to call on tap
     undo_args: Callable[[int], dict]
     button_text: str  # Telegram button label
@@ -895,13 +877,15 @@ class UndoableTool(NamedTuple):
 
 _UNDOABLE_TOOLS: dict[str, UndoableTool] = {
     "save_fact": UndoableTool(
-        extract_id=lambda inp, res: (res or {}).get("fact_id"),
+        extract_id=lambda res: res.get("fact_id"),
         undo_tool="deactivate_fact",
         undo_args=lambda fid: {"fact_id": fid, "reason": "user_request"},
         button_text="🗑 Забудь это",
     ),
     "deactivate_fact": UndoableTool(
-        extract_id=lambda inp, res: inp.get("fact_id"),
+        # ``deactivated: False`` = the fact was inactive before this turn, so
+        # an undo would revive a fact the turn never touched.
+        extract_id=lambda res: res.get("fact_id") if res.get("deactivated") is True else None,
         undo_tool="reactivate_fact",
         undo_args=lambda fid: {"fact_id": fid},
         button_text="↩️ Вернуть",
@@ -911,7 +895,8 @@ _UNDOABLE_TOOLS: dict[str, UndoableTool] = {
 _UNDOABLE_TOOL_NAMES: set[str] = set(_UNDOABLE_TOOLS.keys())
 
 # Stash keys for the inline-undo state machine on context.user_data.
-# - ``last_undoable``    : ``{"fact_id": int, "tool": str}`` — payload for the callback
+# - ``last_undoable``    : ``[{"fact_id": int, "tool": str}, ...]`` — all mutations
+#                          of the turn in call order, payload for the callback
 # - ``last_undo_msg_id`` : int — message id hosting the button, so the NEXT chat
 #                                message can clear the markup before sending.
 _LAST_UNDOABLE_KEY = "last_undoable"
@@ -920,22 +905,21 @@ _UNDO_EXPIRE_SECONDS = 600  # 10 min fallback if user never sends another messag
 _UNDO_CALLBACK_DATA = "fact_undo"
 
 
-def _extract_pending_undoable(tool_calls: list[dict]) -> tuple[dict, UndoableTool] | None:
-    """Find the most recent undoable mutation in the turn's tool calls.
+def _extract_turn_undoables(tool_calls: list[dict]) -> list[dict]:
+    """Collect every undoable mutation of the turn, in call order.
 
-    Scans reverse so if Claude saved twice in one turn we point at the second
-    save (only its undo button is coherent with the committed state). Returns
-    ``({"fact_id": int, "tool": str}, cfg)`` or None.
+    Returns ``[{"fact_id": int, "tool": str}, ...]``. Calls that failed or
+    changed nothing are skipped: there is nothing to reverse.
     """
-    for call in reversed(tool_calls):
-        name = call.get("name")
-        cfg = _UNDOABLE_TOOLS.get(name) if isinstance(name, str) else None
+    undoables: list[dict] = []
+    for call in tool_calls:
+        cfg = _UNDOABLE_TOOLS.get(call.get("name"))
         if cfg is None:
             continue
-        fact_id = cfg.extract_id(call.get("input") or {}, call.get("result"))
+        fact_id = cfg.extract_id(call.get("result") or {})
         if isinstance(fact_id, int):
-            return {"fact_id": fact_id, "tool": name}, cfg
-    return None
+            undoables.append({"fact_id": fact_id, "tool": call["name"]})
+    return undoables
 
 
 async def _clear_prior_undo_button(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
@@ -986,12 +970,36 @@ async def _expire_undo_button(context: ContextTypes.DEFAULT_TYPE) -> None:
         pass
 
 
-def _undo_button(button_text: str) -> InlineKeyboardButton:
-    # ``button_text`` is the Russian source string from ``_UNDOABLE_TOOLS``
-    # (module-level dict, evaluated at import time before any language is
-    # set). Translate at render time so EN-locale users see the localized
-    # label. The msgids must be mirrored verbatim in ``locale/*/messages.po``.
-    return InlineKeyboardButton(_(button_text), callback_data=_UNDO_CALLBACK_DATA)
+def _undo_row(undoables: list[dict]) -> list[InlineKeyboardButton] | None:
+    """Keyboard row with the undo button of the turn, None if nothing to undo.
+
+    One button per turn: it reverses all mutations at once, so a replaced fact
+    (deactivate + save) comes back with a single tap.
+    """
+    if not undoables:
+        return None
+    if len(undoables) == 1:
+        # ``button_text`` is a Russian source string evaluated at import time,
+        # before any language is set — translate at render time. The msgids
+        # must be mirrored verbatim in ``locale/*/messages.po``.
+        label = _(_UNDOABLE_TOOLS[undoables[0]["tool"]].button_text)
+    else:
+        label = _("↩️ Отменить всё ({n})").format(n=len(undoables))
+    return [InlineKeyboardButton(label, callback_data=_UNDO_CALLBACK_DATA)]
+
+
+def _stash_undo(context: ContextTypes.DEFAULT_TYPE, sent: Message, tg_user_id: int, undoables: list[dict]) -> None:
+    """Remember the turn's mutations for ``fact_undo`` and schedule the button expiry."""
+    if not undoables:
+        return
+    context.user_data[_LAST_UNDOABLE_KEY] = undoables
+    context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
+    if context.job_queue is not None:
+        context.job_queue.run_once(
+            _expire_undo_button,
+            when=_UNDO_EXPIRE_SECONDS,
+            data={"chat_id": sent.chat_id, "message_id": sent.message_id, "tg_user_id": tg_user_id},
+        )
 
 
 def _extract_pending_preview(tool_calls: list[dict], tool_filter: set[str] | None = None) -> dict | None:
@@ -1112,7 +1120,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
     # Always replace so a previous draft can't linger if the new turn produced none.
     context.user_data["pending_workout"] = _extract_pending_preview(tool_calls, _WORKOUT_TOOLS)
 
-    undoable = _extract_pending_undoable(tool_calls)
+    undoables = _extract_turn_undoables(tool_calls)
     # Unconditional: next-message TTL for undo must fire whether or not
     # THIS turn produced a new undoable. Otherwise a previous turn's undo
     # button hangs around forever if the user keeps advancing the dialog.
@@ -1122,9 +1130,9 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
         [InlineKeyboardButton("✅ Отправить в Intervals", callback_data="workout_push")],
         [InlineKeyboardButton("❌ Отмена", callback_data="workout_cancel")],
     ]
-    if undoable is not None:
-        _payload, cfg = undoable
-        keyboard_rows.append([_undo_button(cfg.button_text)])
+    undo_row = _undo_row(undoables)
+    if undo_row is not None:
+        keyboard_rows.append(undo_row)
     keyboard = InlineKeyboardMarkup(keyboard_rows)
 
     try:
@@ -1133,16 +1141,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
         logger.warning("HTML render failed, falling back to plain text", exc_info=True)
         sent = await query.message.reply_text(response_text, reply_markup=keyboard)
 
-    if undoable is not None:
-        payload, _cfg = undoable
-        context.user_data[_LAST_UNDOABLE_KEY] = payload
-        context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
-        if context.job_queue is not None:
-            context.job_queue.run_once(
-                _expire_undo_button,
-                when=_UNDO_EXPIRE_SECONDS,
-                data={"chat_id": sent.chat_id, "message_id": sent.message_id, "tg_user_id": update.effective_user.id},
-            )
+    _stash_undo(context, sent, update.effective_user.id, undoables)
 
     return WORKOUT_DIALOG
 
@@ -1177,7 +1176,7 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     # Always replace so a previous draft can't linger if the new turn produced none.
     context.user_data["pending_workout"] = _extract_pending_preview(tool_calls, _WORKOUT_TOOLS)
 
-    undoable = _extract_pending_undoable(tool_calls)
+    undoables = _extract_turn_undoables(tool_calls)
     # Unconditional: see workout_sport_chosen for rationale (next-message
     # TTL for undo must fire whether or not THIS turn produced a new undoable).
     await _clear_prior_undo_button(context, update.effective_chat.id)
@@ -1186,9 +1185,9 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         [InlineKeyboardButton("✅ Отправить в Intervals", callback_data="workout_push")],
         [InlineKeyboardButton("❌ Отмена", callback_data="workout_cancel")],
     ]
-    if undoable is not None:
-        _payload, cfg = undoable
-        keyboard_rows.append([_undo_button(cfg.button_text)])
+    undo_row = _undo_row(undoables)
+    if undo_row is not None:
+        keyboard_rows.append(undo_row)
     keyboard = InlineKeyboardMarkup(keyboard_rows)
 
     try:
@@ -1197,16 +1196,7 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         logger.warning("HTML render failed, falling back to plain text", exc_info=True)
         sent = await update.message.reply_text(response_text, reply_markup=keyboard)
 
-    if undoable is not None:
-        payload, _cfg = undoable
-        context.user_data[_LAST_UNDOABLE_KEY] = payload
-        context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
-        if context.job_queue is not None:
-            context.job_queue.run_once(
-                _expire_undo_button,
-                when=_UNDO_EXPIRE_SECONDS,
-                data={"chat_id": sent.chat_id, "message_id": sent.message_id, "tg_user_id": update.effective_user.id},
-            )
+    _stash_undo(context, sent, update.effective_user.id, undoables)
 
     return WORKOUT_DIALOG
 
@@ -1367,15 +1357,16 @@ async def race_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, user: 
 #
 # See USER_CONTEXT_SPEC §4. The mutating tool has already committed by the
 # time we render the button; the callback invokes a compensating MCP tool
-# (``deactivate_fact`` or ``reactivate_fact``) without re-running Claude.
+# (``deactivate_fact`` or ``reactivate_fact``) per mutation of the turn,
+# without re-running Claude.
 # Consume-on-read via ``pop`` prevents a duplicate tap from replaying.
 
 
 @athlete_required
 async def fact_undo(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
-    """Reverse the last save_fact / deactivate_fact via a direct MCP call."""
+    """Reverse all save_fact / deactivate_fact calls of the turn via direct MCP calls."""
     query = update.callback_query
-    payload = context.user_data.pop(_LAST_UNDOABLE_KEY, None)
+    undoables = context.user_data.pop(_LAST_UNDOABLE_KEY, None)
     context.user_data.pop(_LAST_UNDO_MSG_ID_KEY, None)
 
     # Ack first so Telegram doesn't show a spinner while MCP runs.
@@ -1385,38 +1376,57 @@ async def fact_undo(update: Update, context: ContextTypes.DEFAULT_TYPE, user: Us
     except TelegramError:
         pass
 
-    if not isinstance(payload, dict):
+    if not undoables:
         # TTL fired, user hit back on an old message, or we pre-consumed the
         # payload on the next chat turn — all legit, just no-op with a nudge.
         await query.message.reply_text(_("Нечего отменять — кнопка истекла."))
         return
 
-    fact_id = payload.get("fact_id")
-    tool = payload.get("tool")
-    cfg = _UNDOABLE_TOOLS.get(tool) if isinstance(tool, str) else None
-    if not (isinstance(fact_id, int) and cfg is not None):
-        logger.warning("fact_undo: malformed payload %r", payload)
-        await query.message.reply_text(_("Не получилось отменить — попробуй написать в чате."))
-        return
+    # Last mutation first: «save X → deactivate X» must end with X inactive.
+    # Each undo is independent, so one failure doesn't stop the rest.
+    mcp = MCPClient(token=user.mcp_token)
+    results: list[dict | None] = []  # None = the call raised
+    for item in reversed(undoables):
+        cfg = _UNDOABLE_TOOLS[item["tool"]]
+        try:
+            results.append(await mcp.call_tool(cfg.undo_tool, cfg.undo_args(item["fact_id"])))
+        except Exception:
+            logger.exception("fact_undo: MCP call %s failed for fact_id=%s", cfg.undo_tool, item["fact_id"])
+            results.append(None)
 
-    try:
-        mcp = MCPClient(token=user.mcp_token)
-        result = await mcp.call_tool(cfg.undo_tool, cfg.undo_args(fact_id))
-    except Exception:
-        logger.exception("fact_undo: MCP call %s failed for fact_id=%s", cfg.undo_tool, fact_id)
-        await query.message.reply_text(_("Не удалось отменить, попробуй ещё раз."))
-        return
+    await query.message.reply_text(_undo_reply(undoables, results))
 
-    # The undo tools return ``{"fact_id": ..., "deactivated"/"reactivated": bool}``.
-    # A False flag means the row was already in the target state (race with a
-    # second tap, or TTL stripped the stash). Report generically — no
-    # information disclosure (spec §3).
-    ok = bool(isinstance(result, dict) and (result.get("deactivated") or result.get("reactivated")))
-    if ok:
-        msg = _("🗑 Факт удалён.") if cfg.undo_tool == "deactivate_fact" else _("↩️ Факт восстановлен.")
-    else:
-        msg = _("Кнопка уже сработала раньше.")
-    await query.message.reply_text(msg)
+
+def _undo_reply(undoables: list[dict], results: list[dict | None]) -> str:
+    """User-facing outcome of ``fact_undo``. ``results`` holds None for a call that raised.
+
+    The undo tools return ``{"fact_id": ..., "deactivated"/"reactivated": bool}``.
+    A False flag means the row was already in the target state (second tap, or a
+    save evicted by the topic cap later in the same turn), so it is not a failure.
+    No flag at all is one: a tool that crashed comes back as ``{"text": "Error..."}``.
+    Only the reply for several mutations tells the two apart.
+    Report generically — no information disclosure (spec §3).
+    """
+    total = len(undoables)
+    applied = any(r and (r.get("deactivated") or r.get("reactivated")) for r in results)
+
+    if total == 1:
+        if results[0] is None:
+            return _("Не удалось отменить, попробуй ещё раз.")
+        if not applied:
+            return _("Кнопка уже сработала раньше.")
+        return _("🗑 Факт удалён.") if undoables[0]["tool"] == "save_fact" else _("↩️ Факт восстановлен.")
+
+    failed = sum(r is None or not ("deactivated" in r or "reactivated" in r) for r in results)
+    if failed == total:
+        return _("Не получилось отменить — попробуй написать в чате.")
+    if failed:
+        return _("Отменено {done} из {total}. Остальное попроси исправить текстом.").format(
+            done=total - failed, total=total
+        )
+    if not applied:
+        return _("Кнопка уже сработала раньше.")
+    return _("↩️ Отменено изменений: {n}.").format(n=total)
 
 
 @athlete_required
