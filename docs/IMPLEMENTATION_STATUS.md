@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Owner check in Activity.save_bulk (#521, 2026-12-22)
+
+Активность обновляется только от имени её владельца. Миграций нет, существующие данные не менялись.
+
+- **`Activity.save_bulk`** — `ON CONFLICT DO UPDATE` с условием на `user_id`. Чужая строка пропускается с warning в логе; остальная пачка записывается. Возвращаемое значение прежнее: id новых строк.
+- **`_dispatch_activity_uploaded`** — выходит после `save_bulk`, если активность чужая: погода, детали и акторы не затрагиваются.
+- **Не закрыто:** секрет вебхука один на всё приложение, событие с настоящим `athlete_id` владельца проверка не остановит. См. T19 в `docs/MULTI_TENANT_SECURITY_SPEC.md`.
+- **Tests:** `tests/db/test_activity_save_bulk.py::TestSaveBulkOwnerCheck`, `tests/api/test_webhook_dispatch.py::TestDispatchActivityUploaded`.
+
+---
+
 ## HRV analysis status and Da fix (#497, 2026-12-22)
 
 Бот и страница активности называют причину, по которой нет DFA a1. Миграций нет.

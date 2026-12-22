@@ -258,6 +258,11 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
 
     dto = ActivityDTO.model_validate(event.activity)
     await Activity.save_bulk(user.id, [dto])
+    # save_bulk skips a row of another user. The weather and details tables have
+    # no user_id, so the writes below need their own check (T19).
+    if not await Activity.exists_for_user(user_id=user.id, activity_id=dto.id):
+        logger.warning("ACTIVITY_UPLOADED for foreign activity_id=%s user_id=%d — skip", dto.id, user.id)
+        return
 
     # WEBHOOK_DATA_CAPTURE Phase 1: persist weather + trimp before kicking off
     # the details-fetch actor. Both come straight from the webhook payload, no
