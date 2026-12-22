@@ -68,12 +68,20 @@ _SENSITIVE_SECRETSTR = re.compile(r"SecretStr\(\s*['\"][^'\"]+['\"]\s*\)")
 # Pydantic puts the rejected input into the error text, e.g. a whole fact when
 # Claude calls ``save_fact`` without ``topic``.
 _PYDANTIC_INPUT = re.compile(r"input_value=.*?(?=, input_type=)", re.DOTALL)
+# Database errors carry row values that ``hide_parameters`` does not cover (#539).
+# The first two patterns cut up to the ``[SQL: ...]`` line of SQLAlchemy or the end of the text.
+# DETAIL holds the failing row or key; HINT and CONTEXT follow it and are cut too.
+_PG_DETAIL = re.compile(r"DETAIL:.*?(?=\n\[SQL: |\Z)", re.DOTALL)
+# asyncpg rejects a value before it sends the query and quotes the value.
+_ASYNCPG_ARGUMENT = re.compile(r"(invalid input for query argument \$\d+[^:\n]*: ).*?(?=\n\[SQL: |\Z)", re.DOTALL)
+# psycopg2 puts the values into the query itself, and libpq quotes one line of that query.
+_PG_QUERY_LINE = re.compile(r"(LINE \d+: ).*")
 
 # Cheap pre-check: if none of these markers appear anywhere in the serialized
 # event, there is no credential-shaped substring to redact and we can skip the
-# recursive walk entirely. Markers mirror the key-name alternation in
-# `_SENSITIVE_KV` plus `bearer` / `secretstr` literals. Case-insensitive via
-# lowercasing the haystack before the `in` checks.
+# recursive walk entirely. Every pattern in `_scrub_text` needs a marker here,
+# otherwise the walk does not start for it. Case-insensitive via lowercasing the
+# haystack before the `in` checks, so markers are lower case.
 _CREDENTIAL_MARKERS: tuple[str, ...] = (
     "api_key",
     "apikey",
@@ -99,6 +107,9 @@ _CREDENTIAL_MARKERS: tuple[str, ...] = (
     "secretstr(",
     "api.telegram.org",
     "input_value=",
+    "detail:",
+    "invalid input for query argument",
+    r"\nline ",  # the haystack is a ``repr``, so a line break is two characters there
 )
 
 
@@ -106,6 +117,11 @@ def _scrub_text(text):
     """Redact credential-shaped substrings. Passes through non-strings untouched."""
     if not isinstance(text, str) or not text:
         return text
+    # Database patterns go first: a quoted value in ``_SENSITIVE_KV`` can span a line
+    # break and remove the ``DETAIL:`` or ``LINE 1:`` prefix they look for.
+    text = _PG_DETAIL.sub(f"DETAIL: {_REDACT}", text)
+    text = _ASYNCPG_ARGUMENT.sub(rf"\1{_REDACT}", text)
+    text = _PG_QUERY_LINE.sub(rf"\1{_REDACT}", text)
     text = _SENSITIVE_KV.sub(rf"\1{_REDACT}", text)
     text = _SENSITIVE_BEARER.sub(rf"\1{_REDACT}", text)
     text = _SENSITIVE_TG_BOT_TOKEN.sub(rf"\1{_REDACT}", text)

@@ -11,6 +11,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## All active race goals in the prompts and `athlete://goal` (#537, 2026-12-22)
+
+Атлет с двумя RACE_A видел в промпте одну гонку, и модель могла сказать, что вторая не зарегистрирована. Теперь чат, утренний и недельный промпты и ресурс `athlete://goal` показывают все активные будущие цели. Миграций нет.
+
+- **Один источник** — `AthleteGoal.get_goals_for_settings`, тот же, что у `get_goal_progress`. `get_goals_for_prompt` удалён.
+- **Фокусная цель** — `focus_goal` в `data/db/athlete.py`: ближайшая RACE_A, нет её — RACE_B, затем RACE_C. То же правило, что в `get_goal_dto`; тест сверяет их.
+- **Формат** — одна цель: строка как раньше. Две и более: список по дате с категорией, фокусная помечена `[focus]` в промпте и `(focus)` в ресурсе.
+- **Утренний отчёт** — при нескольких целях сообщает о фокусной, её `overall.target_ctl` идёт в `predict_ctl`; если он `null`, `predict_ctl` не вызывается.
+- **`get_goal_progress`** — неизвестный `goal_id` и пустой список возвращают одинаковые ключи `goals` и `error`.
+- **Лимит «две цели»** (#323 Strand D) отменён: на production максимум 6 целей у атлета, около 15 токенов на строку. Вернуться к лимиту, если у кого-то станет больше 10.
+- **Tests:** `tests/db/test_athlete_goal.py`, `tests/bot/test_render_goals_block.py`, `tests/mcp/test_render_race_goal_resource.py`, `tests/mcp/test_goal_progress.py`.
+
+---
+
 ## Polarization and EF trend: one meaning per number (#534, 2026-12-22)
 
 Убраны расхождения, которые #498 описал в knowledge. Миграций схемы нет; старые значения EF правит разовый скрипт.
@@ -22,7 +36,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Плавание** — `_primary_sport` → `_polarization_sport`: промпты запрашивают только run или ride. `swim` убран из `_TID_BANDS` и `_PI_TARGET_SPORTS`.
 - **EF** — одна единица на вид спорта: вело только `icu_efficiency_factor` (W/bpm, без мощности пусто), бег всегда скорость ÷ пульс (м/мин на удар, GAP, иначе pace), остальные виды пусто. Вело без мощности не входит в тренд EF, но его decoupling по-прежнему входит в тренд дрейфа. `ActivityDetail.save` получает `activity_type`. Второй fallback в `compute_efficiency_trend` удалён, подпись бега — `m/min/bpm`.
 - **`GET /widget.json`** и вкладка Load: состав полей и значений прежний, но PI, `pattern` и доли за 28 дней у части атлетов изменятся.
-- **Не сделано:** `python -m scripts.fix_ef_units --apply` на production. Запускать сразу после выкладки: до этого новый бег с мощностью (≈1.2) сравнивается со старыми значениями (≈2.0), и тренд, и сравнение с похожими тренировками покажут ложное падение. Скрипт необратим: сначала бэкап и dry-run.
+- **Старые значения EF** исправлены на production 2026-12-22 (`python -m scripts.fix_ef_units --apply`): очищено 2465 вело, 1449 плавание, 2413 прочих, пересчитано 691 бег. Ещё одна поездка очищена вручную: пульс уточнился после расчёта EF, и скрипт её не узнал. Повторный запуск изменений не находит.
 - **Tests:** `tests/metrics/test_polarization.py`, `tests/api/test_polarization.py`, `tests/api/test_widget.py`, `tests/bot/test_prompts_zones.py`, `tests/db/test_activity_detail.py`, `tests/db/test_fix_ef_units.py`, `tests/mcp/test_efficiency_trend.py`.
 
 ---
@@ -39,6 +53,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Webapp** — `training_load_source` в `GET /api/activity/{id}/details`. Рядом `training_loads` — все три нагрузки. Карточка «Нагрузка» под шапкой (`LoadCard`) показывает TSS, способ расчёта и все нагрузки; если источник неизвестен — причину: TSS не совпал ни с одной нагрузкой или нагрузок нет. Подсказки `tss` и `ess` больше не говорят, что TSS считается только по мощности или темпу.
 - **Не показывают источник** (решение владельца): недельный и вечерний отчёты, сообщение о гонке, календарь и список недели в webapp.
 - **Tests:** `tests/data/test_training_load_source.py`, `tests/mcp/test_training_load_source.py`, `tests/db/test_activity_save_bulk.py::TestLoadSourceFields`, `tests/api/test_activity_details_serialization.py`, `tests/scripts/test_backfill_training_load_source.py`.
+
+---
+
+## Sentry gets no SQL parameters and no row values (#539, 2026-12-22)
+
+При ошибке запроса его данные уходили в Sentry в тексте исключения: SQLAlchemy добавляет `[parameters: (...)]`, Postgres — `DETAIL` со значениями строки или ключа.
+
+- **Параметры** — оба движка в `data/db/common.py` созданы с `hide_parameters=True`. `[SQL: ...]` остаётся. Движок миграций не менялся: Sentry там не инициализируется.
+- **`DETAIL` от Postgres** — `_scrub_text` вырезает всё от `DETAIL:` до `[SQL: ` или до конца текста, вместе с HINT и CONTEXT. Это закрывает и `Failing row contains (...)`, и `Key (...)=(...)`.
+- **Ошибка asyncpg до отправки запроса** — в `invalid input for query argument $N: ...` вырезается значение, номер аргумента остаётся.
+- **Строка `LINE N: ...`** — sync-движок (psycopg2) подставляет значения в запрос на клиенте, и Postgres показывает фрагмент запроса с ними. Фрагмент вырезается, HINT после него остаётся.
+- **Цена** — значений параметров нет и в локальных логах, и в тексте ошибки, который MCP возвращает Claude. `DETAIL` в локальных логах остаётся.
+- **Известный остаток** — значения в основном сообщении Postgres, например `invalid input syntax for type integer: "..."`.
+- **Tests:** `tests/db/test_common.py`, `tests/test_sentry_config.py::TestBeforeSendDatabaseErrors`.
 
 ---
 
@@ -73,7 +101,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Приложение таблицу не читает, анализ — через `psql`.
 
 - **`ChatTurn`** (`data/db/tracking.py`, миграция `d1e2f3a4b5c6`) — строка на обмен, а не на сообщение: чат без истории. `tool_calls` хранит имена и входные параметры, без результатов. `prompt_hash` — первые 12 символов SHA-256 статического промпта, чтобы сравнивать ответы до и после правки.
-- **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: SQLAlchemy печатает параметры запроса, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
+- **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: `DETAIL` от Postgres содержит значения строки, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
 - **`source`** — `text`, `photo` и `workout_dialog` написал атлет; `workout` и `adapt` — промпт собрал хендлер. `user_text` — текст, как он ушёл в модель, вместе с префиксами `[В ответ на: …]` и `[Контекст: …]`.
 - **Фото** — только флаг `has_image`, без ссылки: политика приватности говорит, что файлы фото не связаны с аккаунтом.
 - **Срок хранения** не ограничен. Таблица в `ERASED_BY_USER`: запрос на удаление данных стирает и её.
@@ -613,6 +641,8 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 ### Strand D — RACE_A + nearest race in Claude's prompts
 
+> Superseded by #537 (2026-12-22): the prompts and the resource list every active goal, `get_goals_for_prompt` is removed.
+
 - **Helper:** `AthleteGoal.get_goals_for_prompt(user_id, today)` returns 0/1/2 DTOs:
   - **0** — no future races. Render «Goal: не задана».
   - **1** — only one future race, OR RACE_A IS the nearest race. Single-line.
@@ -636,7 +666,7 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 - **No data migration for existing `sport_type="triathlon"`** — user fixes via Settings dropdown (Strand B). Heuristic re-resolve from Intervals would be brittle (most events have `type="Run"` etc., even for triathlon races where Intervals lacks a multi-sport activity type).
 - **`require_viewer` not `require_athlete` on GET** — demo's read-only tour needs to see owner's goals. PATCH stays on `require_athlete`.
-- **Two-goal cap in `get_goals_for_prompt`** — three+ goals would bloat the system prompt. RACE_A + nearest covers «strategic anchor + tactical context» without chatter.
+- **Two-goal cap in `get_goals_for_prompt`** — three+ goals would bloat the system prompt. RACE_A + nearest covers «strategic anchor + tactical context» without chatter. **Reversed 2026-12-22 (#537):** all active goals are listed, `get_goals_for_prompt` is removed.
 - **Pydantic Literal + frozenset duplication accepted** — codegen across Python/TS/JSON would be heavyweight; the drift-guard test is cheap and effective for the Python side.
 
 ### Known follow-ups (not blocking)

@@ -34,6 +34,7 @@ def _get_engine():
             pool_size=5,
             max_overflow=10,
             pool_recycle=3600,
+            hide_parameters=True,  # keep athlete data out of exception text (#539)
         )
     return _async_engine
 
@@ -48,6 +49,7 @@ def _get_sync_engine():
             pool_size=5,
             max_overflow=10,
             pool_recycle=3600,
+            hide_parameters=True,  # keep athlete data out of exception text (#539)
             pool_pre_ping=True,
         )
     return _sync_engine

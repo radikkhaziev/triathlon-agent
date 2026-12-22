@@ -52,6 +52,15 @@ async def _seed_wellness():
         await session.commit()
 
 
+@pytest.fixture
+def _frozen_today():
+    """Pin «today» before the seeded race dates. Without it every seeded goal is
+    in the past and the tests stop testing what they claim to."""
+    with patch("mcp_server.tools.goal.local_today", return_value=date(2026, 7, 24)):
+        yield
+
+
+@pytest.mark.usefixtures("_frozen_today")
 class TestGetGoalProgress:
     @pytest.mark.asyncio
     async def test_returns_all_active_future_goals(self, _test_db):
@@ -127,7 +136,16 @@ class TestGetGoalProgress:
         )
         with patch("mcp_server.tools.goal.get_current_user_id", return_value=1):
             result = await get_goal_progress(goal_id=99999)
-        assert "error" in result
+        assert result["goals"] == []
+        assert "99999" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_error_responses_share_the_same_keys(self, _test_db):
+        """Unknown `goal_id` and an empty goal list return one shape (#537)."""
+        with patch("mcp_server.tools.goal.get_current_user_id", return_value=1):
+            empty = await get_goal_progress()
+            unknown = await get_goal_progress(goal_id=99999)
+        assert set(empty) == set(unknown) == {"goals", "error"}
 
     @pytest.mark.asyncio
     async def test_no_active_goals_returns_empty_array(self, _test_db):

@@ -236,6 +236,78 @@ class TestBeforeSendMcpArguments:
         assert _before_send(event, {})["contexts"]["trace"]["data"] == {}
 
 
+class TestBeforeSendDatabaseErrors:
+    """Issue #539: row values in database errors.
+
+    Except in the last test, the texts hold no credential marker, so each test also
+    proves that the new marker starts the string walk.
+    """
+
+    @staticmethod
+    def _scrub(*texts: str) -> list[str]:
+        event = {"exception": {"values": [{"value": text} for text in texts]}}
+        return [exc["value"] for exc in _before_send(event, {})["exception"]["values"]]
+
+    def test_redacts_failing_row_and_keeps_sql(self):
+        text = (
+            'null value in column "topic" violates not-null constraint\n'
+            "DETAIL:  Failing row contains (1, null, asthma (mild)\nsince 2019, ru).\n"
+            "HINT:  asthma\n"
+            "[SQL: INSERT INTO user_facts (topic) VALUES ($1)]"
+        )
+        assert self._scrub(text) == [
+            'null value in column "topic" violates not-null constraint\n'
+            "DETAIL: [REDACTED]\n"
+            "[SQL: INSERT INTO user_facts (topic) VALUES ($1)]"
+        ]
+
+    def test_redacts_key_in_wrapped_and_driver_errors(self):
+        """The driver error is a separate exception in the chain and has no ``[SQL:`` line."""
+        driver = "duplicate key value\nDETAIL:  Key (chat_id)=(123456789) already exists."
+        assert self._scrub(driver, f"{driver}\n[SQL: INSERT INTO users]") == [
+            "duplicate key value\nDETAIL: [REDACTED]",
+            "duplicate key value\nDETAIL: [REDACTED]\n[SQL: INSERT INTO users]",
+        ]
+
+    @pytest.mark.parametrize("position", ["$2", "$2 in element #3 of executemany() sequence"])
+    def test_redacts_asyncpg_argument(self, position):
+        prefix = f"invalid input for query argument {position}: "
+        text = f"{prefix}'asthma: mild\nsince 2019' (expected str, got 'asthma')"
+        assert self._scrub(text, f"{text}\n[SQL: SELECT $2]") == [
+            f"{prefix}[REDACTED]",
+            f"{prefix}[REDACTED]\n[SQL: SELECT $2]",
+        ]
+
+    def test_redacts_query_line_and_keeps_hint(self):
+        """psycopg2 sends the query with the values already in it."""
+        text = (
+            "operator does not exist: integer = text\n"
+            "LINE 1: SELECT 1 FROM user_facts WHERE fact = 'asthma' AND id = 'x'\n"
+            "                                                              ^\n"
+            "HINT:  You might need to add explicit type casts.\n\n"
+            "[SQL: SELECT 1 FROM user_facts WHERE fact = %(fact)s AND id = %(id)s]"
+        )
+        assert self._scrub(text) == [
+            "operator does not exist: integer = text\n"
+            "LINE 1: [REDACTED]\n"
+            "                                                              ^\n"
+            "HINT:  You might need to add explicit type casts.\n\n"
+            "[SQL: SELECT 1 FROM user_facts WHERE fact = %(fact)s AND id = %(id)s]"
+        ]
+
+    @pytest.mark.parametrize(
+        ("tail", "expected"),
+        [
+            ("LINE 1: VALUES ('password:', 'has \"severe\" asthma')", "LINE 1: [REDACTED]"),
+            ('DETAIL:  Failing row contains ("severe" asthma).', "DETAIL: [REDACTED]"),
+        ],
+    )
+    def test_quoted_credential_name_does_not_hide_the_prefix(self, tail, expected):
+        """The credential pattern takes a quoted value across the line break."""
+        message = 'invalid input syntax for type integer: "password:"\n'
+        assert self._scrub(message + tail) == [message + expected]
+
+
 class TestBeforeSendTransaction:
     """Traces bypass ``before_send``, so they need their own scrubber."""
 
