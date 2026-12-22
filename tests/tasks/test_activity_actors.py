@@ -18,6 +18,7 @@ import pytest
 from data.db import Activity, ActivityDetail, User, get_sync_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
+from tasks.actors.activities import actor_send_achievement_notification
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -1344,3 +1345,53 @@ class TestGenerateAndSaveWeeklyReport:
 
         assert result is None
         mock_mcp_cls.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# actor_send_achievement_notification
+# ---------------------------------------------------------------------------
+
+
+class TestAchievementNotification:
+    """The notification is built from the raw ``ACTIVITY_ACHIEVEMENTS`` payload."""
+
+    @staticmethod
+    def _sent_text(**payload) -> str | None:
+        """Text of the sent message, or None when nothing was sent."""
+        activity = {"id": "i1", "name": "Morning", "icu_rolling_ftp": 290, "icu_rolling_ftp_delta": 0, "icu_ctl": 41.6}
+        with patch("tasks.actors.activities.TelegramTool") as mock_tg:
+            actor_send_achievement_notification(_user(), {**activity, **payload})
+        send = mock_tg.return_value.send_message
+        return send.call_args.kwargs["text"] if send.called else None
+
+    def test_only_best_pace_names_the_record_without_ftp(self):
+        text = self._sent_text(
+            type="Run",
+            icu_achievements=[{"id": "pa0_77", "type": "BEST_PACE", "secs": 1358, "distance": 5000.0}],
+        )
+        assert text == "🏆 Новое достижение!\nMorning\n🏆 5 км — 22:38 (4:32/km)\n📊 CTL: 42"
+
+    @pytest.mark.parametrize("achievements", [[], None, [{"id": "x", "type": "SOMETHING_NEW"}]])
+    def test_nothing_rendered_means_nothing_sent(self, achievements):
+        """FTP and CTL alone are not an achievement."""
+        assert self._sent_text(type="Run", icu_achievements=achievements) is None
+
+    def test_run_ftp_up_names_the_sport(self):
+        text = self._sent_text(
+            type="Run",
+            icu_rolling_ftp_delta=5,
+            icu_achievements=[{"id": "ftp_up", "type": "FTP_UP", "watts": 335, "secs": 480}],
+        )
+        assert "⚡ FTP (Бег): 290 W (+5) — 335 W за 8m" in text
+
+    def test_unchanged_ftp_is_not_shown(self):
+        text = self._sent_text(
+            type="VirtualRide",
+            icu_achievements=[{"id": "ps0_7200", "type": "BEST_POWER", "watts": 250, "secs": 7200}],
+        )
+        assert "🏆 120m рекорд: 250 W" in text
+        assert "FTP" not in text
+
+    def test_ftp_change_alone_is_sent(self):
+        text = self._sent_text(type="VirtualRide", icu_rolling_ftp_delta=5, icu_achievements=[])
+        assert "⚡ FTP (Вело): +5 → 290 W" in text

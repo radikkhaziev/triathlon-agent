@@ -203,9 +203,9 @@ async def _dispatch_achievements(user: UserDTO, event: IntervalsWebhookEvent) ->
 
             # WEBHOOK_DATA_CAPTURE Phase 1: layer rolling power model + CTL/ATL
             # snapshot + carbs onto activity_details. The achievements webhook
-            # is the only place these arrive, regardless of whether a PR was
-            # hit. Read directly from the dict (matches `ActivityAchievement.
-            # save_bulk`'s style) — no Pydantic round-trip on every webhook.
+            # is the only place these arrive, and Intervals.icu sends it only
+            # for an activity with a record. Read directly from the dict (matches
+            # `ActivityAchievement.save_bulk`'s style) — no Pydantic round-trip.
             # Pass only keys actually present in the payload — `patch()` treats
             # explicit `None` as "clear", so a partial webhook (without e.g.
             # `icu_rolling_ftp`) must NOT collide with the `_UNSET` sentinel.

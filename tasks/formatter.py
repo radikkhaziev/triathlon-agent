@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from bot.i18n import _, get_language
 from config import settings
 from data.db.dto import DRIFT_FTP_WATTS, DRIFT_LTHR_BPM, DRIFT_PACE_SEC_PER_KM, DRIFT_R2_HIGH, DRIFT_R2_MEDIUM
+from data.utils import normalize_sport
 from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
@@ -279,63 +280,139 @@ def _build_polarization_line(activity: Activity, detail: ActivityDetail | None) 
     return f"PI {detail.polarization_index:.2f}"
 
 
-def _format_achievement(ach: ActivityAchievement) -> str | None:
-    """Render one ActivityAchievement row as a short string. None to skip."""
-    if ach.type == "FTP_CHANGE":
-        # extra={"delta": int}. Synthesised by ActivityAchievement.save_bulk.
-        delta = (ach.extra or {}).get("delta")
-        ftp = ach.ftp_at_time
-        if delta is None or ftp is None:
-            return None
-        sign = "+" if delta > 0 else ""
-        return f"⚡ FTP {sign}{delta} W → {ftp} W"
-
-    if ach.type == "BEST_POWER":
-        # 5s/10s/30s/60s/5min/etc. — value=watts, secs=window length.
-        if not ach.value or not ach.secs:
-            return None
-        secs = int(ach.secs)
-        if secs < 60:
-            window = f"{secs}s"
-        elif secs % 60 == 0:
-            window = f"{secs // 60}m"
-        else:
-            window = f"{secs}s"
-        return f"🏆 {window} PR {int(round(ach.value))} W"
-
-    return None
+_YARD_M = 0.9144
 
 
-def _build_achievements_block(achievements: list[ActivityAchievement] | None) -> list[str]:
-    """Returns 0+ lines — one per significant achievement, capped at 4.
+def _positive(value: object) -> float | None:
+    """A number above zero, otherwise None. Achievement fields come from raw webhook JSON."""
+    return value if isinstance(value, (int, float)) and value > 0 else None
 
-    Sort priority (instead of DB insertion order which has same-tick ``created_at``
-    on bulk-inserts → tie broken by ``id``, arbitrary): FTP_CHANGE first
-    (semantically big news, sometimes drowned by power PRs), then BEST_POWER by
-    watts descending so the headline number leads. Cap is intentional — Telegram
-    notification, not an audit log.
+
+def _signed(delta: int) -> str:
+    return f"+{delta}" if delta > 0 else f"−{abs(delta)}"
+
+
+def _format_power_window(secs: float) -> str:
+    secs = int(secs)
+    return f"{secs // 60}m" if secs >= 60 and secs % 60 == 0 else f"{secs}s"
+
+
+def _format_record_distance(meters: float) -> str:
+    if meters < 1000:
+        return f"{round(meters)} {_('м')}"
+    return f"{meters / 1000:.1f}".removesuffix(".0") + f" {_('км')}"
+
+
+def _is_yard_distance(meters: float) -> bool:
+    """50 yd = 45.72 m. Intervals.icu reports swim records for yards next to the metric ones."""
+    yards = meters / _YARD_M
+    return abs(yards - round(yards)) < 0.01 and abs(meters - round(meters)) > 0.001
+
+
+def _achievement_sport_label(sport: str | None) -> str | None:
+    canonical = normalize_sport(sport)
+    if canonical == "Run":
+        return _("Бег")
+    if canonical == "Ride":
+        return _("Вело")
+    return sport or None
+
+
+def _format_ftp_line(
+    ftp_up: dict | None, *, sport: str | None, ftp: float | None, ftp_delta: float | None
+) -> str | None:
+    """The single FTP line of an activity. None when FTP did not change or its new value is unknown."""
+    if not _positive(ftp):
+        return None
+    delta = round(ftp_delta or 0)
+    label = _achievement_sport_label(sport)
+    head = f"⚡ FTP ({label})" if label else "⚡ FTP"
+
+    if ftp_up is None:
+        return f"{head}: {_signed(delta)} → {round(ftp)} W" if delta else None
+
+    line = f"{head}: {round(ftp)} W"
+    if delta:
+        line += f" ({_signed(delta)})"
+    # `watts` / `secs` of FTP_UP describe the effort that raised FTP, not the new FTP.
+    watts, secs = _positive(ftp_up.get("watts")), _positive(ftp_up.get("secs"))
+    if watts and secs:
+        line += f" — {round(watts)} W {_('за')} {_format_power_window(secs)}"
+    return line
+
+
+def _format_lthr_line(item: dict) -> str | None:
+    lthr = _positive(item.get("value"))
+    if not lthr:
+        return None
+    # Intervals.icu writes `message` in the language of the athlete's Intervals profile.
+    message = " ".join(str(item.get("message") or "").split())
+    return f"❤️ LTHR: {round(lthr)} bpm" + (f" — {message}" if message else "")
+
+
+def _format_best_power_line(item: dict) -> str | None:
+    watts, secs = _positive(item.get("watts")), _positive(item.get("secs"))
+    if not watts or not secs:
+        return None
+    return f"🏆 {_format_power_window(secs)} {_('рекорд')}: {round(watts)} W"
+
+
+def _format_best_pace_line(item: dict, *, is_swim: bool) -> str | None:
+    meters, secs = _positive(item.get("distance")), _positive(item.get("secs"))
+    if not meters or not secs or (is_swim and _is_yard_distance(meters)):
+        return None
+    sec_per_km = secs / meters * 1000
+    pace = _format_pace_sec_per_100m(sec_per_km) if is_swim else format_pace(sec_per_km)
+    return f"🏆 {_format_record_distance(meters)} — {_format_hms(round(secs))} ({pace})"
+
+
+def build_achievement_lines(
+    items: list[dict] | None,
+    *,
+    sport: str | None,
+    ftp: float | None,
+    ftp_delta: float | None,
+) -> list[str]:
+    """Render Intervals.icu achievements, one line each. Empty list when there is nothing to show.
+
+    ``items`` are raw ``icu_achievements[]`` elements. ``ftp`` / ``ftp_delta`` are the rolling FTP of the
+    activity's sport. Order: FTP, LTHR, power records by window, pace records by distance. Unknown types
+    and elements without the required fields are skipped.
     """
-    if not achievements:
-        return []
+    by_type: dict[str, list[dict]] = {}
+    for item in items or []:
+        if isinstance(item, dict):
+            by_type.setdefault(item.get("type"), []).append(item)
 
-    def _priority(ach: ActivityAchievement) -> tuple[int, float]:
-        # FTP_CHANGE → group 0 (top); BEST_POWER → group 1; everything else → group 2.
-        # Within a group, sort by watts desc (negate for ascending sort).
-        if ach.type == "FTP_CHANGE":
-            return (0, -(ach.value or 0))
-        if ach.type == "BEST_POWER":
-            return (1, -(ach.value or 0))
-        return (2, -(ach.value or 0))
+    is_swim = normalize_sport(sport) == "Swim"
+    power = sorted(by_type.get("BEST_POWER", []), key=lambda i: _positive(i.get("secs")) or 0)
+    pace = sorted(by_type.get("BEST_PACE", []), key=lambda i: _positive(i.get("distance")) or 0)
 
-    ordered = sorted(achievements, key=_priority)
-    lines: list[str] = []
-    for ach in ordered:
-        rendered = _format_achievement(ach)
-        if rendered:
-            lines.append(rendered)
-        if len(lines) >= 4:
-            break
-    return lines
+    lines = [
+        _format_ftp_line(next(iter(by_type.get("FTP_UP", [])), None), sport=sport, ftp=ftp, ftp_delta=ftp_delta),
+        *(_format_lthr_line(i) for i in by_type.get("LTHR_UP", [])),
+        *(_format_best_power_line(i) for i in power),
+        *(_format_best_pace_line(i, is_swim=is_swim) for i in pace),
+    ]
+    return [line for line in lines if line]
+
+
+def _build_achievements_from_rows(rows: list[ActivityAchievement] | None, sport: str | None) -> list[str]:
+    """Render stored achievements with the same formatter as the raw webhook payload.
+
+    ``extra`` holds the raw element. Rows without it fall back to the columns, where ``value`` is watts.
+    ``FTP_CHANGE`` is synthesised by ``ActivityAchievement.save_bulk`` and only carries the FTP delta.
+    """
+    items: list[dict] = []
+    ftp = ftp_delta = None
+    for row in rows or []:
+        if row.type in ("FTP_UP", "FTP_CHANGE"):
+            ftp = ftp or row.ftp_at_time
+        if row.type == "FTP_CHANGE":
+            ftp_delta = (row.extra or {}).get("delta")
+        else:
+            items.append({"watts": row.value, "secs": row.secs, **(row.extra or {}), "type": row.type})
+    return build_achievement_lines(items, sport=sport, ftp=ftp, ftp_delta=ftp_delta)
 
 
 _BAR_WIDTH = 18  # block-bar width in chars; fits 3-line group on mobile Telegram
@@ -492,7 +569,7 @@ def build_post_activity_message(
     if snapshot:
         lines.append(snapshot)
 
-    achievement_lines = _build_achievements_block(achievements)
+    achievement_lines = _build_achievements_from_rows(achievements, activity.type)
     if achievement_lines:
         lines.append("")  # visual separator before PRs
         lines.extend(achievement_lines)
