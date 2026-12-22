@@ -98,6 +98,16 @@ Sample: A.6. Приходит примерно через 60 секунд пос
 
 - Та же активность плюс rolling-модель (`icu_rolling_ftp`, `_ftp_delta`, `_w_prime`, `_p_max`), снимок `icu_ctl` / `icu_atl`, `carbs_used`, `icu_achievements[]`. Других источников у этих полей нет, поэтому они пишутся в `activity_details`.
 - Таблица `activity_achievements` (миграция `u1b2c3d4e5f6`): строка на каждое достижение и синтетическая `FTP_CHANGE`, если `icu_rolling_ftp_delta != 0`. Идемпотентно через `UNIQUE(user_id, activity_id, achievement_id)`.
+- Типы `icu_achievements[]` (поля сверены с production 2026-12-22; `type` есть у всех, ниже опущен):
+
+  | Тип | Поля | Пример |
+  |---|---|---|
+  | `BEST_POWER` | `watts`, `secs` — окно | `{"id": "ps0_5", "watts": 500, "secs": 5}` |
+  | `BEST_PACE` | `distance` — метры, `secs` — время, `pace` — м/с | `{"id": "pa0_77", "secs": 1358, "distance": 5000.0, "pace": 3.6818852}` |
+  | `LTHR_UP` | `value` — новый LTHR, уд/мин; `message` — текст на языке профиля Intervals | `{"id": "lthr", "value": 170, "message": "98 % от 20 м при 173  уд./мин."}` |
+  | `FTP_UP` | `watts` и `secs` — усилие, поднявшее FTP; новое значение — в `icu_rolling_ftp` | `{"id": "ftp_up", "watts": 335, "secs": 480}` |
+
+- `icu_rolling_ftp` относится к виду спорта активности: у бега это беговой FTP. У плавания рекорды приходят и на ярдовые дистанции (45,72 м = 50 ярдов).
 - Сначала запись, потом Telegram; ошибка записи не блокирует уведомление. Активность чужого или неизвестного пользователя не записывается (T19 в `MULTI_TENANT_SECURITY_SPEC.md`).
 
 #### ACTIVITY_UPDATED
