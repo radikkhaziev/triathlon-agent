@@ -36,6 +36,16 @@ const ZONE_DONUT_COLORS = [
   'var(--color-status-green)',
 ]
 
+// hrv_status codes that have a text in `activities.dfa_status`.
+const DFA_STATUS_WITH_TEXT = new Set([
+  'no_rr_data',
+  'too_short',
+  'low_quality',
+  'no_fit_file',
+  'activity_too_short',
+  'not_processed',
+])
+
 export default function Activity() {
   const { t, i18n } = useTranslation()
   const { id } = useParams<{ id: string }>()
@@ -242,6 +252,11 @@ export default function Activity() {
 
               {/* DFA Alpha 1 */}
               {hrv && <DfaCard hrv={hrv} t={t} />}
+              {!hrv && (isBike || isRun) && DFA_STATUS_WITH_TEXT.has(data.hrv_status) && (
+                <div className="rounded-card border border-halo-border bg-halo-surface px-3.5 py-3 text-xs text-halo-ink-dim shadow-card">
+                  <span className="font-semibold">DFA Alpha 1:</span> {t(`activities.dfa_status.${data.hrv_status}`)}
+                </div>
+              )}
 
               {data.is_race && data.race?.notes && (
                 <div className="rounded-card bg-halo-brand-light p-4">

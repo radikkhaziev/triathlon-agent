@@ -1,7 +1,7 @@
 """MCP tool for detailed activity statistics (Phase 2)."""
 
 from data.db import Activity, ActivityDetail, ActivityHrv, get_session
-from data.utils import format_duration, serialize_activity_details, serialize_activity_hrv
+from data.utils import format_duration, hrv_analysis_status, serialize_activity_details, serialize_activity_hrv
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 from mcp_server.sentry import sentry_tool
@@ -30,5 +30,6 @@ async def get_activity_details(activity_id: str) -> dict:
         "average_hr": round(activity.average_hr) if activity.average_hr is not None else None,
         "rpe": activity.rpe,
         "details": serialize_activity_details(detail) if detail else None,
+        "hrv_status": hrv_analysis_status(activity, hrv),
         "hrv": serialize_activity_hrv(hrv) if hrv and hrv.processing_status == "processed" else None,
     }

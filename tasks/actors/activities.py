@@ -16,6 +16,7 @@ from fitparse import FitFile
 from fitparse.utils import FitParseError
 from pydantic import validate_call
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from bot.i18n import _, set_language
 from config import CLAUDE_MODEL, CLAUDE_NO_THINKING, settings
@@ -46,7 +47,7 @@ from data.hrv_activity import (
 from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError, IntervalsSyncClient
 from data.intervals.dto import ActivityDTO
 from data.metrics import recompute_today_loads_sync
-from data.utils import HRV_ELIGIBLE_TYPES
+from data.utils import HRV_ELIGIBLE_TYPES, HRV_MIN_MOVING_TIME_SEC
 from mcp_server.tools.progress import compute_activity_comparison_sync
 from tasks.actors.athlets import actor_update_zones
 from tasks.actors.endurance import actor_snapshot_endurance_scores
@@ -77,6 +78,14 @@ _DETAIL_METRICS = ("moving_time", "elapsed_time", "distance", "icu_training_load
 RR_COUNT_CAP = 200_000
 
 
+def _save_no_fit_file_status(session: Session, activity: Activity) -> None:
+    """Record that Intervals.icu has no FIT file. An existing analysis row is kept."""
+    if session.get(ActivityHrv, activity.id) is not None:
+        return
+    session.add(ActivityHrv(activity_id=activity.id, activity_type=activity.type, processing_status="no_fit_file"))
+    session.commit()
+
+
 @dramatiq.actor(queue_name="default")
 @validate_call
 def _actor_download_fit_file(
@@ -94,7 +103,7 @@ def _actor_download_fit_file(
         if activity.type not in HRV_ELIGIBLE_TYPES:
             return
 
-        if activity.moving_time is None or activity.moving_time < 900:  # ≥15 min
+        if activity.moving_time is None or activity.moving_time < HRV_MIN_MOVING_TIME_SEC:
             return
 
         try:
@@ -115,6 +124,7 @@ def _actor_download_fit_file(
             # HTTP failures here — keep ``capture_exception`` for those.
             if e.response.status_code == 422:
                 logger.info("No FIT available for activity %s (HTTP 422)", activity_id)
+                _save_no_fit_file_status(session, activity)
                 return
             sentry_sdk.capture_exception(e)
             logger.exception("Failed to download FIT file for activity %s", activity_id)
@@ -126,6 +136,7 @@ def _actor_download_fit_file(
 
         if fit_bytes is None:
             logger.debug("No FIT file for activity %s, skipping", activity_id)
+            _save_no_fit_file_status(session, activity)
             return
 
         _FIT_DIR.mkdir(parents=True, exist_ok=True)
@@ -459,6 +470,8 @@ def _actor_update_analityc_tables(
 
         if ra_result := resultDTO.ra_result:
             hrv_row.ra_pct = ra_result.ra_pct
+
+        hrv_row.da_pct = resultDTO.da_result.da_pct if resultDTO.da_result else None
 
         session.commit()
 

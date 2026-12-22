@@ -480,6 +480,8 @@ export interface ActivityDetailsResponse {
   // pool, unsupported sport) → the block is hidden.
   comparison?: ActivityComparison | null
   details: ActivityDetails | null
+  // `processed`, or the reason why `hrv` is null (data/utils.py:hrv_analysis_status).
+  hrv_status: string
   hrv: ActivityHRV | null
   weather: ActivityWeatherInfo | null
 }
