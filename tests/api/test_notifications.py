@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from bot.formatter import build_evening_message, build_post_activity_message, format_duration, sport_emoji
-from tasks.formatter import build_ramp_test_message
+from bot.i18n import set_language
+from tasks.formatter import build_achievement_lines, build_ramp_test_message
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -265,6 +266,140 @@ def _make_achievement(**overrides):
     return SimpleNamespace(**defaults)
 
 
+# Shapes of real production payloads (`activity_achievements.extra`), one per type.
+_BEST_POWER = {"id": "ps0_300", "type": "BEST_POWER", "watts": 320, "secs": 300}
+_BEST_PACE = {"id": "pa0_77", "type": "BEST_PACE", "secs": 1358, "distance": 5000.0, "pace": 3.6818852}
+_LTHR_UP = {"id": "lthr", "type": "LTHR_UP", "value": 170, "message": "98 % от 20 м при 173  уд./мин."}
+_FTP_UP = {"id": "ftp_up", "type": "FTP_UP", "watts": 335, "secs": 480}
+
+
+def _pace(distance, secs):
+    return {"id": f"pa_{distance}", "type": "BEST_PACE", "distance": distance, "secs": secs}
+
+
+def _lines(*items, sport="Run", ftp=None, ftp_delta=None):
+    return build_achievement_lines(list(items), sport=sport, ftp=ftp, ftp_delta=ftp_delta)
+
+
+class TestAchievementLines:
+    """build_achievement_lines — shared by the achievement notification and the post-activity card."""
+
+    def test_best_power(self):
+        assert _lines(_BEST_POWER) == ["🏆 5m рекорд: 320 W"]
+
+    @pytest.mark.parametrize("secs, window", [(5, "5s"), (60, "1m"), (90, "90s"), (7200, "120m")])
+    def test_best_power_window(self, secs, window):
+        assert _lines({**_BEST_POWER, "secs": secs}) == [f"🏆 {window} рекорд: 320 W"]
+
+    def test_best_pace_run(self):
+        assert _lines(_BEST_PACE) == ["🏆 5 км — 22:38 (4:32/km)"]
+
+    @pytest.mark.parametrize(
+        "distance, label", [(400.0, "400 м"), (1609.344, "1.6 км"), (10000.0, "10 км"), (21097.5, "21.1 км")]
+    )
+    def test_best_pace_distance_label(self, distance, label):
+        """A mile is a whole number of yards, but yards are hidden only for swimming."""
+        assert _lines(_pace(distance, 600))[0].startswith(f"🏆 {label} — 10:00 (")
+
+    def test_best_pace_over_an_hour(self):
+        assert _lines(_pace(21097.5, 6330)) == ["🏆 21.1 км — 1:45:30 (5:00/km)"]
+
+    def test_best_pace_swim_hides_yard_distances(self):
+        items = [_pace(45.72, 40), _pace(50.0, 45), _pace(91.44, 88), _pace(100.0, 95)]
+        assert _lines(*items, sport="Swim") == ["🏆 50 м — 0:45 (1:30/100m)", "🏆 100 м — 1:35 (1:35/100m)"]
+
+    def test_lthr_up_collapses_spaces_in_message(self):
+        assert _lines(_LTHR_UP, sport="Ride") == ["❤️ LTHR: 170 bpm — 98 % от 20 м при 173 уд./мин."]
+
+    def test_lthr_up_without_message(self):
+        assert _lines({"type": "LTHR_UP", "value": 170}) == ["❤️ LTHR: 170 bpm"]
+
+    def test_ftp_up_shows_new_ftp_and_the_effort(self):
+        assert _lines(_FTP_UP, ftp=290, ftp_delta=5) == ["⚡ FTP (Бег): 290 W (+5) — 335 W за 8m"]
+
+    @pytest.mark.parametrize("delta", [None, 0])
+    def test_ftp_up_without_delta(self, delta):
+        assert _lines(_FTP_UP, ftp=290, ftp_delta=delta) == ["⚡ FTP (Бег): 290 W — 335 W за 8m"]
+
+    def test_ftp_up_without_new_ftp_is_skipped(self):
+        """`watts` is the effort. Without the rolling FTP the athlete would read it as the new FTP."""
+        assert _lines(_FTP_UP) == []
+
+    @pytest.mark.parametrize("delta, text", [(5, "+5"), (-3, "−3")])
+    def test_ftp_change_without_ftp_up(self, delta, text):
+        assert _lines(ftp=287, ftp_delta=delta) == [f"⚡ FTP (Бег): {text} → 287 W"]
+
+    @pytest.mark.parametrize("delta", [None, 0])
+    def test_unchanged_ftp_has_no_line(self, delta):
+        assert _lines(_BEST_PACE, ftp=290, ftp_delta=delta) == ["🏆 5 км — 22:38 (4:32/km)"]
+
+    @pytest.mark.parametrize(
+        "sport, head",
+        [
+            ("TrailRun", "⚡ FTP (Бег):"),
+            ("Ride", "⚡ FTP (Вело):"),
+            ("VirtualRide", "⚡ FTP (Вело):"),
+            ("Rowing", "⚡ FTP (Rowing):"),
+            (None, "⚡ FTP:"),
+        ],
+    )
+    def test_ftp_line_names_the_sport(self, sport, head):
+        assert _lines(sport=sport, ftp=290, ftp_delta=5) == [f"{head} +5 → 290 W"]
+
+    def test_order(self):
+        lines = _lines(
+            _pace(10000.0, 3000),
+            {**_BEST_POWER, "secs": 300},
+            _BEST_PACE,
+            _LTHR_UP,
+            {**_BEST_POWER, "secs": 5, "watts": 900},
+            _FTP_UP,
+            ftp=290,
+            ftp_delta=5,
+        )
+        assert [line.split(" — ")[0] for line in lines] == [
+            "⚡ FTP (Бег): 290 W (+5)",
+            "❤️ LTHR: 170 bpm",
+            "🏆 5s рекорд: 900 W",
+            "🏆 5m рекорд: 320 W",
+            "🏆 5 км",
+            "🏆 10 км",
+        ]
+
+    @pytest.mark.parametrize(
+        "item",
+        [
+            "not a dict",
+            {},
+            {"type": "SOMETHING_NEW", "value": 1},
+            {"type": "BEST_POWER", "watts": 320},
+            {"type": "BEST_POWER", "secs": 300, "watts": None},
+            {"type": "BEST_PACE", "secs": 1358},
+            {"type": "BEST_PACE", "distance": 5000.0, "secs": 0},
+            {"type": "LTHR_UP", "message": "text"},
+        ],
+    )
+    def test_incomplete_items_are_skipped(self, item):
+        assert _lines(item, _BEST_POWER) == ["🏆 5m рекорд: 320 W"]
+
+    def test_english(self):
+        set_language("en")
+        try:
+            lines = _lines(_FTP_UP, _BEST_POWER, _pace(400.0, 80), _BEST_PACE, ftp=290, ftp_delta=5)
+        finally:
+            set_language("ru")
+        assert lines == [
+            "⚡ FTP (Run): 290 W (+5) — 335 W for 8m",
+            "🏆 5m PR: 320 W",
+            "🏆 400 m — 1:20 (3:20/km)",
+            "🏆 5 km — 22:38 (4:32/km)",
+        ]
+
+    @pytest.mark.parametrize("items", [None, []])
+    def test_no_items(self, items):
+        assert build_achievement_lines(items, sport="Run", ftp=290, ftp_delta=0) == []
+
+
 class TestPostActivityEnrichment:
     """New blocks: distance/elevation, EF/decoupling, weather, CTL snapshot, achievements, zones."""
 
@@ -423,7 +558,7 @@ class TestPostActivityEnrichment:
         ach = _make_achievement(type="BEST_POWER", value=500.0, secs=5)
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=[ach])
         assert "🏆" in msg
-        assert "5s PR 500 W" in msg
+        assert "🏆 5s рекорд: 500 W" in msg
 
     def test_achievement_ftp_change(self):
         ach = _make_achievement(
@@ -434,14 +569,12 @@ class TestPostActivityEnrichment:
             extra={"delta": 5},
         )
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=[ach])
-        assert "⚡ FTP" in msg
-        assert "+5" in msg
-        assert "215" in msg
+        assert "⚡ FTP (Вело): +5 → 215 W" in msg
 
     def test_achievement_5min_pr(self):
         ach = _make_achievement(value=320.0, secs=300)
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=[ach])
-        assert "5m PR 320 W" in msg
+        assert "🏆 5m рекорд: 320 W" in msg
 
     def test_achievement_ftp_change_missing_delta_skipped(self):
         """FTP_CHANGE row with extra=None must NOT crash and must NOT render —
@@ -464,37 +597,46 @@ class TestPostActivityEnrichment:
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=[ach])
         assert "🏆" not in msg
 
-    def test_achievements_capped_at_four(self):
-        many = [_make_achievement(value=float(100 + i), secs=5) for i in range(8)]
-        msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=many)
-        assert msg.count("🏆") == 4
+    def test_achievements_are_not_capped(self):
+        """A run can set a pace record on every distance, and the card shows each one."""
+        distances = [400.0, 800.0, 1000.0, 1609.344, 3000.0, 5000.0, 10000.0]
+        rows = [
+            _make_achievement(type="BEST_PACE", value=None, secs=int(d * 0.3), extra=_pace(d, int(d * 0.3)))
+            for d in distances
+        ]
+        msg = build_post_activity_message(_make_activity(type="Run"), _make_hrv(activity_type="Run"), achievements=rows)
+        assert msg.count("🏆") == 7
+
+    def test_achievement_ftp_up_and_ftp_change_make_one_line(self):
+        rows = [
+            _make_achievement(type="FTP_UP", value=335.0, secs=480, ftp_at_time=290, extra=_FTP_UP),
+            _make_achievement(type="FTP_CHANGE", value=290.0, secs=None, ftp_at_time=290, extra={"delta": 5}),
+        ]
+        msg = build_post_activity_message(_make_activity(type="Run"), _make_hrv(activity_type="Run"), achievements=rows)
+        assert [line for line in msg.split("\n") if "FTP" in line] == ["⚡ FTP (Бег): 290 W (+5) — 335 W за 8m"]
+
+    def test_achievement_lthr_up(self):
+        row = _make_achievement(type="LTHR_UP", value=None, secs=None, extra=_LTHR_UP)
+        msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=[row])
+        assert "❤️ LTHR: 170 bpm — 98 % от 20 м при 173 уд./мин." in msg
 
     def test_achievement_ftp_change_promoted_above_power_prs(self):
-        """FTP_CHANGE leads the block even if a flood of power PRs precedes it in DB order.
-
-        Bulk-insert under one webhook gives every row the same ``created_at`` —
-        the DB-default sort can drown a big FTP bump under 4 small power PRs.
-        Priority sort fixes this without touching ``ActivityAchievement.save_bulk``.
-        """
+        """The FTP line leads the block even if power PRs precede it in DB order."""
         ftp = _make_achievement(type="FTP_CHANGE", value=215.0, secs=None, ftp_at_time=215, extra={"delta": 5})
         prs = [_make_achievement(value=float(200 + i), secs=5) for i in range(5)]
-        # FTP last in input order → must be first in output thanks to the priority sort.
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=prs + [ftp])
         first_ach_line = next(line for line in msg.split("\n") if "🏆" in line or "⚡ FTP" in line)
         assert first_ach_line.startswith("⚡ FTP")
 
-    def test_achievement_power_prs_sorted_by_watts_desc(self):
-        """Within BEST_POWER group: highest-watts PR first (headline number leads)."""
+    def test_achievement_power_prs_sorted_by_window(self):
         prs = [
-            _make_achievement(value=250.0, secs=300),  # 5min @ 250W
-            _make_achievement(value=500.0, secs=5),  # 5s @ 500W — should lead
-            _make_achievement(value=350.0, secs=60),  # 1min @ 350W
+            _make_achievement(value=250.0, secs=300),
+            _make_achievement(value=500.0, secs=5),
+            _make_achievement(value=350.0, secs=60),
         ]
         msg = build_post_activity_message(_make_activity(), _make_hrv(), achievements=prs)
         achievement_lines = [line for line in msg.split("\n") if "🏆" in line]
-        assert achievement_lines[0].endswith("500 W")  # 5s/500W headline
-        assert achievement_lines[1].endswith("350 W")
-        assert achievement_lines[2].endswith("250 W")
+        assert achievement_lines == ["🏆 5s рекорд: 500 W", "🏆 1m рекорд: 350 W", "🏆 5m рекорд: 250 W"]
 
     def test_hr_zone_bar_for_ride(self):
         msg = build_post_activity_message(_make_activity(type="Ride"), _make_hrv(), detail=_make_detail())

@@ -11,6 +11,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## All achievement types in Telegram (2026-12-22, issue 525)
+
+Уведомление «Новое достижение!» и карточка после тренировки показывают все четыре типа Intervals.icu: `BEST_POWER`, `BEST_PACE`, `LTHR_UP`, `FTP_UP`. Миграций нет: сырой payload уже лежит в `activity_achievements.extra`.
+
+- **Один форматтер** — `build_achievement_lines` (`tasks/formatter.py`). Уведомление передаёт ему сырой payload, поэтому уходит и при сбое записи в БД; карточка — строки из БД через `_build_achievements_from_rows`.
+- **FTP** — одна строка на активность, с видом спорта: у бега свой FTP. Если FTP не изменился, строки нет. При наличии `FTP_UP` синтетический `FTP_CHANGE` даёт только дельту. `watts` / `secs` у `FTP_UP` — это усилие, а не новый FTP; без `icu_rolling_ftp` строка не выводится.
+- **Порядок:** FTP, LTHR, рекорды мощности по окну, рекорды темпа по дистанции. Лимита нет.
+- **Плавание:** ярдовые дистанции скрыты, они почти повторяют метровые.
+- **Нет ни одной строки — уведомление не отправляется.** CTL остаётся контекстом и на отправку не влияет.
+- **Язык** — `User.language`, кроме `message` у `LTHR_UP`: его язык задаёт профиль Intervals.
+- **Tests:** `tests/api/test_notifications.py::TestAchievementLines`, `tests/tasks/test_activity_actors.py::TestAchievementNotification`.
+
+---
+
 ## Load progression in the weekly report (2026-12-19)
 
 Недельный отчёт называет, что именно выросло в беге или вело, и даёт сводку плана вместо пересказа календаря. Миграций нет, нового MCP-инструмента нет.
@@ -419,14 +433,14 @@ Post-activity Telegram notification (`tasks/formatter.py:build_post_activity_mes
   - **🌡 Weather** from `ActivityWeather` (temp, feels-like when delta ≥1°C, 💨 wind km/h with 8-octant direction RU/EN, headwind% when ≥25%, 🌧/❄️ precipitation). Skipped for indoor.
   - **PI** (polarization index) for activities ≥60 min — sub-hour workouts don't carry meaningful distribution signal.
   - **📊 CTL · ATL · TSB snapshot** from `ActivityDetail.{ctl,atl}_snapshot` (Phase 1 webhook capture).
-  - **🏆 Achievements** from `activity_achievements` (BEST_POWER + FTP_CHANGE) — priority sort: FTP_CHANGE first (semantically headline), then BEST_POWER by watts desc. Cap at 4 lines to bound message length.
+  - **🏆 Achievements** from `activity_achievements` — all four Intervals.icu types since 2026-12-22 (issue 525), one FTP line first, no line cap. Originally BEST_POWER + FTP_CHANGE only, capped at 4.
   - **Zone bars** (HR + Power for Ride, HR + Pace for Run, HR for Swim) — Unicode block chars (█▏▎▍▌▋▊▉) computed in eighths so sub-1%-width zones still render a sliver instead of disappearing, padded to fixed `_BAR_WIDTH=18` with `░` (the "не во всю длину" fix) + per-zone label row `Z1 32m · Z2 14m`.
-- **Actor wiring** — `_actor_send_activity_notification` (`tasks/actors/activities.py`) now fetches `ActivityDetail`, `ActivityWeather`, and a tenant-scoped `select(ActivityAchievement).where(user_id, activity_id)` list in the same sync session as the existing `Activity`/`ActivityHrv` reads. Achievement notification stays as a separate actor (`actor_send_achievement_notification`) — accept the rare double-display for an outage safety net (см. design discussion 2026-05-11).
+- **Actor wiring** — `_actor_send_activity_notification` (`tasks/actors/activities.py`) now fetches `ActivityDetail`, `ActivityWeather`, and a tenant-scoped `select(ActivityAchievement).where(user_id, activity_id)` list in the same sync session as the existing `Activity`/`ActivityHrv` reads. Achievement notification stays as a separate actor (`actor_send_achievement_notification`) — accept the double display for an outage safety net (см. design discussion 2026-05-11; confirmed 2026-12-22). The double display is the normal case for today's activity with a record, not a rare one.
 - **Tenant guard** — explicit `if activity_row.user_id != user.id: return` after the Activity fetch. `ActivityDetail` and `ActivityWeather` have no `user_id` column (transitive FK scoping), so a stray Dramatiq replay with a foreign `activity_id` could otherwise render that tenant's data into THIS user's chat. Defense in depth on top of the FK chain — per security review §Medium.
 - **Webapp `Activity.tsx`** — old `ZoneChart` (50px chart.js bar inside a padded card) replaced with `ZoneBar size="detail"` wrapped in a single full-width surface. All three bars (HR / Power / Pace) live in one card so the spacing reads as a unit. `ZONE_COLORS` extended 5 → 7 (blue/green/amber/orange/red/magenta/purple); `ZONE_LABELS` extended to Z7. Modulo color fallback cycles if Intervals ever ships an 8th zone. `ZoneChart.tsx` deleted (dead after replacement).
 - **`format_pace`** — switched truncation → rounding so 290.6 s/km → 4:51 (not 4:50). Affects derived paces in the new card; ramp-test path already feeds an int, so no behavioral change there.
 - **i18n** — `ощущается → feels` / `встречный → headwind` added to `locale/en/.../messages.po`, compiled via `pybabel compile`.
-- **Tests** — `tests/api/test_notifications.py::TestPostActivityEnrichment` (27 cases: distance/elevation, EF/decoupling thresholds, weather, polarization gating, achievements (PR/FTP/priority sort/cap), zone bars (proportional + full-width padding), legacy signature). `tests/tasks/test_activity_actors.py::TestActivityNotificationTenantGuard` — tenant-mismatch regression. All 83 in the affected suite pass.
+- **Tests** — `tests/api/test_notifications.py::TestPostActivityEnrichment` (27 cases: distance/elevation, EF/decoupling thresholds, weather, polarization gating, achievements (all four types, sort by window, no cap), zone bars (proportional + full-width padding), legacy signature). `tests/tasks/test_activity_actors.py::TestActivityNotificationTenantGuard` — tenant-mismatch regression. All 83 in the affected suite pass.
 - **Out of scope** — Plan compliance % surfacing in the card (would need a `paired_event_id` → `ScheduledWorkout` lookup; defer until a use case emerges).
 
 ---

@@ -163,6 +163,15 @@ msgstr "New achievement!"
 msgid "рекорд"
 msgstr "PR"
 
+msgid "за"
+msgstr "for"
+
+msgid "км"
+msgstr "km"
+
+msgid "м"
+msgstr "m"
+
 msgid "ПОРОГИ — РАССМОТРИ ОБНОВЛЕНИЕ"
 msgstr "THRESHOLDS — CONSIDER UPDATING"
 
