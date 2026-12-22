@@ -359,3 +359,35 @@ class TestStubResponse:
         row = Activity.get_windowed(user_id=1, as_of=date(2026, 3, 15))[0]
         assert (row.type, row.icu_training_load, row.moving_time, row.average_hr) == ("Run", 80.0, 3600, 145.0)
         assert (row.source, row.device_name) == ("GARMIN_CONNECT", "Edge 840")
+
+
+class TestLoadSourceFields:
+    """The five load fields change together (issue #532)."""
+
+    @staticmethod
+    def _activity(id: str = "l1", **loads) -> ActivityDTO:
+        return _make_activity(id=id).model_copy(update=loads)
+
+    @staticmethod
+    async def _stored(activity_id: str = "l1") -> tuple:
+        row = await _get_activity(activity_id)
+        return tuple(getattr(row, name) for name in Activity.LOAD_SOURCE_FIELDS)
+
+    async def test_new_row_stores_the_fields(self):
+        await Activity.save_bulk(1, activities=[self._activity(power_load=41, hr_load=41, hr_load_type="HRSS")])
+
+        assert await self._stored() == (41, 41, None, "HRSS", None)
+
+    async def test_recalculation_replaces_the_whole_set(self):
+        await Activity.save_bulk(1, activities=[self._activity(power_load=41, hr_load=39, hr_load_type="HRSS")])
+        await Activity.save_bulk(1, activities=[self._activity(pace_load=23, pace_load_type="RUN")])
+
+        assert await self._stored() == (None, None, 23, None, "RUN")
+
+    async def test_batch_with_a_stub_and_a_recalculation(self):
+        loads = {"hr_load": 33, "hr_load_type": "HRSS"}
+        await Activity.save_bulk(1, activities=[self._activity("l1", **loads), self._activity("l2", **loads)])
+        await Activity.save_bulk(1, activities=[self._activity("l1"), self._activity("l2", power_load=50)])
+
+        assert await self._stored("l1") == (None, 33, None, "HRSS", None)
+        assert await self._stored("l2") == (50, None, None, None, None)

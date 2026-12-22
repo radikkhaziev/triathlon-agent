@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
     delete,
     func,
     select,
@@ -56,6 +57,13 @@ class Activity(Base):
     start_date_local: Mapped[str] = mapped_column(String, index=True)  # "YYYY-MM-DD"
     type: Mapped[str | None] = mapped_column(String, nullable=True)  # Ride, Run, Swim, ...
     icu_training_load: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The loads Intervals.icu calculated; it uses one of them as `icu_training_load`.
+    # Read the source through `data/utils.py:training_load_source`.
+    power_load: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hr_load: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pace_load: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hr_load_type: Mapped[str | None] = mapped_column(String, nullable=True)  # AVG_HR | HR_ZONES | HRSS
+    pace_load_type: Mapped[str | None] = mapped_column(String, nullable=True)  # SWIM | RUN
     moving_time: Mapped[int | None] = mapped_column(Integer, nullable=True)  # seconds
     average_hr: Mapped[float | None] = mapped_column(Float, nullable=True)  # avg heart rate
     is_race: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
@@ -75,6 +83,8 @@ class Activity(Base):
     paired_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fit_file_path: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    LOAD_SOURCE_FIELDS = ("power_load", "hr_load", "pace_load", "hr_load_type", "pace_load_type")
 
     # --- CRUD ---
 
@@ -104,6 +114,7 @@ class Activity(Base):
                 "start_date_local": str(a.start_date_local)[:10],
                 "type": a.type,
                 "icu_training_load": a.icu_training_load,
+                **{name: getattr(a, name) for name in cls.LOAD_SOURCE_FIELDS},
                 "moving_time": a.moving_time,
                 "average_hr": a.average_hr,
                 "is_race": getattr(a, "is_race", False),
@@ -127,6 +138,9 @@ class Activity(Base):
             logger.warning("Activity.save_bulk: user_id=%d does not own activities %s, skipped", user_id, foreign_ids)
 
         stmt = insert(cls).values(values)
+        # The five load fields describe one calculation, so they change together.
+        # A record without any load is a stub and keeps the stored set.
+        has_loads = func.num_nonnulls(stmt.excluded.power_load, stmt.excluded.hr_load, stmt.excluded.pace_load) > 0
         # is_race / sub_type: locally tagged races (via bot tag_race) must survive re-sync.
         # Intervals.icu is not the source of truth for race tagging, so we OR-merge the flag
         # and keep the existing sub_type when it was already set locally.
@@ -140,6 +154,10 @@ class Activity(Base):
                 **{
                     name: func.coalesce(stmt.excluded[name], getattr(cls, name))
                     for name in ("type", "icu_training_load", "moving_time", "average_hr", "source", "device_name")
+                },
+                **{
+                    name: case((has_loads, stmt.excluded[name]), else_=getattr(cls, name))
+                    for name in cls.LOAD_SOURCE_FIELDS
                 },
                 "is_race": cls.is_race | stmt.excluded.is_race,
                 "sub_type": func.coalesce(cls.sub_type, stmt.excluded.sub_type),

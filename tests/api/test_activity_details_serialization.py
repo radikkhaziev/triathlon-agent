@@ -1,5 +1,7 @@
+import pytest
+
 from api.routers.activities import activity_details
-from data.db import Activity, ActivityDetail, ActivityHrv, User, get_session
+from data.db import Activity, ActivityDetail, ActivityHrv, AthleteSettings, User, get_session
 from data.utils import serialize_activity_details
 
 
@@ -54,3 +56,22 @@ async def test_activity_response_names_missing_hrv_reason() -> None:
 
     assert (with_row["hrv_status"], with_row["hrv"]) == ("no_rr_data", None)
     assert (without_row["hrv_status"], without_row["hrv"]) == ("not_processed", None)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"icu_training_load": 41.0, "power_load": 41, "hr_load": 41}, "hr"),  # equal: the synced order decides
+        ({"icu_training_load": 41.0}, "unknown"),
+        ({}, None),
+    ],
+)
+async def test_activity_response_names_the_tss_source(fields, expected) -> None:
+    async with get_session() as session:
+        session.add(Activity(id="i8", user_id=1, start_date_local="2026-12-19", type="Ride", **fields))
+        await session.commit()
+    await AthleteSettings.upsert(user_id=1, sport="Ride", load_order="HR_POWER_PACE")
+
+    payload = await activity_details("i8", user=await User.get_by_id(1))
+
+    assert payload["training_load_source"] == expected

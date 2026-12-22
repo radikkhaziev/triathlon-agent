@@ -13,7 +13,7 @@
 | MCP tools | `mcp_server/tools/user_facts.py` (`save_fact` / `list_facts` / `deactivate_fact` / `reactivate_fact` / `get_fact_metrics`) |
 | Static prompt + render | `bot/prompts.py:get_static_system_prompt`, `render_athlete_block`, `_facts_block` |
 | Two-segment cache | `bot/agent.py:_run_tool_use_loop` (system: list[dict] с двумя `cache_control`) |
-| Undo registry | `bot/main.py:_UNDOABLE_TOOLS`, `_extract_pending_undoable`, `fact_undo` callback |
+| Undo registry | `bot/main.py:_UNDOABLE_TOOLS`, `_extract_turn_undoables`, `_undo_row`, `_stash_undo`, `fact_undo` callback |
 | Tool filter inclusion | `bot/tool_filter.py` (tracking group, ALWAYS_INCLUDE) |
 
 **Related:**
@@ -141,10 +141,17 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 1. Tool коммитит сразу в tool-use-loop. `save_fact` пишет `source='tool'`, `deactivate_fact` ставит `deactivated_at=now()`.
 2. `handle_chat_message` зовёт `agent.chat(..., tool_calls_filter={"save_fact", "deactivate_fact"})` и получает `ChatResult.tool_calls`.
-3. Если среди tool_calls есть любой из них — handler читает `fact_id` из `tool_call.result`, кладёт в `context.user_data` и **добавляет к ответному сообщению** inline-кнопку:
+3. `_extract_turn_undoables` собирает **все** мутации хода в порядке вызова (`fact_id` из `tool_call.result`). Упавшие вызовы и `deactivated: false` пропускаются: откатывать нечего. Список уходит в `context.user_data`, а к ответному сообщению **добавляется одна** inline-кнопка:
    - `save_fact` → «🗑 Забудь это» (undo = `deactivate_fact`)
    - `deactivate_fact` → «↩️ Вернуть» (undo = `reactivate_fact`)
-4. Callback `fact_undo`: pop stash из `user_data` + прямой `MCPClient.call_tool(undo_tool, undo_args)` без повторной Claude-инференции.
+   - несколько мутаций → «↩️ Отменить всё (N)»
+4. Callback `fact_undo`: pop stash из `user_data` + прямой `MCPClient.call_tool(undo_tool, undo_args)` на каждую мутацию, **с последней к первой**, без повторной Claude-инференции. Сбой одного вызова не прерывает остальные; пользователь видит «Отменено X из N».
+
+**Почему одна кнопка на ход, а не по кнопке на факт (#242).** Главный случай нескольких мутаций — замена факта (`deactivate_fact` + `save_fact`): правильная отмена убирает новый факт и возвращает старый вместе. Обратный порядок нужен для «save X → deactivate X»: X должен остаться неактивным.
+
+**Известные ограничения:**
+- Один факт из нескольких кнопкой не отменить — только текстом («забудь про семью»).
+- Факты, вытесненные по cap (`evicted_ids`), откат не возвращает: `reactivate` не проверяет cap.
 
 **Симметричная защита для `deactivate_fact`:** если Claude галлюцинирует и деактивирует валидный факт, пользователь узнает об этом дни спустя. Асимметрия (save защищён, deactivate нет) создаёт silent data-loss. Один registry покрывает оба случая.
 
@@ -394,7 +401,7 @@ MCP tool `get_fact_metrics()` — **per-user**, как все остальные
 2. **Ограничение количества.** Решено: per-topic cap через dict `TOPIC_CAPS` (injury=5, health=5, default=3) + global hard cap 200 (автоматический trimming) + soft warning на >50 (§3).
 3. **Phase 2 trigger.** Минимум данных для надёжного ratio: `total_chat_msgs_30d >= 100`. Если выполнено **И** `tool_facts_per_100_msgs < 3` — включаем extractor для этого юзера. При `msgs < 100` не триггерим вообще: ratio на малой выборке шумный (у тихого юзера 0/10 даст нулевой ratio, но проблемы нет — просто мало данных).
 4. **Morning report inject.** Решено: Phase 1 не инжектим (`render_athlete_block(user, include_facts=False)`). Revisit после ≥2 недель данных.
-5. **Sensitive topics injection.** Факты `topic=health`/`family` могут быть чувствительными. Инжектим их наравне с остальными (иначе теряется смысл памяти), но не логируем тело факта в Sentry breadcrumbs — только `topic` + `fact_id`. См. §12.
+5. **Sensitive topics injection.** Факты `topic=health`/`family` могут быть чувствительными. Инжектим их наравне с остальными (иначе теряется смысл памяти), но не логируем тело факта в Sentry breadcrumbs — только `topic` + `fact_id`. Локальные переменные стека в Sentry не отправляются (#520); скрытие по ключам действует для `extra`, `contexts`, breadcrumbs. См. §12.
 6. **Anthropic retention.** Факты из блока «Что я помню о тебе» уходят как часть system prompt'а в Anthropic API. Они **retain'ятся** согласно zero-retention policy (по умолчанию 30 дней на abuse monitoring, zero-retention для Tier 3 / enterprise agreements). Для `health`/`family` это означает: чувствительный текст на стороне провайдера до 30 дней. Trade-off осознанный — self-hosted LLM сравнимого качества стоит 10×+ и недоступен в проектом бюджете. Документируем в `docs/MULTI_TENANT_SECURITY_SPEC.md` при первой multi-tenant enrollment (issue T6).
 
 ---
@@ -406,6 +413,6 @@ MCP tool `get_fact_metrics()` — **per-user**, как все остальные
 - `data/db/user_fact.py` — tenant filtering в каждом `@classmethod`, в том числе в `reactivate_fact` (особая точка — обходит обычную «save→active» семантику, легко случайно забыть tenant guard).
 - `mcp_server/tools/user_facts.py` — использование `get_current_user_id()`, без `user_id` в параметрах.
 - `bot/prompts.py:render_athlete_block` — факты текущего пользователя подтягиваются по его `user_id`, не кэшируются between-users; единая точка reader'а (§5), chance на кросс-tenant leak сосредоточен в одной функции.
-- Sentry data scrubbing: `fact` body не попадает в breadcrumbs / event extra (см. §11.5), только `topic` и `fact_id`.
+- Sentry data scrubbing: `fact` body не попадает в breadcrumbs / event extra (см. §11.5), только `topic` и `fact_id`; локальные переменные стека не отправляются (`include_local_variables=False`).
 - Unit-тест: пользователь A не видит факты пользователя B через MCP (`list_facts`, `reactivate_fact`).
 - Anthropic retention (§11.6) — убедиться что `health` / `family` факты документированы в `MULTI_TENANT_SECURITY_SPEC.md` как acknowledged 30-day vendor retention (не surprise для аудита).

@@ -11,6 +11,47 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## TSS source of each activity (#532, 2026-12-22)
+
+У каждой активности с TSS видно, на чём он основан: мощность, пульс или темп. Источник показывают `get_activities`, `get_activity_details`, сообщение после тренировки (`| TSS 41 (мощность)`) и страница `/activity/:id`.
+
+- **Данные** (миграция `e2f3a4b5c6d7`) — `activities.power_load` / `hr_load` / `pace_load` / `hr_load_type` / `pace_load_type` и `athlete_settings.load_order`. Колонки в `activities`, а не в `activity_details`: `ACTIVITY_UPDATED` и `ACTIVITY_ANALYZED` пишут только `activities`, поэтому после пересчёта TSS источник обновляется вместе с ним.
+- **Правило** — `data/utils.py:training_load_source`. Intervals.icu источник не называет, поэтому это нагрузка, равная TSS; при равенстве нескольких решает `load_order` вида спорта, без него — `POWER_HR_PACE`. TSS, исправленный вручную, и активность без этих полей — `unknown` («источник неизвестен»).
+- **Запись** — `Activity.save_bulk` меняет пять полей только вместе. Запись без единой нагрузки (заглушка) сохранённый набор не трогает.
+- **Списочный endpoint** отдаёт эти поля, если назвать их в `fields=` (проверено 2026-12-22).
+- **Старые активности** — `scripts/backfill_training_load_source.py`: один запрос на год истории атлета, повторный запуск безопасен. До запуска у них «источник неизвестен».
+- **Webapp** — `training_load_source` в `GET /api/activity/{id}/details`. С планом источник стоит под фактом в строке «Нагрузка», без плана — в строке под ESS. Подсказки `tss` и `ess` больше не говорят, что TSS считается только по мощности или темпу.
+- **Не показывают источник** (решение владельца): недельный и вечерний отчёты, сообщение о гонке, календарь и список недели в webapp.
+- **Tests:** `tests/data/test_training_load_source.py`, `tests/mcp/test_training_load_source.py`, `tests/db/test_activity_save_bulk.py::TestLoadSourceFields`, `tests/api/test_activity_details_serialization.py`, `tests/scripts/test_backfill_training_load_source.py`.
+
+---
+
+## Sentry gets no stackframe local vars and no actor arguments (#520, #538, 2026-12-22)
+
+При ошибке в чате в Sentry уходили локальные переменные стека, а в них текст промпта: факты памяти, профиль, тренировки. Теперь `init_sentry` передаёт `include_local_variables=False` для API, воркеров и бота.
+
+- **Почему не список имён** — кадры `anthropic` держат тот же запрос в `options` и `opts`, обработчики — текст сообщения в `update`. Такие имена слишком общие, чтобы скрывать их по ключу.
+- **Скрытие по ключам** (`SENSITIVE_KEYS`, `SENSITIVE_EXACT_KEYS`) осталось для `extra`, `contexts`, заголовков и breadcrumbs. Проход по `vars` кадров удалён.
+- **Цена** — в событии нет значений переменных. Остаются стек, текст исключения, breadcrumbs и `user_id` (чат, API, MCP, воркеры).
+- **Тело запроса и query string** не отправляются, как и в трейсах: в режиме webhook тело — это update Telegram с текстом атлета.
+- **Аргументы акторов (#538)** — при падении актора воркер Dramatiq пишет ERROR-лог с сообщением целиком (`args`, `kwargs`), и этот лог становится событием Sentry. `_drop_actor_arguments` оставляет в нём имя актора, `message_id` и тег `user_id`. Блок `contexts.dramatiq.data` удаляется, как в трейсах.
+- **Tests:** `tests/test_sentry_config.py::TestChatErrorEvent`, `::TestActorErrorEvent` — события собирает настоящий SDK.
+
+---
+
+## One undo button reverses all fact changes of a turn (#242, 2026-12-22)
+
+Если модель за ход меняет несколько фактов, под ответом одна кнопка «↩️ Отменить всё (N)», и тап откатывает их все. Раньше кнопка отменяла только последнее изменение: при замене факта новый удалялся, а старый не возвращался. Миграций нет, MCP не менялся.
+
+- **`_extract_turn_undoables`** (`bot/main.py`) — все `save_fact` / `deactivate_fact` хода в порядке вызова. `deactivate_fact` с `deactivated: false` больше не даёт кнопку: она «возвращала» факт, который был неактивен до хода.
+- **`_undo_row` / `_stash_undo`** — вместо четырёх копий в обработчиках текста, фото и `/workout`. Ход с одной мутацией: подписи и ответы прежние.
+- **`fact_undo`** — откат с последней мутации к первой; сбой одного вызова не прерывает остальные, ответ — «Отменено X из N».
+- **Переводы** — английские тексты для новых строк и для четырёх старых ответов кнопки, у которых их не было.
+- **Не закрыто:** один факт из нескольких — только текстом; вытесненные по cap не возвращаются; тап по undo и его 10-минутный таймер снимают и кнопки preview (#540).
+- **Tests:** `tests/bot/test_undo_button.py`.
+
+---
+
 ## Chat exchanges are stored for analysis (2026-12-22)
 
 Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Приложение таблицу не читает, анализ — через `psql`.

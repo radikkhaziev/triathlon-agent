@@ -335,6 +335,27 @@ msgstr "🗑 Fact deleted."
 msgid "↩️ Факт восстановлен."
 msgstr "↩️ Fact restored."
 
+msgid "↩️ Отменить всё ({n})"
+msgstr "↩️ Undo all ({n})"
+
+msgid "↩️ Отменено изменений: {n}."
+msgstr "↩️ Changes undone: {n}."
+
+msgid "Отменено {done} из {total}. Остальное попроси исправить текстом."
+msgstr "Undone {done} of {total}. Ask me in the chat to fix the rest."
+
+msgid "Нечего отменять — кнопка истекла."
+msgstr "Nothing to undo — the button has expired."
+
+msgid "Не получилось отменить — попробуй написать в чате."
+msgstr "Couldn't undo — try asking in the chat."
+
+msgid "Не удалось отменить, попробуй ещё раз."
+msgstr "Couldn't undo, try again."
+
+msgid "Кнопка уже сработала раньше."
+msgstr "This button has already been used."
+
 msgid "Дневной лимит сообщений исчерпан ({used}/{limit}). Попробуй завтра."
 msgstr "Daily message limit reached ({used}/{limit}). Try again tomorrow."
 
@@ -378,3 +399,15 @@ msgstr "Use a chest strap and turn on HRV recording on the watch. An optical sen
 
 msgid "Проверь нагрудный датчик: смочи электроды, затяни ремень, замени батарейку."
 msgstr "Check the chest strap: wet the electrodes, tighten the strap, replace the battery."
+
+msgid "мощность"
+msgstr "power"
+
+msgid "пульс"
+msgstr "heart rate"
+
+msgid "темп"
+msgstr "pace"
+
+msgid "источник неизвестен"
+msgstr "source unknown"

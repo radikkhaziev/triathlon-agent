@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from bot.i18n import _, get_language
 from config import settings
 from data.db.dto import DRIFT_FTP_WATTS, DRIFT_LTHR_BPM, DRIFT_PACE_SEC_PER_KM, DRIFT_R2_HIGH, DRIFT_R2_MEDIUM
-from data.utils import normalize_sport
+from data.utils import normalize_sport, training_load_source
 from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
@@ -136,8 +136,12 @@ def _format_pace_sec_per_100m(sec_per_km: float | None) -> str | None:
     return f"{m}:{s:02d}/100m"
 
 
-def _build_header_line(activity: Activity, detail: ActivityDetail | None) -> str:
-    """First line: emoji + sport + duration + distance + elevation + TSS."""
+def _training_load_source_label(source: str) -> str:
+    return {"power": _("мощность"), "hr": _("пульс"), "pace": _("темп")}.get(source, _("источник неизвестен"))
+
+
+def _build_header_line(activity: Activity, detail: ActivityDetail | None, load_order: str | None) -> str:
+    """First line: emoji + sport + duration + distance + elevation + TSS with its source."""
     emoji = sport_emoji(activity.type)
     dur = format_duration(activity.moving_time)
     parts: list[str] = [f"{emoji} {activity.type or '?'} {dur}"]
@@ -151,8 +155,9 @@ def _build_header_line(activity: Activity, detail: ActivityDetail | None) -> str
         parts.append(f"↑{int(round(detail.elevation_gain))} m")
 
     header = " · ".join(parts)
-    if activity.icu_training_load:
-        header += f" | TSS {activity.icu_training_load:.0f}"
+    source = training_load_source(activity, load_order)
+    if source:
+        header += f" | TSS {activity.icu_training_load:.0f} ({_training_load_source_label(source)})"
     return header
 
 
@@ -507,6 +512,7 @@ def build_post_activity_message(
     detail: ActivityDetail | None = None,
     weather: ActivityWeather | None = None,
     achievements: list[ActivityAchievement] | None = None,
+    load_order: str | None = None,
 ) -> str:
     """Build post-activity notification.
 
@@ -520,11 +526,13 @@ def build_post_activity_message(
     distance, EF/decoupling, weather, CTL/TSB snapshot, zone bars, and PRs. All
     optional — kept defaultable so callers that don't load those rows (legacy
     tests, simple synthesis paths) keep working without a refactor.
+
+    ``load_order`` is ``AthleteSettings.load_order`` of the activity's sport.
     """
     if race is not None:
         return _build_post_race_message(activity, race)
 
-    lines: list[str] = [_build_header_line(activity, detail)]
+    lines: list[str] = [_build_header_line(activity, detail, load_order)]
 
     summary = _build_summary_line(activity, detail)
     if summary:

@@ -9,21 +9,23 @@ Covers:
 - actor_send_user_morning_report: TelegramTool call, non-owner skip
 """
 
+import asyncio
 from datetime import date
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
-from data.db import Activity, ActivityDetail, ActivityHrv, User, get_sync_session
+from data.db import Activity, ActivityDetail, ActivityHrv, AthleteSettings, User, get_session, get_sync_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
 from tasks.actors.activities import (
     _actor_download_fit_file,
+    _actor_send_activity_notification,
     _actor_update_analityc_tables,
     actor_send_achievement_notification,
 )
-from tasks.dto import DurabilityDTO, FitProcessingResultDTO
+from tasks.dto import DurabilityDTO, FitProcessingResultDTO, local_today
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -1366,6 +1368,32 @@ class TestActivityNotificationLinkButton:
         link_btn = keyboard[0][0]
         assert "callback_data" not in link_btn
         assert link_btn["web_app"]["url"].endswith("/activity/i999")
+
+
+async def test_activity_notification_uses_the_load_order_of_the_sport(monkeypatch):
+    """Equal power and HR loads: the synced setting decides which one the card names (#532)."""
+    today = local_today()
+    async with get_session() as session:
+        session.add(
+            Activity(
+                id="i532",
+                user_id=1,
+                type="Ride",
+                start_date_local=str(today),
+                icu_training_load=41,
+                power_load=41,
+                hr_load=41,
+            )
+        )
+        await session.commit()
+    await AthleteSettings.upsert(user_id=1, sport="Ride", load_order="HR_POWER_PACE")
+    await AthleteSettings.upsert(user_id=1, sport="Run", load_order="POWER_HR_PACE")
+
+    tg = MagicMock()
+    monkeypatch.setattr("tasks.actors.activities.TelegramTool", lambda user: tg)
+    await asyncio.to_thread(_actor_send_activity_notification, None, _user(), "i532")
+
+    assert "TSS 41 (пульс)" in tg.send_message.call_args.kwargs["text"]
 
 
 _HRV_STATUSES = ["processed", "no_rr_data", "too_short", "low_quality"]

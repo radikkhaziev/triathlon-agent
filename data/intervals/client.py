@@ -448,7 +448,8 @@ class IntervalsClientBase:
             # add it here too.
             "fields": (
                 "id,start_date_local,type,icu_training_load,moving_time,"
-                "average_heartrate,race,sub_type,source,device_name,icu_rpe,compliance"
+                "average_heartrate,race,sub_type,source,device_name,icu_rpe,compliance,"
+                "power_load,hr_load,pace_load,hr_load_type,pace_load_type"
             ),
         }
         return RequestSpec(

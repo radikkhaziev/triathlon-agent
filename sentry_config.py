@@ -3,6 +3,7 @@
 import re
 
 import sentry_sdk
+from dramatiq.broker import MessageProxy
 from sentry_sdk.integrations.dramatiq import DramatiqIntegration
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -21,21 +22,16 @@ SENSITIVE_KEYS = {
     "jwt",
     "authorization",
     "cookie",
-    # Long-term user memory body (USER_CONTEXT_SPEC §11.5). Any exception
-    # inside ``UserFact.save_with_cap`` / ``save_fact`` would otherwise leak
-    # the 300-char fact text — which for ``topic='health'`` / ``'family'`` is
-    # PII — through Sentry stackframe local vars.
+    # Long-term user memory body (USER_CONTEXT_SPEC §11.5): PII for
+    # ``topic='health'`` / ``'family'``. Covers ``extra``, ``contexts`` and
+    # breadcrumbs; request bodies and stackframe local vars are never sent.
     "fact",
 }
 
-# Frame vars that hold MCP tool arguments (FastMCP internals + our tool params).
+# Keys that hold MCP tool arguments. Same event sections as SENSITIVE_KEYS.
 # Matched exactly: as substrings these names would redact unrelated keys.
 SENSITIVE_EXACT_KEYS = {
     "arguments",
-    "arguments_to_validate",
-    "arguments_pre_parsed",
-    "arguments_parsed_dict",
-    "arguments_parsed_model",
     "kwargs",
     "note",
 }
@@ -132,6 +128,8 @@ def _before_send(event, hint):
     probe over a serialized event finds no credential markers — the common
     case for application errors that carry no secrets.
     """
+    _drop_request_content(event)
+    _drop_actor_arguments(event, hint)
     if _event_has_credential_markers(event):
         _walk_strings(event)
     _drop_mcp_arguments(event)
@@ -141,24 +139,8 @@ def _before_send(event, hint):
         if isinstance(data, dict):
             _scrub_dict(data)
 
-    request = event.get("request", {})
-    _scrub_dict(request.get("headers", {}))
-    if isinstance(request.get("data"), dict):
-        _scrub_dict(request["data"])
-
     for crumb in event.get("breadcrumbs", {}).get("values", []):
         _scrub_dict(crumb.get("data", {}))
-
-    # Stackframe vars — keyed dict scrub (plus the string walk above already
-    # rewrote any sensitive values that appeared as raw strings).
-    for exc_info in event.get("exception", {}).get("values", []):
-        for frame in exc_info.get("stacktrace", {}).get("frames", []):
-            if frame.get("vars"):
-                _scrub_dict(frame["vars"])
-    for thread in event.get("threads", {}).get("values", []):
-        for frame in thread.get("stacktrace", {}).get("frames", []):
-            if frame.get("vars"):
-                _scrub_dict(frame["vars"])
 
     return event
 
@@ -177,18 +159,51 @@ def _drop_mcp_arguments(event) -> None:
                 del data[key]
 
 
-def _before_send_transaction(event, hint):
-    """Scrub traces. Sentry does not pass transactions through ``before_send``.
-
-    A trace needs timings, not content: request bodies (chat messages, wellness
-    webhooks), query strings (OAuth ``code``), actor arguments and MCP tool
-    arguments are dropped. Credentials are redacted in headers, span
-    descriptions and URLs, e.g. the bot token in ``api.telegram.org`` calls.
+def _drop_request_content(event) -> None:
+    """Remove the body (chat messages, wellness webhooks) and the query string (OAuth
+    ``code``). The FastAPI integration sends both even with ``send_default_pii=False``.
     """
     request = event.get("request", {})
     request.pop("data", None)
     request.pop("query_string", None)
     _scrub_dict(request.get("headers", {}))
+
+
+def _drop_actor_arguments(event, hint) -> None:
+    """Remove Dramatiq actor arguments: user DTOs, wellness data, report text (#538).
+
+    A failed actor reaches Sentry through the worker's own ERROR log, which formats
+    the whole message with its arguments. Only the actor name, the message id and the
+    ``user_id`` tag stay.
+    """
+    event.get("contexts", {}).get("dramatiq", {}).pop("data", None)
+
+    record = hint.get("log_record")
+    if record is None or not isinstance(record.args, tuple):
+        return
+    message = next((arg for arg in record.args if isinstance(arg, MessageProxy)), None)
+    if message is None:
+        return
+    params = [f"{a.actor_name} [{a.message_id}]" if isinstance(a, MessageProxy) else a for a in record.args]
+    event["logentry"] = {
+        "message": record.msg,
+        "formatted": record.msg % tuple(params),
+        "params": [str(param) for param in params],
+    }
+    user = message.kwargs.get("user")
+    user_id = user.get("id") if isinstance(user, dict) else message.kwargs.get("user_id")
+    if user_id is not None:
+        event.setdefault("tags", {})["user_id"] = user_id
+
+
+def _before_send_transaction(event, hint):
+    """Scrub traces. Sentry does not pass transactions through ``before_send``.
+
+    A trace needs timings, not content: request bodies, query strings, actor
+    arguments and MCP tool arguments are dropped. Credentials are redacted in headers, span
+    descriptions and URLs, e.g. the bot token in ``api.telegram.org`` calls.
+    """
+    _drop_request_content(event)
     event.get("contexts", {}).get("dramatiq", {}).pop("data", None)
     _drop_mcp_arguments(event)
 
@@ -216,8 +231,8 @@ def _walk_strings(node) -> None:
     """Recursively rewrite every string leaf in the event tree through `_scrub_text`.
 
     Covers exception.values[*].value, event.message, logentry.message,
-    breadcrumb messages, extra dict values, threads frames — every leak path
-    at once, instead of hand-listing known keys that decay as Sentry evolves.
+    breadcrumb messages, extra dict values — every leak path at once, instead
+    of hand-listing known keys that decay as Sentry evolves.
     """
     if isinstance(node, dict):
         for k, v in node.items():
@@ -276,6 +291,9 @@ def init_sentry():
             ),
         ],
         send_default_pii=False,
+        # Frames hold the chat prompt, facts and messages under names we cannot list
+        # (``options`` in anthropic, ``update`` in PTB), so no local vars at all (#520).
+        include_local_variables=False,
         traces_sample_rate=0.01,
         auto_session_tracking=False,
     )
