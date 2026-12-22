@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from data.db import Activity, ActivityHrv, get_session
+from data.utils import hrv_analysis_status
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 
@@ -23,14 +24,17 @@ async def get_activity_hrv(activity_id: str) -> dict:
 
     if not row:
         return {
-            "error": f"No HRV analysis for activity {activity_id}. Either not processed yet or not a bike/run activity."
+            "activity_id": activity_id,
+            "date": activity.start_date_local,
+            "activity_type": activity.type,
+            "hrv_status": hrv_analysis_status(activity, None),
         }
 
     result = {
         "activity_id": activity_id,
         "date": activity.start_date_local if activity else None,
         "activity_type": row.activity_type,
-        "processing_status": row.processing_status,
+        "hrv_status": hrv_analysis_status(activity, row),
     }
 
     if row.processing_status != "processed":

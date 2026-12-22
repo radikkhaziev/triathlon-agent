@@ -15,10 +15,15 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from data.db import Activity, ActivityDetail, User, get_sync_session
+from data.db import Activity, ActivityDetail, ActivityHrv, User, get_sync_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
-from tasks.actors.activities import actor_send_achievement_notification
+from tasks.actors.activities import (
+    _actor_download_fit_file,
+    _actor_update_analityc_tables,
+    actor_send_achievement_notification,
+)
+from tasks.dto import DurabilityDTO, FitProcessingResultDTO
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -450,8 +455,6 @@ class TestActorDownloadFitFile:
 
     def test_skips_when_activity_not_found(self):
         """No activity row → returns immediately without downloading."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         mock_session = self._mock_session(None)
 
@@ -467,7 +470,6 @@ class TestActorDownloadFitFile:
         """IntervalsRateLimitError must escape the broad ``except Exception`` —
         QuotaAwareRetries re-enqueues it; swallowing = FIT lost + Sentry noise."""
         from data.intervals.client import IntervalsRateLimitError
-        from tasks.actors.activities import _actor_download_fit_file
 
         user = _user()
         mock_session = self._mock_session(self._make_activity())
@@ -489,8 +491,6 @@ class TestActorDownloadFitFile:
 
     def test_skips_when_fit_file_already_exists(self):
         """fit_file_path already set → returns immediately, no download."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(fit_file_path="/static/fit-files/i12345.fit")
         mock_session = self._mock_session(activity)
@@ -505,8 +505,6 @@ class TestActorDownloadFitFile:
 
     def test_skips_ineligible_activity_type(self):
         """Swim activities are not eligible for FIT download."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(type="Swim", moving_time=2400)
         mock_session = self._mock_session(activity)
@@ -521,8 +519,6 @@ class TestActorDownloadFitFile:
 
     def test_skips_short_activities(self):
         """Activities shorter than 15 min (900 sec) are skipped."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(type="Run", moving_time=899)
         mock_session = self._mock_session(activity)
@@ -535,28 +531,8 @@ class TestActorDownloadFitFile:
 
         mock_client_cls.assert_not_called()
 
-    def test_skips_when_no_fit_bytes_returned(self):
-        """Client returns None for FIT bytes → no file written."""
-        from tasks.actors.activities import _actor_download_fit_file
-
-        user = _user()
-        activity = self._make_activity(type="Run", moving_time=3600)
-        mock_session = self._mock_session(activity)
-        mock_client = _mock_client()
-        mock_client.download_fit.return_value = None
-
-        with (
-            patch("tasks.actors.activities.get_sync_session", return_value=mock_session),
-            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
-        ):
-            _actor_download_fit_file(user.model_dump(), activity_id="i12345")
-
-        assert not mock_session.commit.called
-
     def test_saves_fit_file_and_updates_path(self, tmp_path):
         """Valid FIT bytes: file written to disk, activity.fit_file_path updated."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(type="Run", moving_time=3600)
         mock_session = self._mock_session(activity)
@@ -578,8 +554,6 @@ class TestActorDownloadFitFile:
     @pytest.mark.parametrize("activity_type", ["Ride", "Run"])
     def test_eligible_activity_types_proceed(self, activity_type):
         """All eligible activity types proceed to download attempt."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(type=activity_type, moving_time=3600)
         mock_session = self._mock_session(activity)
@@ -596,8 +570,6 @@ class TestActorDownloadFitFile:
 
     def test_exactly_900_seconds_is_eligible(self):
         """moving_time == 900 seconds meets the ≥15 min threshold."""
-        from tasks.actors.activities import _actor_download_fit_file
-
         user = _user()
         activity = self._make_activity(type="Run", moving_time=900)
         mock_session = self._mock_session(activity)
@@ -611,6 +583,76 @@ class TestActorDownloadFitFile:
             _actor_download_fit_file(user.model_dump(), activity_id="i12345")
 
         mock_client.download_fit.assert_called_once()
+
+
+def _http_error(status_code: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://intervals.icu/api/v1/activity/i1/file")
+    return httpx.HTTPStatusError("failed", request=request, response=httpx.Response(status_code, request=request))
+
+
+class TestHrvRowWrites:
+    """What the FIT pipeline stores in activity_hrv (real test DB)."""
+
+    @pytest.fixture(autouse=True)
+    def run_activity(self, test_session):
+        with get_sync_session() as session:
+            session.add(Activity(id="i1", user_id=1, start_date_local="2026-12-20", type="Run", moving_time=3600))
+            session.commit()
+
+    def _download(self, **download_fit) -> None:
+        client = _mock_client()
+        client.download_fit.configure_mock(**download_fit)
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=client),
+            patch("tasks.actors.activities.sentry_sdk.capture_exception"),
+        ):
+            assert _actor_download_fit_file(_user().model_dump(), activity_id="i1", force=True) is None
+        client.download_fit.assert_called_once_with("i1")
+
+    def _row(self) -> ActivityHrv | None:
+        with get_sync_session() as session:
+            return session.get(ActivityHrv, "i1")
+
+    @pytest.mark.parametrize("download_fit", [{"return_value": None}, {"side_effect": _http_error(422)}])
+    def test_missing_fit_is_recorded(self, download_fit):
+        self._download(**download_fit)
+
+        row = self._row()
+        assert (row.processing_status, row.activity_type) == ("no_fit_file", "Run")
+
+    @pytest.mark.parametrize("error", [_http_error(500), httpx.ConnectError("down")])
+    def test_temporary_failure_leaves_no_row(self, error):
+        self._download(side_effect=error)
+
+        assert self._row() is None
+
+    def test_missing_fit_keeps_existing_analysis(self):
+        with get_sync_session() as session:
+            session.add(ActivityHrv(activity_id="i1", activity_type="Run", processing_status="processed"))
+            session.commit()
+
+        self._download(return_value=None)
+
+        assert self._row().processing_status == "processed"
+
+    def test_durability_is_saved_over_no_fit_file(self):
+        """A FIT file that appears later replaces the status, and Da reaches the row."""
+        self._download(return_value=None)
+        result = FitProcessingResultDTO(status="processed", da_result=DurabilityDTO(da_pct=-3.2, status="normal"))
+
+        _actor_update_analityc_tables(result, _user(), "i1")
+
+        row = self._row()
+        assert (row.processing_status, row.da_pct) == ("processed", -3.2)
+
+    def test_reprocessing_without_durability_clears_old_value(self):
+        with get_sync_session() as session:
+            session.add(ActivityHrv(activity_id="i1", activity_type="Run", processing_status="processed", da_pct=-3.2))
+            session.commit()
+
+        _actor_update_analityc_tables(FitProcessingResultDTO(status="processed"), _user(), "i1")
+
+        assert self._row().da_pct is None
 
 
 # ---------------------------------------------------------------------------

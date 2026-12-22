@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from data.db import ActivityDetail, ActivityHrv
+    from data.db import Activity, ActivityDetail, ActivityHrv
 
 # ---------------------------------------------------------------------------
 # Sport type normalization: Intervals.icu raw types → 4 canonical types
@@ -32,6 +32,7 @@ _RAW_TO_CANONICAL: dict[str, str] = {
 }
 
 HRV_ELIGIBLE_TYPES = frozenset({"Ride", "Run"})
+HRV_MIN_MOVING_TIME_SEC = 900
 
 
 def normalize_sport(raw_type: str | None) -> str | None:
@@ -186,6 +187,17 @@ def serialize_activity_details(detail: ActivityDetail) -> dict:
         "pace_zone_times": detail.pace_zone_times,
         "intervals": detail.intervals,
     }
+
+
+def hrv_analysis_status(activity: Activity, hrv: ActivityHrv | None) -> str:
+    """State of the DFA a1 analysis: the stored status, or the reason why there is no row."""
+    if hrv is not None:
+        return hrv.processing_status
+    if activity.type not in HRV_ELIGIBLE_TYPES:
+        return "unsupported_type"
+    if activity.moving_time is None or activity.moving_time < HRV_MIN_MOVING_TIME_SEC:
+        return "activity_too_short"
+    return "not_processed"
 
 
 def serialize_activity_hrv(hrv: ActivityHrv) -> dict:

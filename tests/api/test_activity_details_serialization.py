@@ -1,5 +1,5 @@
 from api.routers.activities import activity_details
-from data.db import Activity, ActivityDetail, User, get_session
+from data.db import Activity, ActivityDetail, ActivityHrv, User, get_session
 from data.utils import serialize_activity_details
 
 
@@ -38,3 +38,19 @@ async def test_activity_response_has_source_and_device() -> None:
     payload = await activity_details("i5", user=await User.get_by_id(1))
 
     assert (payload["source"], payload["device_name"]) == ("GARMIN_CONNECT", "Garmin Forerunner 965")
+
+
+async def test_activity_response_names_missing_hrv_reason() -> None:
+    async with get_session() as session:
+        for aid in ("i6", "i7"):
+            session.add(Activity(id=aid, user_id=1, start_date_local="2026-12-19", type="Run", moving_time=3600))
+        await session.flush()
+        session.add(ActivityHrv(activity_id="i6", activity_type="Run", processing_status="no_rr_data"))
+        await session.commit()
+
+    user = await User.get_by_id(1)
+    with_row = await activity_details("i6", user=user)
+    without_row = await activity_details("i7", user=user)
+
+    assert (with_row["hrv_status"], with_row["hrv"]) == ("no_rr_data", None)
+    assert (without_row["hrv_status"], without_row["hrv"]) == ("not_processed", None)

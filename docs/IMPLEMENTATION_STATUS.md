@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## HRV analysis status and Da fix (#497, 2026-12-22)
+
+Бот и страница активности называют причину, по которой нет DFA a1. Миграций нет.
+
+- **`hrv_status`** (`data/utils.py:hrv_analysis_status`) в `get_activities`, `get_activity_details`, `get_activity_hrv` и `GET /api/activity/{id}/details`. Есть строка `activity_hrv` — её `processing_status`; нет строки — `unsupported_type`, `activity_too_short` или `not_processed`. `get_activity_hrv` без строки отдаёт статус вместо ошибки.
+- **Новый `processing_status = no_fit_file`:** пишется, когда Intervals.icu отвечает 422 или 404 на скачивание FIT. Готовую строку не затирает. Сетевые сбои и ошибки разбора строку не создают (#529).
+- **Webapp:** для Ride/Run без анализа вместо карточки DFA строка с причиной (`activities.dfa_status.*`).
+- **Da:** `_actor_update_analityc_tables` не сохранял `da_pct`, теперь сохраняет. Строка `Da` снова появляется в сообщении после тренировки от 40 минут.
+- **Старые данные не пересчитаны:** Da пуст с 2026-04-06, активности без FIT до этой правки остаются `not_processed`.
+- **Tests:** `tests/data/test_hrv_analysis_status.py`, `tests/mcp/test_activities_hrv_status.py`, `tests/tasks/test_activity_actors.py`, `tests/api/test_activity_details_serialization.py`.
+
+---
+
 ## All achievement types in Telegram (2026-12-22, issue 525)
 
 Уведомление «Новое достижение!» и карточка после тренировки показывают все четыре типа Intervals.icu: `BEST_POWER`, `BEST_PACE`, `LTHR_UP`, `FTP_UP`. Миграций нет: сырой payload уже лежит в `activity_achievements.extra`.
