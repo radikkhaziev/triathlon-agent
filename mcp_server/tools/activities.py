@@ -14,6 +14,8 @@ from mcp_server.context import get_current_user_id
 async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
     """Get completed activities with sport type, training load, duration, and DFA a1 availability.
 
+    No HR, power, pace or intervals here: call `get_activity_details(id)` for each activity you analyze.
+
     `hrv_status` says why DFA a1 is missing: no_rr_data (no RR intervals in the recording; needs a chest strap
     with HRV recording on), low_quality, too_short (too little RR data), no_fit_file, activity_too_short (< 15 min),
     unsupported_type (not Ride/Run), not_processed (no result stored).
