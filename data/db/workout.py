@@ -15,8 +15,11 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     delete,
+    exists,
     func,
     select,
+    text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,7 +79,8 @@ class ScheduledWorkout(Base):
 
         When oldest/newest are provided, any DB rows in that date range whose IDs
         are not in the incoming workouts list are deleted (workout removed or moved
-        in Intervals.icu).
+        in Intervals.icu). Their AI workouts are cancelled: without the event they
+        would look like workouts that are not synced yet.
 
         Returns count of upserted rows.
         """
@@ -137,10 +141,19 @@ class ScheduledWorkout(Base):
             )
             if incoming_ids:
                 stale_q = stale_q.where(cls.id.notin_(incoming_ids))
-            result = session.execute(stale_q)
+            stale_ids = list(session.scalars(stale_q.returning(cls.id)))
 
-            if result.rowcount:
-                logger.info("Deleted %d stale scheduled workouts (%s → %s)", result.rowcount, oldest_str, newest_str)
+            if stale_ids:
+                session.execute(
+                    update(AiWorkout)
+                    .where(
+                        AiWorkout.user_id == user_id,
+                        AiWorkout.intervals_id.in_(stale_ids),
+                        AiWorkout.status == "active",
+                    )
+                    .values(status="cancelled")
+                )
+                logger.info("Deleted %d stale scheduled workouts (%s → %s)", len(stale_ids), oldest_str, newest_str)
 
         session.commit()
         return count
@@ -330,6 +343,23 @@ class AiWorkout(Base):
         return list(result.scalars().all())
 
     @classmethod
+    @dual
+    def get_not_moved_for_date(cls, user_id: int, dt: date, *, session: Session) -> list[AiWorkout]:
+        """Active AI workouts of the date, without those whose event is on another day.
+
+        If the athlete moves the event in Intervals.icu, ``date`` keeps the old day.
+        """
+        moved = exists().where(
+            ScheduledWorkout.id == cls.intervals_id,
+            ScheduledWorkout.user_id == user_id,
+            ScheduledWorkout.start_date_local != dt.isoformat(),
+        )
+        result = session.execute(
+            select(cls).where(cls.user_id == user_id, cls.date == dt.isoformat(), cls.status == "active", ~moved)
+        )
+        return list(result.scalars().all())
+
+    @classmethod
     @with_session
     async def cancel(cls, user_id: int, external_id: str, *, session: AsyncSession) -> AiWorkout | None:
         """Mark an AI workout as cancelled."""
@@ -347,7 +377,16 @@ class TrainingLog(Base):
     """Training log entry — pre-context, actual, post-outcome (ATP Phase 3)."""
 
     __tablename__ = "training_log"
-    __table_args__ = (Index("ix_training_log_user_date", "user_id", "date"),)
+    __table_args__ = (
+        Index("ix_training_log_user_date", "user_id", "date"),
+        Index(
+            "uq_training_log_user_activity",
+            "user_id",
+            "actual_activity_id",
+            unique=True,
+            postgresql_where=text("actual_activity_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -409,22 +448,6 @@ class TrainingLog(Base):
 
     @classmethod
     @dual
-    def create(
-        cls,
-        *,
-        user_id: int,
-        session: Session,
-        **kwargs,
-    ) -> TrainingLog:
-        """Create a training log entry with pre-context."""
-        row = cls(user_id=user_id, **kwargs)
-        session.add(row)
-        session.commit()
-        session.refresh(row)
-        return row
-
-    @classmethod
-    @dual
     def get_for_date(
         cls,
         user_id: int,
@@ -443,6 +466,22 @@ class TrainingLog(Base):
             .order_by(cls.id.asc())
         )
         return list(result.scalars().all())
+
+    @classmethod
+    @dual
+    def get_by_activity(cls, user_id: int, activity_id: str, *, session: Session) -> TrainingLog | None:
+        """The row of the activity, on any date: a row keeps the old date of a moved activity."""
+        result = session.execute(select(cls).where(cls.user_id == user_id, cls.actual_activity_id == activity_id))
+        return result.scalar_one_or_none()
+
+    @classmethod
+    @dual
+    def get_logged_activity_ids(cls, user_id: int, activity_ids: list[str], *, session: Session) -> set[str]:
+        """Which of these activities have a row, on any date."""
+        result = session.execute(
+            select(cls.actual_activity_id).where(cls.user_id == user_id, cls.actual_activity_id.in_(activity_ids))
+        )
+        return set(result.scalars().all())
 
     @classmethod
     @dual

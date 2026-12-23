@@ -51,8 +51,7 @@ async def get_workout_compliance(activity_id: str) -> dict:
     workouts = await ScheduledWorkout.get_for_date(user_id, act_date)
     matched = next((w for w in workouts if w.type == act_type), None)
 
-    logs = await TrainingLog.get_for_date(user_id, act_date)
-    log_entry = next((entry for entry in logs if str(entry.actual_activity_id) == str(activity_id)), None)
+    log_entry = await TrainingLog.get_by_activity(user_id, activity_id)
 
     planned = None
     power_target = None

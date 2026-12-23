@@ -449,7 +449,7 @@ class TestGetWorkoutComplianceUnplanned:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=None)),
         ):
             result = await get_workout_compliance("A1")
 
@@ -476,7 +476,7 @@ class TestGetWorkoutComplianceDurationRatings:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[workout])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=None)),
         ):
             return await get_workout_compliance("A1")
 
@@ -524,7 +524,7 @@ class TestGetWorkoutComplianceMissingDuration:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[workout])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=None)),
         ):
             result = await get_workout_compliance("A1")
 
@@ -541,7 +541,7 @@ class TestGetWorkoutComplianceMissingDuration:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[workout])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=None)),
         ):
             result = await get_workout_compliance("A1")
 
@@ -566,7 +566,7 @@ class TestGetWorkoutComplianceTrainingLog:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[workout])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[log])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=log)),
         ):
             result = await get_workout_compliance("A1")
 
@@ -583,7 +583,7 @@ class TestGetWorkoutComplianceTrainingLog:
             patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
             patch(f"{_MODULE_C}.get_session", return_value=_make_two_scalar_session_ctx(activity, detail)),
             patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=[workout])),
-            patch(f"{_MODULE_C}.TrainingLog.get_for_date", new=AsyncMock(return_value=[])),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=None)),
         ):
             result = await get_workout_compliance("A1")
 
