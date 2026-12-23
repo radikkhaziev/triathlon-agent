@@ -9,6 +9,9 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "get_training_load",
         "get_scheduled_workouts",
         "get_activities",
+        # Always available: ``get_activities`` has no HR / power / pace, so a question
+        # about a finished session cannot be answered without it (#509).
+        "get_activity_details",
     ],
     "workouts": [
         "suggest_workout",
@@ -39,7 +42,6 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "get_fact_metrics",
     ],
     "analysis": [
-        "get_activity_details",
         "get_activity_hrv",
         "get_efficiency_trend",
         "get_training_log",

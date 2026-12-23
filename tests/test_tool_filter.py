@@ -1,5 +1,7 @@
 """Tests for bot/tool_filter.py — tool group selection and filtering."""
 
+import pytest
+
 from bot.tool_filter import ALWAYS_INCLUDE, TOOL_GROUPS, filter_tools, select_tool_groups
 
 
@@ -66,6 +68,20 @@ class TestSelectToolGroups:
         groups = select_tool_groups("")
         assert groups == ALWAYS_INCLUDE
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "разбери брик",
+            "проанализируй сегодняшний брик: вело + бег",
+            "какой был пульс и мощность на велосипеде?",
+        ],
+    )
+    def test_activity_details_available_without_keywords(self, message):
+        """#509: a session review needs HR / power / pace, whatever the wording."""
+        tools = [{"name": "get_activities"}, {"name": "get_activity_details"}, {"name": "get_efficiency_trend"}]
+        names = {t["name"] for t in filter_tools(tools, select_tool_groups(message))}
+        assert {"get_activities", "get_activity_details"} <= names
+
 
 class TestFilterTools:
     def test_filters_to_core_only(self):
@@ -111,7 +127,7 @@ class TestToolGroupIntegrity:
         all_names: set[str] = set()
         for tools in TOOL_GROUPS.values():
             all_names.update(tools)
-        # 52 tools total (7 core + 10 workouts + 7 tracking + 23 analysis + 5 admin).
+        # 52 tools total (8 core + 10 workouts + 7 tracking + 22 analysis + 5 admin).
         # `garmin` group removed — see CLAUDE.md changelog for the deletion.
         expected = sum(len(t) for t in TOOL_GROUPS.values())
         assert len(all_names) == expected == 52
@@ -122,3 +138,4 @@ class TestToolGroupIntegrity:
         assert "get_recovery" in core
         assert "get_hrv_analysis" in core
         assert "get_scheduled_workouts" in core
+        assert "get_activity_details" in core

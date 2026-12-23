@@ -11,6 +11,15 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Chat always has `get_activity_details` (#509, 2026-12-23)
+
+- **Problem** — the chat keyword filter (`bot/tool_filter.py`) sent `get_activity_details` to the model only when the message matched a word of the `analysis` group. "разбери брик", "какой был пульс и мощность на велосипеде?" and "какой темп был на пробежке?" matched no `analysis` keyword, so the model had no tool with power, pace or intervals (`get_activities` gives load + duration) and asked the athlete to send HR / power / pace by hand.
+- **Fix** — `get_activity_details` moved from `analysis` to `core` (always included). The other 22 `analysis` tools stay behind keywords.
+- **Prompts** — `_STATIC_PROMPT_CHAT`: one rule (call the details for each activity of a session; when the details are empty, say they are not loaded yet and do not ask the athlete for the numbers). The `get_activities` docstring now points to `get_activity_details`; external MCP clients see this too.
+- **Not proven** — the chat log of 2026-10-31 does not exist (`chat_turns` started on 2026-12-22), so the report in #509 is matched to this cause by reproduction of the filter, not by the original exchange.
+- **Not in this change** — a "details not loaded yet" state of `get_activity_details` and a second read of the details on `ACTIVITY_ANALYZED`. The morning report (`MORNING_TOOLS`) still has no `get_activity_details`: it usually runs before the day's sessions, but its trigger has no time-of-day check (`_dispatch_morning_report_if_ready`), so it is not ruled out as the source of the text in #509.
+- **Tests** — `tests/test_tool_filter.py::test_activity_details_available_without_keywords`.
+
 ## Training log: one row per activity and per planned workout (#536, 2026-12-22)
 
 В `training_log` один плановый воркаут давал несколько плановых строк, а одна активность — несколько строк (с 2026-09-22: 70 случаев, 164 строки). Дубли считали `get_training_log` и `get_personal_patterns`.

@@ -295,6 +295,9 @@ Answer the athlete's question concisely. Use tools to fetch current data when ne
 Important:
 - CTL, ATL, TSB come from Intervals.icu (τ_CTL=42d, τ_ATL=7d). NOT TrainingPeaks.
 - Use tools to get actual data — don't guess or assume values.
+- To review a finished session, call `get_activity_details` for each activity (a brick = both legs; ids from
+  `get_activities`). If `details` is null or has no metrics, say they are not loaded yet; don't ask the athlete
+  to send them.
 - If the question doesn't require data (e.g. general training advice), answer directly without tools.
 - Keep answers short: 2-5 sentences for simple questions, up to 10 for analysis.
 - Format for Telegram: use Markdown (bold, italic), no headers, no long lists.
