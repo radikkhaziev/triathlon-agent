@@ -5,6 +5,7 @@ from datetime import timedelta
 from data.db import Activity, AthleteGoal, AthleteSettings, focus_goal
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
+from data.utils import FRIEL_RUN_HR_ZONES
 from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,8 @@ Important context on training load data:
 8. get_polarization_index(sport='{polarization_sport}') — распределение времени по зонам (Low/Mid/High).
    Возвращает 4 окна (7d/14d/28d/56d) + coaching signals.
    signals — готовые фразы: передай смысл на языке ответа и добавь короткий совет.
-   - Много Z3 или растёт серая зона → замедли лёгкие; tempo на Z4+ меняй, только если hard в пределе.
+   - Too much gray zone / Gray zone growing → замедли лёгкие; темп заменяй работой выше порога,
+     только если hard в пределе.
    - High share of intense work → «высокая доля интенсивной работы», замени одну интенсивную на
      лёгкую. Это про распределение нагрузки, не про состояние организма.
    - Deload week и Taper mode → информационно, не предупреждение.
@@ -376,8 +378,7 @@ Respond in {response_language}."""
 # ---------------------------------------------------------------------------
 
 # Fallback Friel-like ranges (% of LTHR/FTP) used when the athlete has no
-# sport-settings synced from Intervals.icu yet.
-_FALLBACK_RUN_HR_PCT = [(0, 72), (72, 82), (82, 87), (87, 92), (92, 100)]
+# sport-settings synced from Intervals.icu yet. Run uses FRIEL_RUN_HR_ZONES.
 _FALLBACK_BIKE_HR_PCT = [(0, 68), (68, 83), (83, 94), (94, 105), (105, 120)]
 _FALLBACK_RIDE_POWER_PCT = [(0, 55), (55, 75), (75, 90), (90, 105), (105, 120)]
 
@@ -411,16 +412,22 @@ def _pct_ranges_from_hr(boundaries: list[int], lthr: int) -> list[tuple[int, int
     adjacent boundaries onto the same integer (can happen with high LTHR and
     tight zone spacing), bump the second by +1 so we never render zero-width
     zones like ``Z2 84-84%`` into the prompt.
+
+    The last boundary is the max HR, the top of the last zone, so it starts no new zone.
     """
     pct_bounds: list[int] = []
     prev: int | None = None
-    for b in boundaries:
+    for b in boundaries[:-1]:
         pct = round(b / lthr * 100)
         if prev is not None and pct <= prev:
             pct = prev + 1
         pct_bounds.append(pct)
         prev = pct
     return _pct_ranges(pct_bounds)
+
+
+def _fallback_run_ranges() -> list[tuple[int, int]]:
+    return _pct_ranges([round(high * 100) for _, _, high in FRIEL_RUN_HR_ZONES[:-1]])
 
 
 def _format_range_list(ranges: list[tuple[int, int]]) -> str:
@@ -435,7 +442,7 @@ def _zones_block(
     """Render the Run/Ride/Swim zone block for the chat athlete-block template.
 
     Uses real per-sport boundaries from ``athlete_settings`` (synced from
-    Intervals.icu) when available; falls back to a Friel-like 5-zone model
+    Intervals.icu) when available; falls back to Friel-like zones
     otherwise so new athletes still get sane defaults.
 
     ``sports`` is the lowercase enum list from ``User.sports`` (subset of
@@ -477,9 +484,9 @@ def _zones_block(
             ranges = _pct_ranges_from_hr(run.hr_zones, lthr_run)
             source = "from your Intervals.icu sport-settings"
         else:
-            ranges = _FALLBACK_RUN_HR_PCT
+            ranges = _fallback_run_ranges()
             source = "Friel fallback — athlete has no synced Run zones yet"
-        z2 = ranges[1] if len(ranges) >= 2 else (72, 82)
+        z2 = ranges[1] if len(ranges) >= 2 else _fallback_run_ranges()[1]
         lines.append(
             f"  - **Run**: use `hr` with `%lthr` units. LTHR = {lthr_run or '—'}. "
             f"Ranges per zone ({source}): {_format_range_list(ranges)}. Example Z2 step: "

@@ -38,7 +38,7 @@ def _settings(
     pace_zone_names=None,
 ):
     """Stand-in for an ``AthleteSettings`` row. Only the attributes
-    ``_build_sport_zones`` reads."""
+    ``build_sport_zones`` reads."""
     return SimpleNamespace(
         sport=sport,
         lthr=lthr,
@@ -103,12 +103,29 @@ class TestHrZones:
         assert "max_hr" not in top
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("boundaries", [[145, 153, 162, 171, 176, 181, 190], [120, 140, 160, 170, 190]])
+    async def test_one_zone_per_boundary(self, boundaries):
+        """The last boundary is the max HR, not the start of one more zone (#533)."""
+        result = await _call_get_zones([_settings("Run", lthr=172, hr_zones=boundaries)])
+        zones = result["hr_zones_run"]["zones"]
+        assert [z["zone"] for z in zones] == list(range(1, len(boundaries) + 1))
+        assert zones[-1] == {"zone": len(boundaries), "name": f"Z{len(boundaries)}", "min_hr": boundaries[-2] + 1}
+
+    @pytest.mark.asyncio
     async def test_lthr_fallback_when_zones_unsynced(self):
         result = await _call_get_zones([_settings("Run", lthr=170)])
         block = result["hr_zones_run"]
         assert block["source"] == "calculated"
         # Friel Run: Z2 Aerobic = 0.85-0.89 of 170 = 144-151 (int truncation)
-        assert any(z["name"] == "Aerobic" for z in block["zones"])
+        assert [(z["name"], z["min_hr"], z["max_hr"]) for z in block["zones"]] == [
+            ("Recovery", 0, 142),
+            ("Aerobic", 144, 151),
+            ("Tempo", 153, 159),
+            ("SubThreshold", 161, 168),
+            ("SuperThreshold", 170, 175),
+            ("Aerobic Capacity", 175, 180),
+            ("Anaerobic", 180, 204),
+        ]
 
     @pytest.mark.asyncio
     async def test_no_block_without_lthr(self):

@@ -271,7 +271,7 @@
     },
     "tip": {
       "plan_vs_actual": "Plan vs actual comparison. Δ shows duration and load drift. Compliance ≥ 95% — on plan, 80–95% — close, below — off-plan.",
-      "hr_zones": "Time spent in each heart-rate zone (% of total duration). Z1–Z2 — aerobic base, Z3 — tempo, Z4 — threshold, Z5+ — VO₂max and above. Zones are computed from your LTHR.",
+      "hr_zones": "Time spent in each heart-rate zone (% of total duration). Z1–Z2 — aerobic base, Z3 — tempo. With 7 zones, Z4 is just below threshold and Z5 and above start at threshold; with 5 zones, the limits depend on your settings.",
       "ef": "Efficiency Factor — power (bike) or speed (run) per heartbeat. Rising means your aerobic system is more efficient. Compare across similar Z2 sessions.",
       "decoupling": "How much your heart rate drifted at the same power towards the end. < 5% — strong aerobic base, 5–10% — normal, > 10% — under-recovered or session too hard.",
       "if": "Intensity Factor — average intensity relative to threshold (Intervals reports it as a percent). ~75 ≈ endurance, ~85 ≈ tempo, > 100 — above FTP / LTHR.",

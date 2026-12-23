@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Heart rate zones of athletes with 7 zones (#533, 2026-12-23)
+
+Ошибки, которые проявлялись при 7 зонах. Миграций схемы нет; старые метки `training_log` правит разовый скрипт.
+
+- **Поляризация** — при 7 зонах Mid = Z3+Z4, High = Z5+; Z4 там ещё ниже порога. Раскладка по каждой тренировке до суммирования. Для другого числа зон без изменений. Пределы не менялись, вердикты части атлетов изменятся. Сигнал «Too much Z3» → «Too much gray zone», утренний промпт обновлён вместе с ним.
+- **Номер зоны** — `data/metrics.py:dominant_zone`: метка `actual_max_zone_time` равна номеру зоны атлета, Z1–Z7. Раньше при 6 и более элементах первая зона отбрасывалась, а sweet spot (последний элемент зон мощности) считался зоной. `hr_zone_distribution` в `get_workout_compliance` показывает все зоны.
+- **Старые метки** — `python -m scripts.recalc_max_zone`, запись с `--apply`. Запустить сразу после деплоя, перед этим сделать резервную копию.
+- **Запасные зоны бега** — одна таблица из 7 зон, `data/utils.py:FRIEL_RUN_HR_ZONES`, для `get_zones`, промпта чата и `athlete://profile`. Ресурс профиля показывает синхронизированные зоны, а не всегда запасные.
+- **Лишняя зона** — последняя граница `hr_zones` это максимальный пульс, а не начало ещё одной зоны: `get_zones` и промпт чата показывали Z8 при 7 зонах. На production это верно для всех 159 настроек.
+- **Tests:** `tests/metrics/test_polarization.py`, `tests/metrics/test_max_zone.py`, `tests/bot/test_prompts_zones.py`, `tests/mcp/test_zones.py`, `tests/mcp/test_weight_compliance.py`, `tests/mcp/test_render_profile_resource.py`, `tests/db/test_recalc_max_zone.py`.
+
+---
+
 ## Races deleted in Intervals.icu deactivate their goals (#544, 2026-12-23)
 
 - **Problem** — `actor_sync_athlete_goals` only added and updated rows. A race that was deleted in Intervals.icu, or changed to a non-race category, stayed an active goal until its date: in the prompts, as the focus goal, in the taper plan and in the 24h race-plan push.
