@@ -1,7 +1,7 @@
 """Dramatiq actors — athlete settings (sync thresholds, update zones)."""
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import dramatiq
 from pydantic import validate_call
@@ -121,6 +121,11 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
     ``intervals_event_id``. Each genuinely new event triggers its own Telegram
     notification.
 
+    Active goals that Intervals no longer returns (race deleted, or changed to a
+    non-race category) are deactivated (#544). One request gets all categories: with
+    a request per category, a race that changes its category between two requests is
+    in no answer and looks deleted.
+
     Webhook-driven (CALENDAR_UPDATED) — dormancy gate skips API quota for
     inactive users. CLI admin (`force_inactive=True`) bypasses.
     """
@@ -128,51 +133,60 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
         return
 
     today = local_today()
-    # Intervals.icu API drops category-filtered results unless newest is set explicitly —
-    # reproduced on 2026-04-20 with user 5's RACE_A "Drina trail" 2026-05-05: without newest,
-    # `?category=RACE_A` returns []; with newest ~2 years out it returns the event.
+    # `newest` is required: without it the API returns only `oldest` + 6 days, and the
+    # races after that would look deleted.
     newest = today + timedelta(days=2 * 365)
-
-    existing_ids = {g.intervals_event_id for g in AthleteGoal.get_all(user.id)}
-    new_events: list[tuple[str, ScheduledWorkoutDTO]] = []
+    # Taken before the request: goals changed after this moment are newer than the answer.
+    started_at = datetime.now(timezone.utc)
 
     try:
         with IntervalsSyncClient.for_user(user) as client:
-            for category in ("RACE_A", "RACE_B", "RACE_C"):
-                events: list[ScheduledWorkoutDTO] = client.get_events(oldest=today, newest=newest, category=category)
-                for event in events:
-                    if event.id not in existing_ids:
-                        new_events.append((category, event))
-                        # Guard against the same event.id appearing under more
-                        # than one category — without this, a second pass would
-                        # notify twice for the same race.
-                        existing_ids.add(event.id)
-                    AthleteGoal.upsert_from_intervals(
-                        user_id=user.id,
-                        category=category,
-                        event_name=event.name or f"{category} event",
-                        event_date=event.start_date_local,
-                        intervals_event_id=event.id,
-                        sport_type=resolve_race_sport_type(event.type),
-                    )
-                    logger.info(
-                        "Synced goal %s for user %d: %s %s",
-                        category,
-                        user.id,
-                        event.name,
-                        event.start_date_local,
-                    )
+            events: list[ScheduledWorkoutDTO] = client.get_events(
+                oldest=today, newest=newest, category="RACE_A,RACE_B,RACE_C"
+            )
     except IntervalsAccessError as e:
         # CALENDAR scope revoked / no creds — nothing to sync, abort cleanly.
         logger.info("Skipping goal sync for user %d: %s", user.id, e)
         return
 
-    for category, event in new_events:
+    existing_ids = {g.intervals_event_id for g in AthleteGoal.get_all(user.id)}
+
+    for event in events:
+        AthleteGoal.upsert_from_intervals(
+            user_id=user.id,
+            category=event.category,
+            event_name=event.name or f"{event.category} event",
+            event_date=event.start_date_local,
+            intervals_event_id=event.id,
+            sport_type=resolve_race_sport_type(event.type),
+            synced_at=started_at,
+        )
+        logger.info(
+            "Synced goal %s for user %d: %s %s",
+            event.category,
+            user.id,
+            event.name,
+            event.start_date_local,
+        )
+
+    deactivated = AthleteGoal.deactivate_missing(
+        user.id,
+        {event.id for event in events},
+        oldest=today,
+        newest=newest,
+        synced_at=started_at,
+    )
+    if deactivated:
+        logger.info("Deactivated goals missing in Intervals for user %d: %s", user.id, deactivated)
+
+    for event in events:
+        if event.id in existing_ids:
+            continue
         _actor_send_goal_notification.send(
             user=user,
-            event_name=event.name or category,
+            event_name=event.name or event.category,
             event_date=event.start_date_local,
-            category=category,
+            category=event.category,
         )
 
 

@@ -107,7 +107,7 @@ curl https://bot.endurai.me/widget.json       # the change is visible within 5 m
 
 ## Webapp (`webapp/`) — React SPA
 
-React 18 + TypeScript + Vite 8 + React Router v7 + Tailwind CSS v3 + Chart.js v4 + React Context. Light theme, Inter font, mobile-first, Telegram Mini App compatible.
+React 18 + TypeScript + Vite 8 + React Router v7 + Tailwind CSS v3 + inline SVG charts + React Context. Light theme, Inter font, mobile-first, Telegram Mini App compatible.
 
 **Routes** (`webapp/src/App.tsx`): `/` → `/wellness` for authenticated users, Landing for guests. `/wellness` (home) with detail screens `/wellness/{recovery,sleep,body,load,strain,history}` and `/wellness/:metric`; `/calendar` (week plan + activities), `/workout/:id`, `/activity/:id`; `/trends` (tabs Goal / Load / Recap: no Goal without an active race, no Recap for demo), `/trends/endurance`; `/weekly`, `/weekly/:weekStart`; `/coach`; `/settings`, `/settings/personal/edit`; `/login`; `/privacy` (public privacy policy). Legacy redirects: `/plan` and `/activities` → `/calendar`, `/dashboard` → `/trends`, `/report` → `/wellness`, `/wellness/endurance` → `/trends/endurance`. Data refresh is automatic via cron + Intervals.icu webhooks; the Wellness page also has a manual refresh button (`POST /api/jobs/refresh-wellness`).
 

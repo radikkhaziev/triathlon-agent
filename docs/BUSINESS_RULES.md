@@ -105,9 +105,9 @@ category updates the existing row, doesn't create a second one.
 
 `ctl_target` is **local-only** — it does not sync to Intervals.icu (Intervals has
 no such field on events). Set via chat (`suggest_race` with `ctl_target=...`)
-or via Settings UI (`PATCH /api/athlete/goal/{id}`). The 30-min
-`actor_sync_athlete_goals` job deliberately never overwrites it so user input
-survives Intervals syncs.
+or via Settings UI (`PATCH /api/athlete/goal/{id}`). The
+`actor_sync_athlete_goals` actor (runs on the `CALENDAR_UPDATED` webhook)
+deliberately never overwrites it so user input survives Intervals syncs.
 
 MCP surface in `mcp_server/tools/races.py`: `suggest_race` (create / move),
 `get_races`, `tag_race` (mark past activity as race), `update_race` (edit
