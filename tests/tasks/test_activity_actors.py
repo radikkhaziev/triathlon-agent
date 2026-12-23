@@ -201,6 +201,25 @@ class TestActorFetchUserActivities:
         assert len(messages) == 1
         mock_group.run.assert_called_once()
 
+    @pytest.mark.parametrize("new_ids", [["a001"], []])
+    def test_sport_load_is_recalculated_from_the_start_of_the_window(self, new_ids):
+        """Also without new activities: save_bulk can change the load or the date of a stored one."""
+        from tasks.actors import actor_fetch_user_activities
+
+        user = _user()
+        mock_client = _mock_client()
+        mock_client.get_activities.return_value = [_activity_dto(id="a001", dt=date(2026, 4, 3))]
+
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            patch("tasks.actors.activities.Activity.save_bulk", return_value=new_ids),
+            patch("tasks.actors.activities.group"),
+            patch("tasks.actors.activities.actor_recalc_sport_load") as mock_recalc,
+        ):
+            actor_fetch_user_activities(user.model_dump(), oldest=date(2026, 4, 1), newest=date(2026, 4, 5))
+
+        mock_recalc.send.assert_called_once_with(user=user, from_dt=date(2026, 4, 1))
+
     def test_filters_strava_activities(self):
         """Strava-sourced activities must be dropped before save_bulk — Intervals.icu API
         rejects /intervals reads for them, which would crash the downstream actor."""

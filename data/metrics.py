@@ -7,6 +7,7 @@ cardiac drift (decoupling) analysis, and the deterministic taper planner.
 
 import math
 import statistics
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date as date_type
 from datetime import timedelta
@@ -513,6 +514,31 @@ def calculate_sport_atl(
 ) -> dict[str, float]:
     """Per-sport ATL (Acute Training Load) — EMA with τ=7, matching Intervals.icu."""
     return _calculate_sport_load_ema(activities, tau, as_of=as_of)
+
+
+def calculate_sport_load_series(
+    activities: list[Activity],
+    start: date_type,
+    end: date_type,
+    window_days: int = 200,
+) -> dict[date_type, tuple[dict[str, float], dict[str, float]]]:
+    """Per-sport ``(ctl, atl)`` for each day in ``start..end``.
+
+    Each day is calculated from its own ``window_days`` of history, so a value does
+    not depend on the range it was calculated in. `activities` must cover
+    ``start - window_days .. end``.
+    """
+    ordered = sorted(activities, key=lambda a: str(a.start_date_local))
+    dates = [str(a.start_date_local) for a in ordered]
+
+    series: dict[date_type, tuple[dict[str, float], dict[str, float]]] = {}
+    dt = start
+    while dt <= end:
+        first = bisect_left(dates, (dt - timedelta(days=window_days)).isoformat())
+        window = ordered[first : bisect_right(dates, dt.isoformat())]
+        series[dt] = (calculate_sport_ctl(window, as_of=dt), calculate_sport_atl(window, as_of=dt))
+        dt += timedelta(days=1)
+    return series
 
 
 def _project_loads_one_day(

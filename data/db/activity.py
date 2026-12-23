@@ -304,6 +304,25 @@ class Activity(Base):
 
     @classmethod
     @with_session
+    async def get_load_key(
+        cls,
+        user_id: int,
+        activity_id: str,
+        *,
+        session: AsyncSession,
+    ) -> tuple[str, str | None, float | None] | None:
+        """Stored ``(date, type, load)``: the fields the per-sport load depends on."""
+        row = (
+            await session.execute(
+                select(cls.start_date_local, cls.type, cls.icu_training_load).where(
+                    cls.user_id == user_id, cls.id == activity_id
+                )
+            )
+        ).one_or_none()
+        return tuple(row) if row else None
+
+    @classmethod
+    @with_session
     async def exists_for_user(
         cls,
         user_id: int,

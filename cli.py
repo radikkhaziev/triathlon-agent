@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import httpx
 import sentry_sdk
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from config import settings
 from data.db import Activity, User, Wellness, get_session, get_sync_session
@@ -17,6 +17,7 @@ from data.garmin import importer as garmin_importer
 from data.garmin.parser import GarminExportParser
 from data.intervals.client import IntervalsAccessError, IntervalsSyncClient
 from tasks.actors.activities import actor_delete_activity, actor_fetch_user_activities
+from tasks.actors.common import actor_recalc_sport_load
 from tasks.actors.wellness import actor_user_wellness
 from tasks.dto import local_today
 from tasks.tools import TelegramTool
@@ -130,14 +131,11 @@ def main() -> None:
 
     p_rsl = sub.add_parser(
         "recalc-sport-load",
-        help="Backfill per-sport CTL+ATL across all active athletes for the last N days. "
-        "Dispatches actor_user_wellness(force=True) per (user, day), which re-pulls wellness "
-        "from Intervals (creates row if missing for inactive users) and re-runs the pipeline — "
-        "including _actor_enrich_wellness_sport_info that recomputes sport_info[].ctl/atl. "
-        "See docs/PER_SPORT_LOAD_SPEC.md §Step 1.5.",
+        help="Recalculate per-sport CTL+ATL in wellness from the stored activities, up to today. "
+        "Local math, no Intervals.icu requests. See docs/PER_SPORT_LOAD_SPEC.md.",
     )
-    p_rsl.add_argument("--user-id", type=int, default=None, help="Specific user; default: all active athletes")
-    p_rsl.add_argument("--days", type=int, default=200, help="Window in days (default: 200, matches CTL EMA 5τ)")
+    p_rsl.add_argument("--user-id", type=int, default=None, help="Specific user; default: all users with activities")
+    p_rsl.add_argument("--days", type=int, default=None, help="Days back; default: from the user's first activity")
     p_rsl.add_argument("--dry-run", action="store_true", help="List users + dates without dispatching")
 
     p_bes = sub.add_parser(
@@ -357,7 +355,7 @@ def _prune_deleted_activities(*, user_id: int | None, days: int, apply: bool) ->
             total += 1
 
     if apply:
-        print(f"Queued {total} deletions. When they finish, run: recalc-sport-load --days {days + 1}")
+        print(f"Queued {total} deletions")
     else:
         print(f"Dry run: {total} to delete, use --apply")
 
@@ -886,71 +884,35 @@ def _publish_changelog(*, force: bool = False) -> None:
     print(f"publish_weekly_changelog(force={force}) → {result}")
 
 
-def _recalc_sport_load(*, user_id: int | None, days: int, dry_run: bool) -> None:
-    """Backfill per-sport CTL+ATL for the last `days` days across active athletes.
+def _recalc_sport_load(*, user_id: int | None, days: int | None, dry_run: bool) -> None:
+    """Recalculate per-sport CTL+ATL up to today from the stored activities.
 
-    For each (user, day) → `actor_user_wellness(force=True)`. The actor re-pulls
-    wellness from Intervals (creates row if missing), then dispatches
-    `actor_after_activity_update` which re-runs `_actor_enrich_wellness_sport_info`
-    on the 200-day window — recomputing per-sport CTL/ATL with the new algorithm.
-
-    Sequential per user: user `i` starts at `i * days * 20s`. The 20s/day pacing
-    mirrors `_sync_wellness` and stays under Intervals.icu's rate limit.
+    Covers every user with activities, inactive ones too: no API requests, one
+    message per user. Starts at the user's first activity, or ``days`` back.
     """
-    today = date.today()
-    start = today - timedelta(days=days - 1)
-
-    with get_sync_session() as session:
-        if user_id is not None:
-            user = session.get(User, user_id)
-            if not user or not user.is_active or not user.athlete_id:
-                raise SystemExit(f"User {user_id} not active or has no athlete_id")
-            users = [user]
-        else:
-            users = list(
-                session.execute(
-                    select(User).where(User.is_active.is_(True), User.athlete_id.isnot(None)).order_by(User.id)
-                )
-                .scalars()
-                .all()
-            )
-
-    if not users:
-        print("No active athletes found")
-        return
-
-    # 60s/day vs sync-wellness's 20s: actor_user_wellness fans out HRV/RHR/Banister/
-    # recovery analyses that walk rolling 7/60d baselines. 20s can be tight under
-    # API retries and risks the cross-day race OAUTH_BOOTSTRAP_SYNC_SPEC §17 warns
-    # about. 60s is a 3× margin — one-shot backfill, wall-time cost is acceptable.
-    delay_per_day_ms = 60_000
-    days_per_user = days
-    per_user_window_ms = days_per_user * delay_per_day_ms
-
-    total_msgs = len(users) * days_per_user
-    wall_minutes = (len(users) * per_user_window_ms) / 60_000
-    print(
-        f"recalc-sport-load: {len(users)} user(s), {days_per_user} day(s) each "
-        f"({start} → {today}) → {total_msgs} dispatches, "
-        f"~{wall_minutes:.0f} min wall time"
+    query = (
+        select(User, func.min(Activity.start_date_local))
+        .join(Activity, Activity.user_id == User.id)
+        .group_by(User.id)
+        .order_by(User.id)
     )
+    if user_id is not None:
+        query = query.where(User.id == user_id)
+    with get_sync_session() as session:
+        rows = session.execute(query).all()
 
-    if dry_run:
-        for u in users:
-            print(f"  user_id={u.id} chat_id={u.chat_id} @{u.username or '-'}")
-        print("Dry run — no messages queued.")
+    if not rows:
+        print("No users with activities found")
         return
 
-    for i, u in enumerate(users):
-        user_dto = UserDTO.model_validate(u)
-        user_offset_ms = i * per_user_window_ms
-        for j in range(days_per_user):
-            day = (start + timedelta(days=j)).isoformat()
-            actor_user_wellness.send_with_options(
-                kwargs={"user": user_dto, "dt": day, "force": True, "force_inactive": True},
-                delay=user_offset_ms + j * delay_per_day_ms,
-            )
-        print(f"  user_id={u.id} queued {days_per_user} days, " f"starts at +{user_offset_ms // 60_000} min")
+    today = local_today()
+    for user, first_activity in rows:
+        from_dt = first_activity if days is None else (today - timedelta(days=days - 1)).isoformat()
+        print(f"  user_id={user.id} {from_dt} → {today}")
+        if not dry_run:
+            actor_recalc_sport_load.send(user=UserDTO.model_validate(user), from_dt=from_dt)
+
+    print(f"Dry run: {len(rows)} user(s), no messages queued." if dry_run else f"Queued {len(rows)} user(s).")
 
 
 def _backfill_endurance_scores(*, user_id: int | None, days: int, force: bool, dry_run: bool) -> None:

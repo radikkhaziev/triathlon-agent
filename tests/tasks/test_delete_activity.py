@@ -161,6 +161,7 @@ class TestActorDeleteActivity:
             patch(f"{_MODULE}.actor_after_activity_update") as after,
             patch(f"{_MODULE}.actor_fill_training_log_post") as post,
             patch(f"{_MODULE}.actor_snapshot_endurance_scores") as endurance,
+            patch(f"{_MODULE}.actor_recalc_sport_load") as self.recalc,
         ):
             actor_delete_activity(_user(), activity_id)
         return after, post, endurance
@@ -170,6 +171,7 @@ class TestActorDeleteActivity:
 
         assert [c.kwargs["dt"] for c in after.send.call_args_list] == [_DT, local_today()]
         assert post.send_with_options.call_args.kwargs["kwargs"]["dt"] == _DT + timedelta(days=1)
+        self.recalc.send.assert_called_once_with(user=_user(), from_dt=_DT)
         endurance.send.assert_called_once_with(user_id=1)
         assert not self.fit.exists()
 
@@ -183,6 +185,7 @@ class TestActorDeleteActivity:
         after, post, endurance = self._run(_DT, activity_id="missing")
 
         after.send.assert_not_called()
+        self.recalc.send.assert_not_called()
         post.send_with_options.assert_not_called()
         endurance.send.assert_not_called()
 

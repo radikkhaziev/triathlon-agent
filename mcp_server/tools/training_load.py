@@ -18,7 +18,10 @@ from tasks.dto import local_today
 @mcp.tool()
 @sentry_tool
 async def get_training_load(date: str) -> dict:
-    """Get CTL/ATL/TSB, ramp rate, per-sport CTL (Intervals.icu) and the 7-day `strain` block.
+    """Get CTL/ATL/TSB, ramp rate, per-sport CTL and the 7-day `strain` block.
+
+    CTL/ATL come from Intervals.icu. `sport_ctl` is our own EMA over the stored Swim/Ride/Run activities:
+    other sports and activities we cannot read (Strava) are not in it, so its sum can be below `ctl`.
 
     strain = weekly load x monotony; monotony = mean / stdev of daily TSS over 7 days, capped at 2.5.
     `zone` (calm / building / overload) is relative to the athlete's own past year, or to monotony

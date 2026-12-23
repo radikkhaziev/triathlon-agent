@@ -35,6 +35,7 @@ from tasks.tools import TelegramTool
 
 from ._constants import BOOTSTRAP_DAILY_RESERVE, BOOTSTRAP_PAUSE_JITTER_SEC, BOOTSTRAP_REQUESTS_PER_ACTIVITY
 from .activities import actor_update_activity_details
+from .common import actor_recalc_sport_load
 from .wellness import process_wellness_analysis_sync
 
 logger = logging.getLogger(__name__)
@@ -365,9 +366,12 @@ def _finalize_bootstrap(user: UserDTO) -> None:
     """Last chunk processed — detect empty-import, mark completed, Telegram notify.
 
     ``actor_user_wellness`` already triggers ``actor_after_activity_update`` per
-    day, which fills training_log PRE/ACTUAL/POST. No separate global recompute
-    is needed here — training_log is maintained day-by-day along the chunk
-    recursion path.
+    day, which fills training_log PRE/ACTUAL/POST: training_log is maintained
+    day-by-day along the chunk recursion path.
+
+    The per-sport load is recalculated for the whole period plus today. The chunks
+    end yesterday, and today's row was calculated by the fast path before the
+    history was imported (issue #486).
     """
     with get_sync_session() as session:
         state = UserBackfillState.get(user.id, session=session)
@@ -390,6 +394,8 @@ def _finalize_bootstrap(user: UserDTO) -> None:
                 Activity.start_date_local <= state.newest_dt.isoformat(),
             )
         ).scalar_one()
+
+    actor_recalc_sport_load.send(user=user, from_dt=state.oldest_dt)
 
     if wellness_count == 0 and activity_count == 0:
         final_status = "completed"

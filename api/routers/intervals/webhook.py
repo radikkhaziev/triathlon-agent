@@ -17,6 +17,7 @@ from data.db import Activity, ActivityAchievement, ActivityDetail, ActivityWeath
 from data.intervals.dto import ActivityDTO, SportSettingsDTO, WellnessDTO
 from tasks.actors import (
     actor_delete_activity,
+    actor_recalc_sport_load,
     actor_rename_activity,
     actor_save_fitness_projection,
     actor_send_achievement_notification,
@@ -300,6 +301,7 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
             )
 
     actor_update_activity_details.send(user=user, activity_id=dto.id)
+    actor_recalc_sport_load.send(user=user, from_dt=dto.start_date_local)
     # Delayed rename (5 min) — gated by per-user allowlist while AI-generated
     # title/description are in private beta. Global kill-switch lives in the
     # actor (settings.STRAVA_SIGNATURE_ENABLED); allowlist keeps the queue clean
@@ -314,7 +316,9 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
 async def _dispatch_activity_updated(user: UserDTO, event: IntervalsWebhookEvent) -> None:
     """Save updated / re-analyzed activity to DB (ACTIVITY_UPDATED + ACTIVITY_ANALYZED).
 
-    No actors — avoids rename→update loop.
+    Recalculates the per-sport load only when the stored date, type or load changed.
+    No other actors: ``actor_rename_activity`` fires this event too, and an actor
+    that writes to Intervals.icu would close the rename→update loop.
     """
     if not event.activity:
         return
@@ -327,7 +331,13 @@ async def _dispatch_activity_updated(user: UserDTO, event: IntervalsWebhookEvent
         return
 
     dto = ActivityDTO.model_validate(event.activity)
+    # Compare the stored rows, not the payload: save_bulk keeps the stored load
+    # when the record has none, and skips an activity of another user.
+    before = await Activity.get_load_key(user.id, dto.id)
     await Activity.save_bulk(user.id, [dto])
+    after = await Activity.get_load_key(user.id, dto.id)
+    if after and after != before:
+        actor_recalc_sport_load.send(user=user, from_dt=min(after[0], before[0]) if before else after[0])
 
 
 def _dispatch_activity_deleted(user: UserDTO, event: IntervalsWebhookEvent) -> None:

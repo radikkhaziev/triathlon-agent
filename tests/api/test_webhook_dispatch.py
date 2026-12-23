@@ -1,5 +1,6 @@
 """Tests for Intervals.icu webhook dispatch — one test per event type with real JSON fixtures."""
 
+from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,6 +18,7 @@ from api.routers.intervals.webhook import (
 )
 from data.db import Activity
 from data.db.dto import UserDTO
+from data.intervals.dto import ActivityDTO
 
 # ---------------------------------------------------------------------------
 # Fixtures — real JSON payloads from production (PII redacted)
@@ -254,6 +256,13 @@ ACTIVITY_ACHIEVEMENTS_EVENT = {
     },
     "records": [],
 }
+
+
+@pytest.fixture(autouse=True)
+def recalc_sport_load():
+    """Without the patch the dispatchers send to the real Redis broker."""
+    with patch("api.routers.intervals.webhook.actor_recalc_sport_load") as actor:
+        yield actor
 
 
 def _make_user_dto(**kwargs) -> UserDTO:
@@ -812,7 +821,7 @@ class TestDispatchActivityUploaded:
             assert patch_kwargs["trimp"] == 65.2
 
     @pytest.mark.asyncio
-    async def test_new_activity_passes_the_owner_check(self):
+    async def test_new_activity_passes_the_owner_check(self, recalc_sport_load):
         """Real ``Activity``: the check runs after save_bulk, so a new row is found."""
         event = _make_event(ACTIVITY_UPLOADED_EVENT)
         user = _make_user_dto()
@@ -825,9 +834,10 @@ class TestDispatchActivityUploaded:
         activity_id = event.activity["id"]
         assert await Activity.exists_for_user(user_id=user.id, activity_id=activity_id)
         mock_details.send.assert_called_once_with(user=user, activity_id=activity_id)
+        recalc_sport_load.send.assert_called_once_with(user=user, from_dt=date(2026, 4, 16))
 
     @pytest.mark.asyncio
-    async def test_foreign_activity_stops_the_handler(self):
+    async def test_foreign_activity_stops_the_handler(self, recalc_sport_load):
         """T19: save_bulk skipped a row of another user → nothing else is written or sent."""
         event = _make_event(ACTIVITY_UPLOADED_WITH_WEATHER_EVENT)
         user = _make_user_dto()
@@ -851,22 +861,54 @@ class TestDispatchActivityUploaded:
             mock_detail.patch.assert_not_called()
             mock_details.send.assert_not_called()
             mock_rename.send_with_options.assert_not_called()
+            recalc_sport_load.send.assert_not_called()
 
 
 class TestDispatchActivityUpdated:
-    @pytest.mark.asyncio
-    async def test_saves_without_actors(self):
-        """ACTIVITY_UPDATED only saves — no actors to avoid rename→update loop."""
-        event = _make_event({**ACTIVITY_UPLOADED_EVENT, "type": "ACTIVITY_UPDATED"})
-        user = _make_user_dto()
+    """Real ``Activity`` rows: the stored values decide, not the payload."""
+
+    async def _run(self, recalc_sport_load, *, stored: dict | None = None, user_id: int = 1, **changes):
+        """Save the uploaded activity, then dispatch an update with ``changes``."""
+        payload = ACTIVITY_UPLOADED_EVENT["activity"]
+        if stored is not None:
+            await Activity.save_bulk(1, [ActivityDTO.model_validate(payload | stored)])
+        event = _make_event(
+            {**ACTIVITY_UPLOADED_EVENT, "type": "ACTIVITY_UPDATED", "activity": payload | changes},
+        )
+        user = _make_user_dto(id=user_id)
         with (
-            patch("api.routers.intervals.webhook.Activity") as mock_activity,
             patch("api.routers.intervals.webhook.actor_update_activity_details") as mock_details,
+            patch("api.routers.intervals.webhook.actor_rename_activity") as mock_rename,
         ):
-            mock_activity.save_bulk = AsyncMock()
             await _dispatch_activity_updated(user, event)
-            mock_activity.save_bulk.assert_called_once()
-            mock_details.send.assert_not_called()
+        # No other actors: they would close the rename→update loop.
+        mock_details.send.assert_not_called()
+        mock_rename.send_with_options.assert_not_called()
+        return [c.kwargs["from_dt"] for c in recalc_sport_load.send.call_args_list]
+
+    @pytest.mark.parametrize(
+        "changes,from_dt",
+        [
+            ({"icu_training_load": 60}, "2026-04-16"),
+            ({"type": "Run"}, "2026-04-16"),
+            ({"start_date_local": "2026-04-18T09:00:00"}, "2026-04-16"),
+            ({"start_date_local": "2026-04-14T09:00:00"}, "2026-04-14"),
+        ],
+    )
+    async def test_changed_load_is_recalculated_from_the_earlier_day(self, recalc_sport_load, changes, from_dt):
+        assert await self._run(recalc_sport_load, stored={}, **changes) == [from_dt]
+
+    async def test_unknown_activity_is_recalculated(self, recalc_sport_load):
+        assert await self._run(recalc_sport_load) == ["2026-04-16"]
+
+    @pytest.mark.parametrize("changes", [{"name": "🚴 Easy Ride"}, {"icu_training_load": None}])
+    async def test_same_stored_load_is_not_recalculated(self, recalc_sport_load, changes):
+        """A rename, and a stub without metrics: save_bulk keeps the stored load."""
+        assert await self._run(recalc_sport_load, stored={}, **changes) == []
+
+    async def test_foreign_activity_is_not_recalculated(self, recalc_sport_load):
+        """T19: save_bulk skips the row of another user."""
+        assert await self._run(recalc_sport_load, stored={}, user_id=2, icu_training_load=60) == []
 
 
 # ---------------------------------------------------------------------------
