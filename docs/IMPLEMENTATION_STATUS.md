@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Preview buttons and the fact undo button are independent (#540, 2026-12-23)
+
+Тап по кнопке отмены факта и её истечение через 10 минут снимали всю клавиатуру, и черновик тренировки или гонки оставался без кнопки отправки. Миграций нет.
+
+- **`fact_undo`** — снимает только строку `fact_undo`.
+- **`_expire_undo_button`** — пересобирает строки превью (`_preview_rows`), пока жив черновик из `last_undo_draft_key`. После отправки или отмены черновика кнопки не возвращаются. Сообщение, на котором кнопки undo уже нет, job не правит.
+- **«Отправить» и «Отмена»** (`workout_push`, `workout_cancel`, `race_push`, `race_cancel`) — снимают только свои строки, undo остаётся до тапа, следующего сообщения или истечения.
+- **Быстрые тапы** — `_live_markup` решает по `user_data`, какие строки оставить: клавиатура в callback'е снята в момент тапа, и второй тап вернул бы строку, которую снял первый.
+- **Без изменений** — следующее сообщение по-прежнему снимает всю клавиатуру старого.
+- **Tests:** `tests/bot/test_undo_button.py`.
+
+---
+
 ## Activities with a GPX, TCX or unreadable FIT file get an HRV status (#529, 2026-12-23)
 
 - **Problem** — `GET /activity/{id}/file` returns the original upload. For some activities it is GPX or TCX. The pipeline saved it as `<id>.fit`, could not open it, and wrote no `activity_hrv` row. On production, 21 Run/Ride activities from 2026-07-01 had this cause.
@@ -163,7 +176,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **`_undo_row` / `_stash_undo`** — вместо четырёх копий в обработчиках текста, фото и `/workout`. Ход с одной мутацией: подписи и ответы прежние.
 - **`fact_undo`** — откат с последней мутации к первой; сбой одного вызова не прерывает остальные, ответ — «Отменено X из N».
 - **Переводы** — английские тексты для новых строк и для четырёх старых ответов кнопки, у которых их не было.
-- **Не закрыто:** один факт из нескольких — только текстом; вытесненные по cap не возвращаются; тап по undo и его 10-минутный таймер снимают и кнопки preview (#540).
+- **Не закрыто:** один факт из нескольких — только текстом; вытесненные по cap не возвращаются. Снятие кнопок preview вместе с undo исправлено в #540.
 - **Tests:** `tests/bot/test_undo_button.py`.
 
 ---

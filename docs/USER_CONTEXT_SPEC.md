@@ -169,13 +169,13 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 **TTL на кнопку.** Inline undo не должна висеть на старом сообщении вечно — через неделю юзер случайно тапнет и потеряет факт. Две меры:
 
 1. **При следующем chat-сообщении** — `handle_chat_message` читает `context.user_data.pop("last_undo_msg_id", None)`; если есть — `bot.edit_message_reply_markup(chat_id, message_id, reply_markup=None)` на предыдущее. Клавиатура исчезает, stash тоже очищается. Основной путь.
-2. **Тайм-аут 10 минут** (fallback) — `context.job_queue.run_once(_expire_undo_button, when=600, ...)`. Job делает то же `edit_message_reply_markup(None)`. Покрывает «юзер ушёл и не написал до утра». Job проверяет `user_data[_LAST_UNDO_MSG_ID_KEY] == message_id` перед очисткой stash (защита от ротации при раннем save-then-save).
+2. **Тайм-аут 10 минут** (fallback) — `context.job_queue.run_once(_expire_undo_button, when=600, ...)`. Покрывает «юзер ушёл и не написал до утра». Если `user_data[_LAST_UNDO_MSG_ID_KEY] != message_id`, кнопки undo на сообщении уже нет, и job ничего не правит. Иначе он очищает stash и снимает кнопку undo. Кнопки превью остаются, пока жив черновик: job пересобирает их строки по `last_undo_draft_key` (`pending_workout` / `pending_race`), потому что прочитать клавиатуру из Telegram нельзя. Черновик отправлен или отменён — клавиатура снимается целиком (#540).
 
 В обеих мерах сама запись в БД не меняется — undo только закрывается. Явная отмена через Settings (Phase 3) по-прежнему возможна.
 
 **Registry:** `_UNDOABLE_TOOLS: dict[str, UndoableTool]` в `bot/main.py` — отдельная структура от `_PREVIEWABLE_TOOLS` (preview-фазы нет, только пост-коммит-undo). Готовая почва для расширения: если появятся другие «committed with undo» tool'ы — регистрируются сюда.
 
-**Edge case — `save_fact` внутри `/workout` flow.** Workout-handler'ы (`workout_sport_chosen` / `workout_dialog_text`) расширены до `tool_calls_filter = set(_PREVIEWABLE_TOOLS) | _UNDOABLE_TOOL_NAMES` — стоимость один лишний deep-copy `save_fact` input'а (≤300 char + topic), приемлемо. Handler рисует две группы кнопок если обе секции заполнены: основной `[✅ Отправить в Intervals] [❌ Отмена]` + undo от fact (3-я строка).
+**Edge case — `save_fact` внутри `/workout` flow.** Workout-handler'ы (`workout_sport_chosen` / `workout_dialog_text`) расширены до `tool_calls_filter = set(_PREVIEWABLE_TOOLS) | _UNDOABLE_TOOL_NAMES` — стоимость один лишний deep-copy `save_fact` input'а (≤300 char + topic), приемлемо. Handler рисует две группы кнопок если обе секции заполнены: основной `[✅ Отправить в Intervals] [❌ Отмена]` + undo от fact (3-я строка). Группы независимы: тап по undo снимает только свою строку, «Отправить» и «Отмена» — только строки превью. Строка остаётся, только пока работает (жив черновик или stash указывает на это сообщение). То же для превью гонки в чате (#540).
 
 ### Phase 2 — async post-chat extractor с batch-approval
 
