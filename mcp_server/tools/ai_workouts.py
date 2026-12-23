@@ -111,8 +111,8 @@ async def suggest_workout(
     the watch still needs to alert if the athlete overpaces.
 
     Sport-specific examples:
-      Run   (HR-driven):  {"text": "Z2",   "duration": 900, "hr":    {"units": "%lthr", "start": 72, "end": 82}}
-      Run   (tempo Z3):   {"text": "Temp", "duration": 480, "hr":    {"units": "%lthr", "start": 82, "end": 87}}
+      Run   (HR-driven):  {"text": "Z2",   "duration": 900, "hr":    {"units": "%lthr", "start": 84, "end": 89}}
+      Run   (tempo Z3):   {"text": "Temp", "duration": 480, "hr":    {"units": "%lthr", "start": 89, "end": 94}}
       Ride  (power Z2):   {"text": "Z2",   "duration": 600, "power": {"units": "%ftp",  "start": 65, "end": 75}}
       Ride  (threshold):  {"text": "FTP",  "duration": 480, "power": {"units": "%ftp",  "start": 95, "end": 105}}
       Swim  (CSS pace):   {"text": "Main", "distance": 400, "pace":  {"units": "%pace", "start": 95, "end": 100}}
@@ -120,8 +120,8 @@ async def suggest_workout(
 
     Example repeat (3x5min tempo + 2min active recovery jog):
       {"reps": 3, "text": "Tempo", "steps": [
-         {"text": "On",   "duration": 300, "hr": {"units": "%lthr", "start": 82, "end": 87}},
-         {"text": "Easy", "duration": 120, "hr": {"units": "%lthr", "start": 60, "end": 72}}
+         {"text": "On",   "duration": 300, "hr": {"units": "%lthr", "start": 89, "end": 94}},
+         {"text": "Easy", "duration": 120, "hr": {"units": "%lthr", "start": 70, "end": 84}}
       ]}
 
     Total step seconds must approximately match `duration_minutes * 60`, otherwise the workout
