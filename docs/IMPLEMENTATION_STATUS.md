@@ -11,6 +11,18 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Races deleted in Intervals.icu deactivate their goals (#544, 2026-12-23)
+
+- **Problem** — `actor_sync_athlete_goals` only added and updated rows. A race that was deleted in Intervals.icu, or changed to a non-race category, stayed an active goal until its date: in the prompts, as the focus goal, in the taper plan and in the 24h race-plan push.
+- **Fix** — the actor gets RACE_A, RACE_B and RACE_C first, then writes. `AthleteGoal.deactivate_missing` sets `is_active = false` for the active goals of the requested period (today + 2 years) that are not in the answer. If a request fails, no goal changes.
+- **Empty answer** — three successful empty answers deactivate all goals of the period: the athlete deleted the last race. The empty lists seen on 2026-04-20 were not an API error: without `newest` the API returns only `oldest` + 6 days.
+- **Not changed** — past goals and goals without `intervals_event_id`.
+- **Parallel syncs** — `athlete_goals.synced_at` is the start time of the sync that wrote the row, or the time of the change for `suggest_race` and `delete_race_goal`. A sync does not change a row with a later `synced_at`: it cannot deactivate a race that `suggest_race` just created, or bring back a race that was deleted after its requests. Accepted risk: if a race is created and deleted while a slow sync runs, that sync can still add it. The next sync deactivates it.
+- **Return** — a race with the same event id reactivates the same row with its CTL targets. A race that is created again has a new event id and gets a new row without targets.
+- **After the deploy** — goals have no cron. A stale goal is deactivated by the next `CALENDAR_UPDATED` of the athlete or by a manual run of the actor. Inactive users are skipped until they return.
+- **Not in this change** — a Telegram message about a deactivated goal.
+- **Tests** — `tests/db/test_athlete_goal.py::TestDeactivateMissing`, `tests/tasks/test_athlete_actors.py::TestActorSyncAthleteGoalsDeactivation`.
+
 ## Per-sport CTL is recalculated forward (#486, 2026-12-23)
 
 - **Problem** — `sport_ctl` of a day was calculated once, from the activities stored at that moment. An activity that arrived, changed or was deleted later corrected its own day only. After the first connection today's row stayed near zero (swim 0.7 / ride 0.2 / run 0.0 with an overall CTL of 31.9): it was calculated before the history was imported.

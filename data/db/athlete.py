@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    or_,
     select,
     update,
 )
@@ -345,6 +346,7 @@ class AthleteGoal(Base):
         event_date: date,
         intervals_event_id: int,
         sport_type: str,
+        synced_at: datetime | None = None,
         session: Session,
     ) -> AthleteGoal:
         """Upsert goal from Intervals.icu event.
@@ -355,8 +357,13 @@ class AthleteGoal(Base):
         the user renames a race in Intervals.icu (Run → Triathlon), our local
         `sport_type` stays as the original — a WARN log fires so ops can spot
         the divergence. User has to fix via Settings if they care.
+
+        ``synced_at`` is the moment of the data, not of the write: the sync actor
+        passes its start time, the default is now. A row with a later
+        ``synced_at`` does not change, so a slow sync cannot bring back a race
+        that was deleted in the meantime (#544).
         """
-        now = datetime.now(timezone.utc)
+        synced_at = synced_at or datetime.now(timezone.utc)
         existing = session.execute(
             select(cls).where(
                 cls.user_id == user_id,
@@ -365,6 +372,8 @@ class AthleteGoal(Base):
         ).scalar_one_or_none()
 
         if existing:
+            if existing.synced_at and existing.synced_at > synced_at:
+                return existing
             if existing.sport_type != sport_type:
                 logger.info(
                     "athlete_goal %d: Intervals reports sport_type=%r, keeping stored %r "
@@ -376,7 +385,7 @@ class AthleteGoal(Base):
             existing.event_name = event_name
             existing.event_date = event_date
             existing.category = category
-            existing.synced_at = now
+            existing.synced_at = synced_at
             # Reactivate if this row was previously soft-deleted. Matching is
             # by intervals_event_id, so when the athlete re-creates a race
             # after delete_race_goal (same event_id can come back if Intervals
@@ -394,7 +403,7 @@ class AthleteGoal(Base):
             sport_type=sport_type,
             intervals_event_id=intervals_event_id,
             is_active=True,
-            synced_at=now,
+            synced_at=synced_at,
         )
         session.add(goal)
         session.commit()
@@ -484,6 +493,9 @@ class AthleteGoal(Base):
         active row" by id-desc can diverge from the row shown in the preview
         and actually deleted from Intervals.
 
+        ``synced_at`` moves to now, so a sync that started before the deletion
+        does not reactivate the goal.
+
         Returns the deactivated row or None if nothing matched.
         """
         goal = session.execute(
@@ -492,8 +504,52 @@ class AthleteGoal(Base):
         if goal is None:
             return None
         goal.is_active = False
+        goal.synced_at = datetime.now(timezone.utc)
         session.commit()
         return goal
+
+    @classmethod
+    @dual
+    def deactivate_missing(
+        cls,
+        user_id: int,
+        event_ids: set[int],
+        *,
+        oldest: date,
+        newest: date,
+        synced_at: datetime,
+        session: Session,
+    ) -> list[int]:
+        """Soft-delete the goals that Intervals.icu no longer returns (#544).
+
+        ``event_ids`` is the complete answer of Intervals.icu for the period
+        ``oldest``..``newest`` (inclusive). An empty set is valid: the athlete
+        deleted the last race. Goals outside the period and goals without an
+        ``intervals_event_id`` do not change.
+
+        ``synced_at`` is the moment before the first request. A goal with a later
+        ``synced_at`` (``suggest_race`` during the sync) is not in the answer but
+        exists. The deactivated rows get this ``synced_at``, see
+        :meth:`upsert_from_intervals`.
+
+        CTL targets stay in the row: ``upsert_from_intervals`` reactivates it if
+        the same event returns. Returns the ids of the deactivated goals.
+        """
+        ids = session.scalars(
+            update(cls)
+            .where(
+                cls.user_id == user_id,
+                cls.is_active.is_(True),
+                cls.intervals_event_id.is_not(None),
+                cls.intervals_event_id.notin_(event_ids),
+                cls.event_date.between(oldest, newest),
+                or_(cls.synced_at.is_(None), cls.synced_at < synced_at),
+            )
+            .values(is_active=False, synced_at=synced_at)
+            .returning(cls.id)
+        ).all()
+        session.commit()
+        return list(ids)
 
     @classmethod
     @dual
@@ -510,7 +566,7 @@ class AthleteGoal(Base):
         Scoped to ``user_id`` as defense-in-depth — callers already vet ownership
         (e.g. ``suggest_race`` just created the goal in the same tenant), but
         a goal_id leaked into the wrong code path would otherwise cross-tenant
-        write here. Kept separate from ``upsert_from_intervals`` so the 30-min
+        write here. Kept separate from ``upsert_from_intervals`` so the
         sync actor cannot stomp on user-entered CTL targets (see docstring on
         :meth:`upsert_from_intervals`).
         """

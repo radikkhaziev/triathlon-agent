@@ -1,11 +1,17 @@
 """Tests for athlete actors: actor_update_zones, actor_sync_athlete_settings, actor_sync_athlete_goals."""
 
-from datetime import date
-from unittest.mock import MagicMock, patch
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import ANY, MagicMock, patch
 
+import pytest
+
+from data.db import AthleteGoal
 from data.db.dto import DriftAlertDTO, ThresholdDriftDTO
 from data.db.user import UserDTO
+from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError
 from data.intervals.dto import ScheduledWorkoutDTO, SportSettingsDTO
+from tasks.actors.athlets import actor_sync_athlete_goals
+from tasks.dto import local_today
 
 
 def _user(id: int = 1, chat_id: str = "test_user") -> UserDTO:
@@ -345,6 +351,7 @@ class TestActorSyncAthleteGoals:
             event_date=date(2026, 9, 15),
             intervals_event_id=999,
             sport_type="fitness",  # ScheduledWorkoutDTO.type defaults to None → "fitness"
+            synced_at=ANY,
         )
         mock_notify.send.assert_called_once()
 
@@ -422,7 +429,129 @@ class TestActorSyncAthleteGoals:
             actor_sync_athlete_goals(_user())
 
         mock_goal.upsert_from_intervals.assert_not_called()
+        mock_goal.deactivate_missing.assert_called_once()
+        assert mock_goal.deactivate_missing.call_args.args == (1, set())
         mock_notify.send.assert_not_called()
+
+
+def _race(id: int, name: str = "Race") -> ScheduledWorkoutDTO:
+    return ScheduledWorkoutDTO(id=id, name=name, start_date_local=local_today() + timedelta(days=90))
+
+
+class TestActorSyncAthleteGoalsDeactivation:
+    """Goals that Intervals.icu no longer returns (#544). The rows are real, only
+    the client and the notification are mocked."""
+
+    @pytest.fixture
+    def sync(self):
+        """Run the actor with the given answer per category. An exception is raised,
+        a callable runs during the request and returns the answer."""
+
+        def _run(**answers):
+            def get_events(oldest, newest, category):
+                answer = answers.get(category, [])
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer() if callable(answer) else answer
+
+            with (
+                patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
+                patch("tasks.actors.athlets._actor_send_goal_notification") as mock_notify,
+            ):
+                mock_isc.for_user.return_value.__enter__.return_value.get_events.side_effect = get_events
+                mock_isc.for_user.return_value.__exit__.return_value = False
+                try:
+                    actor_sync_athlete_goals(_user())
+                finally:
+                    self.notified = mock_notify.send.call_count
+
+        return _run
+
+    @staticmethod
+    def _goals() -> dict[int, tuple[str, str, bool]]:
+        return {g.intervals_event_id: (g.category, g.event_name, g.is_active) for g in AthleteGoal.get_all(1)}
+
+    def test_deleted_race_is_deactivated(self, sync):
+        sync(RACE_A=[_race(1), _race(2)])
+        sync(RACE_A=[_race(2)])
+
+        assert self._goals() == {1: ("RACE_A", "Race", False), 2: ("RACE_A", "Race", True)}
+        assert self.notified == 0
+
+    def test_changed_category_stays_active(self, sync):
+        sync(RACE_A=[_race(1)])
+        sync(RACE_B=[_race(1)])
+
+        assert self._goals() == {1: ("RACE_B", "Race", True)}
+
+    def test_race_created_during_sync_stays_active(self, sync):
+        """`suggest_race` writes its goal after the RACE_A request of the sync."""
+
+        def suggest_race():
+            AthleteGoal.upsert_from_intervals(
+                user_id=1,
+                category="RACE_A",
+                event_name="Suggested",
+                event_date=local_today() + timedelta(days=30),
+                intervals_event_id=5,
+                sport_type="run",
+            )
+            return []
+
+        sync(RACE_C=suggest_race)
+
+        assert self._goals() == {5: ("RACE_A", "Suggested", True)}
+
+    def test_slow_sync_does_not_bring_back_deleted_race(self, sync):
+        """A newer sync runs in full while the older one waits for RACE_B."""
+        sync(RACE_A=[_race(1)])
+
+        def newer_sync():
+            sync(RACE_A=[])
+            return []
+
+        sync(RACE_A=[_race(1)], RACE_B=newer_sync)
+
+        assert self._goals() == {1: ("RACE_A", "Race", False)}
+
+    def test_newer_sync_wins_over_late_write_of_older_sync(self, sync):
+        """The older sync writes the race after the newer one started: the newer
+        answer without the race still deactivates it."""
+
+        def older_sync_writes():
+            AthleteGoal.upsert_from_intervals(
+                user_id=1,
+                category="RACE_A",
+                event_name="Race",
+                event_date=local_today() + timedelta(days=90),
+                intervals_event_id=1,
+                sport_type="run",
+                synced_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            )
+            return []
+
+        sync(RACE_C=older_sync_writes)
+
+        assert self._goals() == {1: ("RACE_A", "Race", False)}
+
+    def test_access_error_changes_nothing(self, sync):
+        sync(RACE_A=[_race(1)], RACE_C=[_race(2)])
+        sync(RACE_A=[_race(1, "Renamed"), _race(3)], RACE_B=IntervalsAccessError("no scope"))
+
+        assert self._goals() == {1: ("RACE_A", "Race", True), 2: ("RACE_C", "Race", True)}
+        assert self.notified == 0
+
+    def test_rate_limit_changes_nothing_and_is_raised(self, sync):
+        """`QuotaAwareRetries` needs the exception to defer the message."""
+        sync(RACE_A=[_race(1)], RACE_C=[_race(2)])
+        with pytest.raises(IntervalsRateLimitError):
+            sync(
+                RACE_A=[_race(1, "Renamed"), _race(3)],
+                RACE_B=IntervalsRateLimitError(900, method="GET", path="/events"),
+            )
+
+        assert self._goals() == {1: ("RACE_A", "Race", True), 2: ("RACE_C", "Race", True)}
+        assert self.notified == 0
 
 
 # ---------------------------------------------------------------------------

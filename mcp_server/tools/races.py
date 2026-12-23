@@ -565,9 +565,8 @@ async def delete_race_goal(category: Literal["RACE_A", "RACE_B", "RACE_C"]) -> s
     try:
         await AthleteGoal.deactivate_by_id(existing_goal.id, user_id)
     except Exception as e:
-        # Intervals succeeded but local failed — rare but leaves the user in an
-        # inconsistent state that next sync won't auto-recover (event is gone
-        # upstream). Warn so the user can retry.
+        # Intervals succeeded but local failed. The next goal sync deactivates an
+        # upcoming race, but not a past one. Warn so the user can retry.
         logger.exception("delete_race_goal: local deactivate failed after Intervals delete")
         return f"⚠️ Deleted from Intervals.icu but local cleanup failed: {e}. " "Retry to reconcile."
 
