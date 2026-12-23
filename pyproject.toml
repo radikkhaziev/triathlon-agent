@@ -13,7 +13,7 @@ dependencies = [
     "apscheduler>=3.10.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
-    "sqlalchemy>=2.0.0",
+    "sqlalchemy[asyncio]>=2.0.0",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.14.2",
     "httpx>=0.27.0",
@@ -23,13 +23,13 @@ dependencies = [
     "numpy>=1.26.0",
     "psycopg2-binary>=2.9.0",
     "jinja2>=3.1.0",
-    "mcp[cli] (>=1.30.0)",
+    "mcp (>=1.30.0)",
     "redis (>=7.4.0,<8.0.0)",
     "cryptography>=50.0.0",
+    "pyjwt>=2.10.1",
     "dramatiq[redis]>=1.17.0",
     "sentry-sdk[fastapi,dramatiq]>=2.19.0",
     "psutil (>=7.2.2,<8.0.0)",
-    "babel (>=2.18.0,<3.0.0)",
     "Pillow (>=13.0.0)",
 ]
 
@@ -43,6 +43,7 @@ dev = [
     "flake8>=7.0.0",
     "flake8-pyproject>=1.2.0",
     "pre-commit>=3.6.0",
+    "babel (>=2.18.0,<3.0.0)",
 ]
 
 [tool.poetry]

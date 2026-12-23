@@ -3,8 +3,7 @@ import { donutSegments } from './geometry'
 
 /**
  * Stacked-arc donut (prototype HR-zone / polarization donuts). Cumulative
- * segments via `donutSegments`. Inline SVG one-off gauge (brief §2 / README
- * §7 — gauges/donuts stay SVG; only line/scatter route through Chart.js).
+ * segments via `donutSegments`. Inline SVG, like every chart in the webapp.
  */
 export default function Donut({
   values,

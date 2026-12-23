@@ -39,15 +39,14 @@ export const ZONE_LABELS = ['Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6', 'Z7']
 // Hex (not rgb()) so call sites can append a 2-char alpha suffix —
 // e.g. `CHART_COLORS.ctl + '20'` → `'#3b82f620'` (valid 8-digit hex with
 // ~12% opacity). Appending the same suffix to an `rgb(...)` string yields
-// invalid CSS and Chart.js silently falls back to its default
-// backgroundColor, which renders as a dark fill on dark UI.
+// invalid CSS, which the browser silently drops.
 export const CHART_COLORS = {
   ctl: '#3b82f6',
   atl: '#ef4444',
   tsb: '#22c55e',
   // Per-sport — the single canonical palette: Swim amber / Ride cobalt / Run
   // coral (design `SPORT_COLOR`, `sportColor()` above, CLAUDE.md sport-colour
-  // rule). Hex (not var()) so Chart.js call sites can append a 2-char alpha
+  // rule). Hex (not var()) so call sites can append a 2-char alpha
   // suffix; values mirror the `--color-amber/brand/coral` CSS tokens that the
   // var()-based call sites use. Keep all three in sync.
   swim: '#d18b00',

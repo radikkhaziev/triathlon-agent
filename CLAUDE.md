@@ -22,7 +22,7 @@ Personal AI agent for a triathlete: syncs wellness/HRV/training from Intervals.i
 | Scheduler         | `APScheduler`                                                         |
 | Database          | PostgreSQL 16 + `SQLAlchemy` (async) + Alembic                        |
 | API Server        | `FastAPI` + `uvicorn`                                                 |
-| Mini App Frontend | React 18 + TypeScript + Vite + Tailwind CSS + Chart.js                |
+| Mini App Frontend | React 18 + TypeScript + Vite + Tailwind CSS + inline SVG charts       |
 | Backend Hosting   | Docker Compose on VPS                                                 |
 | Error Monitoring  | Sentry (`sentry-sdk[fastapi,dramatiq]`)                               |
 | Config            | `pydantic-settings` + `.env`                                          |
