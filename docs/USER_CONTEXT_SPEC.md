@@ -168,7 +168,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 **TTL на кнопку.** Inline undo не должна висеть на старом сообщении вечно — через неделю юзер случайно тапнет и потеряет факт. Две меры:
 
-1. **При следующем chat-сообщении** — `handle_chat_message` читает `context.user_data.pop("last_undo_message_id", None)`; если есть — `bot.edit_message_reply_markup(chat_id, message_id, reply_markup=None)` на предыдущее. Клавиатура исчезает, stash тоже очищается. Основной путь.
+1. **При следующем chat-сообщении** — `handle_chat_message` читает `context.user_data.pop("last_undo_msg_id", None)`; если есть — `bot.edit_message_reply_markup(chat_id, message_id, reply_markup=None)` на предыдущее. Клавиатура исчезает, stash тоже очищается. Основной путь.
 2. **Тайм-аут 10 минут** (fallback) — `context.job_queue.run_once(_expire_undo_button, when=600, ...)`. Job делает то же `edit_message_reply_markup(None)`. Покрывает «юзер ушёл и не написал до утра». Job проверяет `user_data[_LAST_UNDO_MSG_ID_KEY] == message_id` перед очисткой stash (защита от ротации при раннем save-then-save).
 
 В обеих мерах сама запись в БД не меняется — undo только закрывается. Явная отмена через Settings (Phase 3) по-прежнему возможна.
@@ -206,7 +206,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 - `pending_facts` очистятся автоматически — это ок (данных в БД нет, только драфт).
 - 48h dismiss-таймер потеряется — pending мог бы зависнуть, но cron (раз в 24ч) сам упрётся в skip; для уборки достаточно `app.post_init = lambda app: app.bot_data.clear_stale_pending_facts()` сканит `user_data` всех юзеров и выкидывает батчи старше 48h. Необязательно для MVP.
 
-`last_mutated_fact_id` (undo для Phase 1) тоже in-memory и теряется при рестарте — приемлемо, undo-окно TTL 10 мин, факт в БД в коммитнутом состоянии.
+`last_undoable` (undo для Phase 1) тоже in-memory и теряется при рестарте — приемлемо, undo-окно TTL 10 мин, факт в БД в коммитнутом состоянии.
 
 **Почему здесь preview-confirm оправдан** (в отличие от Phase 1 `save_fact`):
 - Extractor может галлюцинировать — пользователь **должен** увидеть, что сохраняется.
@@ -215,7 +215,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 **Риски extractor'а:** false positives, стоимость (отдельный Claude-pass на каждого активного юзера). Phase 2 включаем только если Phase 1 tool-based подход покажет пропуски (см. §11.3 trigger + §10 метрики).
 
-**Референс-реализация:** `bot/main.py:_PREVIEWABLE_TOOLS`, `_extract_pending_workout`, `_apply_push_flag`, `workout_push` — паттерн один-в-один, только вместо `dry_run` флага — список id'ов фактов для батч-записи.
+**Референс-реализация:** `bot/main.py:_PREVIEWABLE_TOOLS`, `_extract_pending_preview`, `_apply_push_flag`, `workout_push` — паттерн один-в-один, только вместо `dry_run` флага — список id'ов фактов для батч-записи.
 
 ---
 
