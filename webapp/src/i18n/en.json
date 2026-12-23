@@ -266,6 +266,7 @@
       "too_short": "no analysis. The recording has too few RR intervals.",
       "low_quality": "no analysis. The heart rate signal has too much noise.",
       "no_fit_file": "no analysis. Intervals.icu has no FIT file for this activity.",
+      "error": "no analysis. The FIT file of this activity could not be read.",
       "activity_too_short": "no analysis. The activity is shorter than 15 minutes.",
       "not_processed": "there is no analysis result for this activity."
     },

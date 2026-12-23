@@ -126,7 +126,7 @@ Auto-created by `actor_fill_training_log._ensure_race_record` when `activity.is_
 | `threshold_r_squared`, `threshold_confidence` | nullable | regression quality |
 | `ra_pct`, `pa_today` | Float, nullable | Readiness (Ra) vs baseline |
 | `da_pct` | Float, nullable | Durability (Da) first vs second half |
-| `processing_status` | String | processed/no_rr_data/low_quality/too_short/no_fit_file (`error`: old rows only) |
+| `processing_status` | String | processed/no_rr_data/low_quality/too_short/no_fit_file/error (`error`: the FIT file could not be read) |
 | `dfa_timeseries` | JSON, nullable | sampled every 30s for charts |
 
 Written by the FIT pipeline, which starts from the activity webhooks (no cron). Only Ride/Run ≥15 min; DFA a1 needs RR intervals in the FIT file (chest strap with HRV recording on). `hrv_status` in MCP and API responses is `processing_status`, or, without a row, `unsupported_type` / `activity_too_short` / `not_processed` (`data/utils.py:hrv_analysis_status`).

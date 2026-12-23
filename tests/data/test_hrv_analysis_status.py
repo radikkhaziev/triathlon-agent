@@ -6,7 +6,7 @@ from data.db import Activity, ActivityHrv
 from data.utils import hrv_analysis_status
 
 
-@pytest.mark.parametrize("status", ["processed", "no_rr_data", "too_short", "low_quality", "no_fit_file"])
+@pytest.mark.parametrize("status", ["processed", "no_rr_data", "too_short", "low_quality", "no_fit_file", "error"])
 def test_stored_status_wins(status):
     row = ActivityHrv(activity_id="i1", activity_type="Run", processing_status=status)
 

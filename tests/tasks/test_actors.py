@@ -6,6 +6,7 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fitparse.utils import FitHeaderError
 
 from data.db.user import UserDTO
 from data.intervals.dto import RhrStatusDTO, RmssdStatusDTO, ScheduledWorkoutDTO, TrendResultDTO, WellnessDTO
@@ -94,6 +95,18 @@ class TestProcessFitFileMixedTimestamps:
         assert records[0]["timestamp_s"] == 0.0
         assert rr_ms == []
         log_mock.warning.assert_called_once()
+
+    def test_file_that_does_not_open_is_an_empty_aborted_result(self):
+        """The next step turns the empty aborted result into the status ``error`` (#529)."""
+        from tasks.actors.activities import _actor_process_fit_file
+
+        with (
+            patch("tasks.actors.activities.FitFile", side_effect=FitHeaderError("bad header")),
+            patch("tasks.actors.activities.sentry_sdk.capture_exception") as capture,
+        ):
+            assert _actor_process_fit_file("/tmp/fake.fit") == ([], [], True)
+
+        capture.assert_not_called()
 
     def test_int_start_and_int_record_aborts_with_partial_records(self):
         """PR #278 review: if BOTH values are int, ``int - int`` returns int and

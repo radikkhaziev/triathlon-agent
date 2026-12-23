@@ -21,6 +21,8 @@ from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
 from tasks.actors.activities import (
     _actor_download_fit_file,
+    _actor_post_process_fit_file,
+    _actor_process_fit_file,
     _actor_send_activity_notification,
     _actor_update_analityc_tables,
     actor_send_achievement_notification,
@@ -54,6 +56,11 @@ def _activity_dto(
         average_hr=145.0,
         source=source,
     )
+
+
+# A FIT header: size, protocol, profile, data size, signature. The CRC and the data are missing.
+FIT_BYTES = b"\x0e\x10\xd9\x07\x00\x00\x00\x00.FIT\x00\x00"
+GPX_BYTES = b'<?xml version="1.0" encoding="UTF-8"?><gpx creator="with barometer"></gpx>'
 
 
 def _mock_client() -> MagicMock:
@@ -364,6 +371,29 @@ class TestActorFetchActivityDetails:
         assert kwargs["activity_type"] == "Run"
         assert "session" in kwargs
 
+    def test_unchanged_details_name_the_reason(self):
+        """Unchanged details do not start the pipeline, and the log says so (#529)."""
+        from tasks.actors.activities import actor_update_activity_details
+
+        with get_sync_session() as session:
+            session.add(Activity(id="i12345", user_id=1, start_date_local="2026-04-01", type="Run"))
+            session.commit()
+        mock_client = _mock_client()
+        mock_client.get_activity_detail.return_value = {"moving_time": 3600}
+        mock_client.get_activity_intervals.return_value = []
+
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            patch("tasks.actors.activities.ActivityDetail.save", return_value=self._unchanged_save_result()),
+            patch("tasks.actors.activities.pipeline") as mock_pipeline,
+            patch("tasks.actors.activities.logger") as log,
+        ):
+            actor_update_activity_details(_user().model_dump(), activity_id="i12345")
+
+        mock_pipeline.assert_not_called()
+        log.info.assert_called_once()
+        assert log.info.call_args.args[1:] == ("i12345",)
+
     def test_returns_early_when_no_detail_data(self):
         """Actor returns early without calling ActivityDetail.save if detail is None/empty."""
         from tasks.actors.activities import actor_update_activity_details
@@ -576,7 +606,7 @@ class TestActorDownloadFitFile:
         activity = self._make_activity(type="Run", moving_time=3600)
         mock_session = self._mock_session(activity)
         mock_client = _mock_client()
-        mock_client.download_fit.return_value = b"FIT_DATA_BYTES"
+        mock_client.download_fit.return_value = FIT_BYTES
 
         with (
             patch("tasks.actors.activities.get_sync_session", return_value=mock_session),
@@ -586,7 +616,7 @@ class TestActorDownloadFitFile:
             _actor_download_fit_file(user.model_dump(), activity_id="i12345")
 
         fit_file = tmp_path / "fit-files" / "i12345.fit"
-        assert fit_file.read_bytes() == b"FIT_DATA_BYTES"
+        assert fit_file.read_bytes() == FIT_BYTES
         assert activity.fit_file_path == str(fit_file)
         mock_session.commit.assert_called_once()
 
@@ -629,11 +659,16 @@ def _http_error(status_code: int) -> httpx.HTTPStatusError:
     return httpx.HTTPStatusError("failed", request=request, response=httpx.Response(status_code, request=request))
 
 
+# Intervals.icu has no FIT file: 404, 422, or the original upload is GPX.
+_NO_FIT_ANSWERS = [{"return_value": None}, {"side_effect": _http_error(422)}, {"return_value": GPX_BYTES}]
+
+
 class TestHrvRowWrites:
     """What the FIT pipeline stores in activity_hrv (real test DB)."""
 
     @pytest.fixture(autouse=True)
-    def run_activity(self, test_session):
+    def run_activity(self, test_session, tmp_path, monkeypatch):
+        monkeypatch.setattr("tasks.actors.activities._FIT_DIR", tmp_path)
         with get_sync_session() as session:
             session.add(Activity(id="i1", user_id=1, start_date_local="2026-12-20", type="Run", moving_time=3600))
             session.commit()
@@ -673,6 +708,66 @@ class TestHrvRowWrites:
         self._download(return_value=None)
 
         assert self._row().processing_status == "processed"
+
+    def test_gpx_is_recorded_and_not_saved(self, tmp_path):
+        self._download(return_value=GPX_BYTES)
+
+        assert self._row().processing_status == "no_fit_file"
+        assert list(tmp_path.iterdir()) == []
+
+    def _store_file(self, path, content: bytes | None, status: str | None) -> None:
+        """An earlier run: ``fit_file_path`` is set, the file can be missing on the disk."""
+        if content is not None:
+            path.write_bytes(content)
+        with get_sync_session() as session:
+            session.get(Activity, "i1").fit_file_path = str(path)
+            if status:
+                session.add(ActivityHrv(activity_id="i1", activity_type="Run", processing_status=status))
+            session.commit()
+
+    def _fit_file_path(self) -> str | None:
+        with get_sync_session() as session:
+            return session.get(Activity, "i1").fit_file_path
+
+    @pytest.mark.parametrize("status", [None, "processed"])
+    @pytest.mark.parametrize("content", [GPX_BYTES, None])
+    @pytest.mark.parametrize("download_fit", _NO_FIT_ANSWERS)
+    def test_path_without_fit_file_is_cleared(self, tmp_path, download_fit, content, status):
+        """A GPX file saved as ``.fit`` before #529, or a lost file. An existing analysis is kept."""
+        old_file = tmp_path / "i1.fit"
+        self._store_file(old_file, content, status)
+
+        self._download(**download_fit)
+
+        assert not old_file.exists()
+        assert self._fit_file_path() is None
+        assert self._row().processing_status == (status or "no_fit_file")
+
+    @pytest.mark.parametrize("download_fit", _NO_FIT_ANSWERS)
+    def test_stored_fit_file_is_kept(self, tmp_path, download_fit):
+        old_file = tmp_path / "i1.fit"
+        self._store_file(old_file, FIT_BYTES, "processed")
+
+        self._download(**download_fit)
+
+        assert old_file.read_bytes() == FIT_BYTES
+        assert self._fit_file_path() == str(old_file)
+
+    def test_unreadable_fit_is_recorded_as_error(self, tmp_path):
+        """A file with the FIT signature that does not open goes through the pipeline steps to ``error``."""
+        fit_file = tmp_path / "i1.fit"
+        fit_file.write_bytes(FIT_BYTES[:-2])
+
+        parsed = _actor_process_fit_file(str(fit_file))
+        result = _actor_post_process_fit_file(parsed, _user(), "i1")
+        _actor_update_analityc_tables(result, _user(), "i1")
+
+        assert self._row().processing_status == "error"
+
+    def test_partly_read_fit_stays_low_quality(self):
+        result = _actor_post_process_fit_file(([800.0], [{"timestamp_s": 0.0}], True), _user(), "i1")
+
+        assert (result["status"], result["rr_count"]) == ("low_quality", 1)
 
     def test_durability_is_saved_over_no_fit_file(self):
         """A FIT file that appears later replaces the status, and Da reaches the row."""
@@ -1289,6 +1384,35 @@ class TestRampAutoUpdateWiring:
         mock_actor.send.assert_not_called()
 
 
+class TestSilentExitsAreLogged:
+    """The pipeline names the reason when it stops without a card (#529)."""
+
+    def _notify(self) -> MagicMock:
+        with (
+            patch("tasks.actors.activities.logger") as log,
+            patch("tasks.actors.activities.TelegramTool") as telegram,
+        ):
+            _actor_send_activity_notification(None, _user(), "i1")
+        telegram.assert_not_called()
+        return log
+
+    def test_missing_activity(self):
+        log = self._notify()
+
+        log.info.assert_called_once()
+        assert "i1" in log.info.call_args.args
+
+    def test_activity_of_another_day(self):
+        with get_sync_session() as session:
+            session.add(Activity(id="i1", user_id=1, start_date_local="2026-04-01", type="Run"))
+            session.commit()
+
+        log = self._notify()
+
+        log.info.assert_called_once()
+        assert log.info.call_args.args[1:] == ("i1", "2026-04-01")
+
+
 # ---------------------------------------------------------------------------
 # Tenant-guard regression — `_actor_send_activity_notification` must refuse to
 # render foreign-tenant data even if a stray webhook / replayed Dramatiq
@@ -1433,7 +1557,7 @@ async def test_activity_notification_uses_the_load_order_of_the_sport(monkeypatc
     assert "TSS 41 (пульс)" in tg.send_message.call_args.kwargs["text"]
 
 
-_HRV_STATUSES = ["processed", "no_rr_data", "too_short", "low_quality"]
+_HRV_STATUSES = ["processed", "no_rr_data", "too_short", "low_quality", "no_fit_file", "error"]
 
 
 class TestActivityNotificationHrvStatus:

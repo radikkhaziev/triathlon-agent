@@ -78,11 +78,19 @@ _DETAIL_METRICS = ("moving_time", "elapsed_time", "distance", "icu_training_load
 RR_COUNT_CAP = 200_000
 
 
+def _is_fit(data: bytes) -> bool:
+    """True for a FIT file. Intervals.icu returns the original upload, which can also be GPX or TCX."""
+    return data[8:12] == b".FIT"
+
+
 def _save_no_fit_file_status(session: Session, activity: Activity) -> None:
-    """Record that Intervals.icu has no FIT file. An existing analysis row is kept."""
-    if session.get(ActivityHrv, activity.id) is not None:
-        return
-    session.add(ActivityHrv(activity_id=activity.id, activity_type=activity.type, processing_status="no_fit_file"))
+    """Record that Intervals.icu has no FIT file. An existing analysis row and a stored FIT file are kept."""
+    fit_path = _FIT_DIR / f"{activity.id}.fit"
+    if not (fit_path.is_file() and _is_fit(fit_path.read_bytes())):
+        fit_path.unlink(missing_ok=True)
+        activity.fit_file_path = None
+    if session.get(ActivityHrv, activity.id) is None:
+        session.add(ActivityHrv(activity_id=activity.id, activity_type=activity.type, processing_status="no_fit_file"))
     session.commit()
 
 
@@ -139,6 +147,11 @@ def _actor_download_fit_file(
             _save_no_fit_file_status(session, activity)
             return
 
+        if not _is_fit(fit_bytes):
+            logger.info("Original file of activity %s is not a FIT file, not saved", activity_id)
+            _save_no_fit_file_status(session, activity)
+            return
+
         _FIT_DIR.mkdir(parents=True, exist_ok=True)
         fit_path = _FIT_DIR / f"{activity_id}.fit"
         try:
@@ -165,9 +178,9 @@ def _actor_process_fit_file(prev: str | None):
         - rr_ms: list of RR intervals in milliseconds (from HRV messages)
         - records: list of dicts with timestamp_s, heart_rate, power, speed
         - parse_aborted: True when ``FitParseError`` truncated the iteration
-          mid-file. Downstream post-processing uses this to mark the result
-          ``hrv_quality="poor"`` instead of storing DFA / thresholds derived
-          from a truncated RR tail as if they were clean.
+          mid-file or the file did not open. Downstream post-processing stores
+          ``error`` if nothing was read, else ``low_quality``, instead of DFA /
+          thresholds derived from a truncated RR tail as if they were clean.
     """
 
     if prev is None:
@@ -178,11 +191,11 @@ def _actor_process_fit_file(prev: str | None):
         # Header / structural errors (``FitHeaderError`` ⊂ ``FitParseError``)
         # come from corrupted uploads and third-party FIT exports, not from
         # our code (issues #250 / #253). Log locally with traceback and
-        # skip — we used to report to Sentry as a fingerprinted warning for
-        # volume tracking, but the alert monitor kept turning every spike
-        # into a GitHub issue, so the signal isn't worth the noise.
+        # store ``error`` downstream — we used to report to Sentry as a
+        # fingerprinted warning for volume tracking, but the alert monitor kept
+        # turning every spike into a GitHub issue, so the signal isn't worth the noise.
         logger.warning("Failed to open FIT file %s: %s", prev, e, exc_info=True)
-        return
+        return [], [], True
     except Exception as e:
         # Unknown failures (IO / permissions / fitparse SDK regressions /
         # bugs in our code) are NOT silenced — keep the prior
@@ -308,6 +321,8 @@ def _actor_post_process_fit_file(
     # mark the whole result ``low_quality`` so post-activity notifications
     # stay honest. ``count_active`` / upstream gates will still run.
     if parse_aborted:
+        if not rr_ms and not records:
+            return FitProcessingResultDTO(status="error").model_dump()
         return FitProcessingResultDTO(
             status="low_quality",
             hrv_quality="poor",
@@ -509,6 +524,7 @@ def _actor_send_activity_notification(
         )
 
     if activity_row is None:
+        logger.info("Activity notification skipped for %s: activity is not in the database", activity_id)
         return
     # Explicit tenant binding (security review §Medium). ``ActivityDetail`` and
     # ``ActivityWeather`` are PK-keyed by ``activity_id`` with no ``user_id``
@@ -539,7 +555,10 @@ def _actor_send_activity_notification(
         hrv_row = ActivityHrv(activity_id=activity_id, activity_type=activity_row.type or "")
 
     if activity_row.start_date_local != local_today().isoformat():
-        return  # only notify for today's activities
+        logger.info(
+            "Activity notification skipped for %s: date %s is not today", activity_id, activity_row.start_date_local
+        )
+        return
 
     set_language(user.language or "ru")
     tg = TelegramTool(user=user)
@@ -691,6 +710,7 @@ def actor_update_activity_details(
             session=session,
         )
         if not result.is_changed and not force:
+            logger.info("Activity %s: details not changed, FIT pipeline not started", activity_id)
             return
 
     pipeline(
