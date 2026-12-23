@@ -1,104 +1,67 @@
-"""Tests for compute_max_zone_sync() — actual_max_zone_time in training_log."""
+"""Tests for dominant_zone() — actual_max_zone_time in training_log."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 
-def _detail(**kwargs):
-    """Create a mock ActivityDetail with zone time arrays."""
-    defaults = {
-        "hr_zone_times": None,
-        "power_zone_times": None,
-        "pace_zone_times": None,
-    }
-    defaults.update(kwargs)
-    return SimpleNamespace(**defaults)
+from data.metrics import dominant_zone
+
+# Not from `tasks.utils`: it and `tasks.actors` import each other, and `tasks.actors` must load first.
+from tasks.actors.training_log import compute_max_zone_sync
+
+HR = [60, 1800, 600, 120, 30]
 
 
-def _mock_session(detail):
-    """Create a mock session context manager that returns detail on .get()."""
-    session = MagicMock()
-    session.get.return_value = detail
+@pytest.mark.parametrize(
+    "sport, zone_times, expected",
+    [
+        ("Run", {"hr": HR}, "Z2"),
+        ("Run", {"hr": [1800, 600, 300, 120, 60, 30, 10]}, "Z1"),
+        ("Run", {"hr": [0, 10, 20, 30, 40, 50, 2000]}, "Z7"),
+        ("Run", {"hr": HR, "power": [9000, 0, 0, 0, 0, 0]}, "Z2"),
+        ("Ride", {"power": [120, 300, 1200, 600, 60, 0, 0, 5000], "hr": HR}, "Z3"),
+        ("Ride", {"power": [120, 300, 600, 1200, 60, 5000], "hr": HR}, "Z4"),
+        ("Ride", {"hr": HR}, "Z2"),
+        ("Swim", {"pace": [200, 400, 800, 100, 0, 0, 900], "hr": HR}, "Z7"),
+        ("Swim", {"hr": HR}, "Z2"),
+        (None, {"hr": HR}, "Z2"),
+    ],
+    ids=[
+        "hr-5-zones",
+        "hr-7-zones-first",
+        "hr-7-zones-last",
+        "run-ignores-power",
+        "power-7-zones-and-sweet-spot",
+        "power-5-zones-and-sweet-spot",
+        "ride-without-power",
+        "swim-pace-7-zones",
+        "swim-without-pace",
+        "no-sport",
+    ],
+)
+def test_label_is_the_zone_number_of_the_athlete(sport, zone_times, expected):
+    result = dominant_zone(sport, zone_times.get("hr"), zone_times.get("power"), zone_times.get("pace"))
+    assert result == expected
+
+
+def test_tie_takes_lower_zone():
+    assert dominant_zone("Run", [0, 100, 500, 200, 500, 50, 0], None, None) == "Z3"
+
+
+@pytest.mark.parametrize("hr", [None, [], [0] * 7, [None] * 5, [100, 200, 300]])
+def test_no_label_without_usable_zones(hr):
+    assert dominant_zone("Run", hr, None, None) is None
+
+
+def test_missing_seconds_count_as_zero():
+    assert dominant_zone("Run", [None, 100, None, 0, 0], None, None) == "Z2"
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_compute_max_zone_sync_reads_the_activity_detail(found):
+    detail = SimpleNamespace(hr_zone_times=HR, power_zone_times=[0, 0, 0, 100, 0, 900], pace_zone_times=None)
     ctx = MagicMock()
-    ctx.__enter__ = MagicMock(return_value=session)
-    ctx.__exit__ = MagicMock(return_value=False)
-    return ctx
-
-
-@patch("tasks.utils.get_sync_session")
-class TestComputeMaxZone:
-    """Tests for compute_max_zone_sync()."""
-
-    def test_hr_run_6elem(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[30, 60, 1800, 600, 120, 30]))
-        assert compute_max_zone_sync("a1", sport="Run") == "Z2"
-
-    def test_hr_run_5elem(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[60, 1800, 600, 120, 30]))
-        assert compute_max_zone_sync("a1", sport="Run") == "Z2"
-
-    def test_power_ride(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(
-            _detail(power_zone_times=[0, 120, 300, 1200, 600, 60], hr_zone_times=[0, 1800, 600, 200, 50, 10])
-        )
-        assert compute_max_zone_sync("a1", sport="Ride") == "Z3"
-
-    def test_ride_fallback_hr(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[0, 60, 1800, 600, 120, 30]))
-        assert compute_max_zone_sync("a1", sport="Ride") == "Z2"
-
-    def test_swim_pace(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(pace_zone_times=[0, 200, 400, 800, 100, 0]))
-        assert compute_max_zone_sync("a1", sport="Swim") == "Z3"
-
-    def test_no_detail(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(None)
-        assert compute_max_zone_sync("a1") is None
-
-    def test_empty_zones(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[]))
-        assert compute_max_zone_sync("a1") is None
-
-    def test_all_zeros(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[0, 0, 0, 0, 0, 0]))
-        assert compute_max_zone_sync("a1") is None
-
-    def test_short_array(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[100, 200, 300]))
-        assert compute_max_zone_sync("a1") is None
-
-    def test_tie_takes_lower_zone(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[0, 100, 500, 200, 500, 50]))
-        assert compute_max_zone_sync("a1") == "Z2"
-
-    def test_no_sport_uses_hr(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[0, 100, 1800, 600, 120, 30]))
-        assert compute_max_zone_sync("a1") == "Z2"
-
-    def test_z5_dominant(self, mock_session_fn):
-        from tasks.utils import compute_max_zone_sync
-
-        mock_session_fn.return_value = _mock_session(_detail(hr_zone_times=[0, 10, 20, 30, 40, 2000]))
-        assert compute_max_zone_sync("a1") == "Z5"
+    ctx.__enter__.return_value.get.return_value = detail if found else None
+    with patch("tasks.utils.get_sync_session", return_value=ctx):
+        assert compute_max_zone_sync("a1", sport="Ride") == ("Z4" if found else None)

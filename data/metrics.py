@@ -1099,6 +1099,41 @@ def _classify_polarization(low: float, mid: float, high: float) -> str:
     return "threshold"
 
 
+def dominant_zone(
+    sport: str | None,
+    hr_zone_times: list | None,
+    power_zone_times: list | None,
+    pace_zone_times: list | None,
+) -> str | None:
+    """Zone with the most time, by the zone number of the athlete: "Z1" to "Z7".
+
+    Ride uses power zones and Swim uses pace zones; without them, and for other sports, HR zones.
+    On a tie the lower zone wins. None if there are fewer than 5 zones or no time in them.
+    """
+    if sport == "Ride" and power_zone_times:
+        zones = power_zone_times[:-1]  # the last value is the sweet spot, not a zone
+    elif sport == "Swim" and pace_zone_times:
+        zones = pace_zone_times
+    else:
+        zones = hr_zone_times or []
+
+    secs = [s or 0 for s in zones]
+    if len(secs) < 5 or not any(secs):
+        return None
+    return f"Z{secs.index(max(secs)) + 1}"
+
+
+def _easy_and_moderate_secs(zone_times: list[int | float]) -> tuple[float, float]:
+    """Easy and moderate seconds of one activity; the rest is hard.
+
+    Of 7 zones, Z4 is still below the threshold, so it is moderate and hard starts at Z5.
+    Other schemes are custom and one rule by zone number does not fit them: hard starts at Z4.
+    """
+    secs = [s or 0 for s in zone_times]
+    mid_end = 4 if len(secs) == 7 else 3
+    return sum(secs[:2]), sum(secs[2:mid_end])
+
+
 def compute_polarization(hr_zone_times_list: list[list[int | float]]) -> dict:
     """Compute Polarization Index from a list of hr_zone_times arrays.
 
@@ -1110,9 +1145,14 @@ def compute_polarization(hr_zone_times_list: list[list[int | float]]) -> dict:
     `ActivityDetail.polarization_index` column.
     """
     totals: dict[str, float] = {}
+    low = mid = 0.0
     for zt in hr_zone_times_list:
         if not zt:
             continue
+        # Per activity: the number of zones can differ inside one window.
+        easy, moderate = _easy_and_moderate_secs(zt)
+        low += easy
+        mid += moderate
         for i, secs in enumerate(zt):
             key = f"Z{i + 1}"
             totals[key] = totals.get(key, 0) + (secs or 0)
@@ -1129,10 +1169,6 @@ def compute_polarization(hr_zone_times_list: list[list[int | float]]) -> dict:
             "n_activities": len(hr_zone_times_list),
             "by_zone": {},
         }
-
-    # Aggregate: Low = Z1+Z2, Mid = Z3, High = remainder
-    low = totals.get("Z1", 0) + totals.get("Z2", 0)
-    mid = totals.get("Z3", 0)
 
     low_pct = round(low / total * 100, 1)
     mid_pct = round(mid / total * 100, 1)
@@ -1185,7 +1221,7 @@ def compute_polarization_trends(windows: dict[int, dict]) -> list[str]:
 
     # Too much threshold (14d rule for morning report)
     if w14 and w14["mid_pct"] > 20:
-        signals.append(f"Too much Z3 over 2 weeks ({w14['mid_pct']}%)")
+        signals.append(f"Too much gray zone over 2 weeks ({w14['mid_pct']}%)")
 
     # Too easy (28d)
     if w28 and w28["pattern"] == "too_easy":

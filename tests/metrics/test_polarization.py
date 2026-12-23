@@ -3,6 +3,8 @@
 from datetime import date, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from data.metrics import (
     compute_polarization,
     compute_polarization_trends,
@@ -30,7 +32,7 @@ class TestComputePolarization:
         assert result["high_pct"] >= 5
 
     def test_threshold_pattern(self):
-        """Too much Z3 → threshold (gray zone)."""
+        """Too much moderate time → threshold (gray zone)."""
         zt = [[1000, 500, 1500, 200, 100]]  # Z3 = 1500/3300 = 45%
         result = compute_polarization(zt)
         assert result["pattern"] == "threshold"
@@ -84,13 +86,26 @@ class TestComputePolarization:
         assert result["pattern"] == "insufficient_data"
         assert result["total_hours"] == 0
 
-    def test_seven_zones(self):
-        """7-zone model (Run Intervals.icu) works correctly."""
-        zt = [[1200, 800, 400, 200, 100, 50, 30]]
-        result = compute_polarization(zt)
-        # Z1+Z2=2000, Z3=400, Z4-Z7=380, total=2780
-        assert result["low_pct"] > 70
-        assert "Z7" in result["by_zone"]
+    @pytest.mark.parametrize(
+        "zone_times, shares",
+        [
+            ([500, 200, 100, 150, 50], (70.0, 10.0, 20.0)),
+            ([500, 200, 100, 150, 40, 10], (70.0, 10.0, 20.0)),
+            # Z4 is below the threshold, so it is moderate (#533)
+            ([500, 200, 100, 150, 30, 15, 5], (70.0, 25.0, 5.0)),
+        ],
+        ids=["5 zones", "6 zones", "7 zones"],
+    )
+    def test_shares_by_number_of_zones(self, zone_times, shares):
+        result = compute_polarization([zone_times])
+        assert (result["low_pct"], result["mid_pct"], result["high_pct"]) == shares
+        assert result["by_zone"] == {f"Z{i}": secs / 10 for i, secs in enumerate(zone_times, 1)}
+
+    def test_window_with_five_and_seven_zones(self):
+        """Each activity keeps its own mapping: Z4 is hard in the first and moderate in the second."""
+        result = compute_polarization([[600, 0, 0, 400, 0], [600, 0, 0, 400, 0, 0, 0]])
+        assert (result["low_pct"], result["mid_pct"], result["high_pct"]) == (60.0, 20.0, 20.0)
+        assert result["by_zone"]["Z4"] == 40.0
 
     def test_by_zone_breakdown(self):
         zt = [[1000, 500, 300, 200, 0]]
@@ -135,7 +150,7 @@ class TestPolarizationTrends:
             14: {"mid_pct": 25, "low_pct": 60, "high_pct": 15, "pattern": "threshold"},
         }
         signals = compute_polarization_trends(windows)
-        assert any("Too much Z3" in s for s in signals)
+        assert signals == ["Too much gray zone over 2 weeks (25%)"]
 
     def test_too_hard(self):
         """14d pattern too_hard → signal."""

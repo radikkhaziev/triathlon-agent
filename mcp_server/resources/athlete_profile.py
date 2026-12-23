@@ -5,7 +5,46 @@ from mcp.server.fastmcp import FastMCP
 from data.db import AthleteGoal, AthleteSettings, focus_goal
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from mcp_server.context import get_current_user_id
+from mcp_server.tools.zones import build_sport_zones
 from tasks.dto import local_today
+
+
+def render_profile_resource(t: AthleteThresholdsDTO, settings: list[AthleteSettings]) -> str:
+    """Render the body of the ``athlete://profile`` MCP resource.
+
+    HR zones of Run and Bike are the same as in ``get_zones``: synced, else calculated from LTHR.
+    """
+    lines = [f"Age: {t.age or '—'}"]
+
+    if t.lthr_run:
+        lines.append(f"LTHR Run: {t.lthr_run} bpm")
+    if t.lthr_bike:
+        lines.append(f"LTHR Bike: {t.lthr_bike} bpm")
+    if t.max_hr:
+        lines.append(f"Max HR: {t.max_hr} bpm")
+    lines.append("Resting HR: dynamic (from daily wellness sync)")
+    if t.ftp:
+        lines.append(f"FTP: {t.ftp} W")
+    if t.css:
+        lines.append(f"CSS: {t.css} s/100m")
+
+    zones: dict = {}
+    for s in settings:
+        if s.sport in ("Run", "Ride"):
+            build_sport_zones(s, s.sport, zones)
+
+    for title, key in (("Run", "hr_zones_run"), ("Bike", "hr_zones_bike")):
+        block = zones.get(key)
+        if not block:
+            continue
+        lines.append(f"\nHR Zones ({title}, bpm, source: {block['source']}):")
+        for z in block["zones"]:
+            number = f"Z{z['zone']}"
+            label = number if z["name"] == number else f"{number} {z['name']}"
+            bounds = f"{z['min_hr']}-{z['max_hr']}" if "max_hr" in z else f"{z['min_hr']}+"
+            lines.append(f"  {label}: {bounds}")
+
+    return "\n".join(lines)
 
 
 def render_race_goal_resource(goals: list[AthleteGoalDTO]) -> str:
@@ -66,39 +105,8 @@ def register_resources(mcp: FastMCP) -> None:
         user_id = get_current_user_id()
         t: AthleteThresholdsDTO = await AthleteSettings.get_thresholds(user_id)
 
-        lines = [f"Age: {t.age or '—'}"]
-
-        if t.lthr_run:
-            lines.append(f"LTHR Run: {t.lthr_run} bpm")
-        if t.lthr_bike:
-            lines.append(f"LTHR Bike: {t.lthr_bike} bpm")
-        if t.max_hr:
-            lines.append(f"Max HR: {t.max_hr} bpm")
-        lines.append("Resting HR: dynamic (from daily wellness sync)")
-        if t.ftp:
-            lines.append(f"FTP: {t.ftp} W")
-        if t.css:
-            lines.append(f"CSS: {t.css} s/100m")
-
-        if t.lthr_run:
-            lr = t.lthr_run
-            lines.append(f"\nHR Zones (Run, % of LTHR {lr}):")
-            lines.append(f"  Z1: 0-{int(lr * 0.72)} (0-72%)")
-            lines.append(f"  Z2: {int(lr * 0.72)}-{int(lr * 0.82)} (72-82%)")
-            lines.append(f"  Z3: {int(lr * 0.82)}-{int(lr * 0.87)} (82-87%)")
-            lines.append(f"  Z4: {int(lr * 0.87)}-{int(lr * 0.92)} (87-92%)")
-            lines.append(f"  Z5: {int(lr * 0.92)}-{lr} (92-100%)")
-
-        if t.lthr_bike:
-            lb = t.lthr_bike
-            lines.append(f"\nHR Zones (Bike, % of LTHR {lb}):")
-            lines.append(f"  Z1: 0-{int(lb * 0.68)} (0-68%)")
-            lines.append(f"  Z2: {int(lb * 0.68)}-{int(lb * 0.83)} (68-83%)")
-            lines.append(f"  Z3: {int(lb * 0.83)}-{int(lb * 0.94)} (83-94%)")
-            lines.append(f"  Z4: {int(lb * 0.94)}-{int(lb * 1.05)} (94-105%)")
-            lines.append(f"  Z5: {int(lb * 1.05)}-{int(lb * 1.20)} (105-120%)")
-
-        return "\n".join(lines)
+        settings = await AthleteSettings.get_all(user_id)
+        return render_profile_resource(t, settings)
 
     @mcp.resource("athlete://goal")
     async def race_goal() -> str:

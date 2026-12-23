@@ -17,6 +17,7 @@ don't have to recompute or guess units.
 
 from data.db import AthleteSettings
 from data.db.dto import AthleteThresholdsDTO
+from data.utils import FRIEL_RUN_HR_ZONES
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 
@@ -27,12 +28,15 @@ _SENTINEL_PCT = 999
 
 
 def _hr_zones_from_boundaries(boundaries: list, names: list | None) -> list[dict]:
-    """Build HR zone list from absolute bpm boundaries (ascending)."""
+    """Build HR zone list from absolute bpm boundaries (ascending).
+
+    Each boundary is the top of its zone. The last one is the max HR, so the top zone opens upward.
+    """
     zones: list[dict] = []
-    for i in range(len(boundaries) + 1):
+    for i in range(len(boundaries)):
         name = names[i] if names and i < len(names) else f"Z{i + 1}"
         lo = 0 if i == 0 else boundaries[i - 1] + 1
-        hi = boundaries[i] if i < len(boundaries) else None
+        hi = boundaries[i] if i < len(boundaries) - 1 else None
         zone: dict = {"zone": i + 1, "name": name, "min_hr": lo}
         if hi is not None:
             zone["max_hr"] = hi
@@ -111,16 +115,6 @@ def _dual_unit_pace_zones(boundaries: list, names: list | None, threshold_pace_s
 
 
 # Fallback zone definitions when Intervals.icu boundaries not synced
-_FALLBACK_HR_RUN = [
-    ("Recovery", 0, 0.84),
-    ("Aerobic", 0.85, 0.89),
-    ("Tempo", 0.90, 0.94),
-    ("SubThreshold", 0.95, 0.99),
-    ("SuperThreshold", 1.00, 1.03),
-    ("Aerobic Capacity", 1.03, 1.06),
-    ("Anaerobic", 1.06, 1.20),
-]
-
 _FALLBACK_HR_BIKE = [
     ("Recovery", 0, 0.68),
     ("Endurance", 0.68, 0.83),
@@ -169,7 +163,7 @@ def _fallback_power_zones(ftp: int) -> list[dict]:
 _SPORT_KEY = {"Ride": "bike", "Run": "run", "Swim": "swim"}
 
 
-def _build_sport_zones(s: AthleteSettings, sport: str, result: dict) -> None:
+def build_sport_zones(s: AthleteSettings, sport: str, result: dict) -> None:
     """Add HR/power/pace zones for a sport to the result dict.
 
     Each block is sport-tagged (``power_zones_bike`` / ``power_zones_run`` etc.)
@@ -186,7 +180,7 @@ def _build_sport_zones(s: AthleteSettings, sport: str, result: dict) -> None:
             "zones": _hr_zones_from_boundaries(s.hr_zones, s.hr_zone_names),
         }
     elif s.lthr:
-        fallback = _FALLBACK_HR_RUN if sport == "Run" else _FALLBACK_HR_BIKE
+        fallback = FRIEL_RUN_HR_ZONES if sport == "Run" else _FALLBACK_HR_BIKE
         result[f"hr_zones_{prefix}"] = {
             "lthr": s.lthr,
             "source": "calculated",
@@ -245,7 +239,7 @@ async def get_zones() -> dict:
 
     for s in all_settings:
         if s.sport in ("Run", "Ride", "Swim"):
-            _build_sport_zones(s, s.sport, result)
+            build_sport_zones(s, s.sport, result)
 
     # CSS for swim (always from thresholds)
     if t.css:

@@ -12,6 +12,7 @@ from data.db import (
     get_sync_session,
 )
 from data.intervals.dto import PlannedWorkoutDTO
+from data.metrics import dominant_zone
 from data.ramp_tests import create_ramp_test
 from data.sport_map import LOWER_TO_INTERVALS, RAMP_PRIORITY, RAMP_SUPPORTED_INTERVALS
 from tasks.dto import local_today
@@ -244,26 +245,4 @@ def compute_max_zone_sync(activity_id: int | str, sport: str | None = None) -> s
         detail = session.get(ActivityDetail, activity_id)
     if not detail:
         return None
-
-    zones = None
-    if sport == "Ride" and detail.power_zone_times:
-        zones = detail.power_zone_times
-    elif sport == "Swim" and detail.pace_zone_times:
-        zones = detail.pace_zone_times
-    if not zones and detail.hr_zone_times:
-        zones = detail.hr_zone_times
-    if not zones:
-        return None
-
-    if len(zones) >= 6:
-        zone_values = zones[1:6]
-    elif len(zones) == 5:
-        zone_values = zones[:5]
-    else:
-        return None
-
-    if all(v == 0 for v in zone_values):
-        return None
-
-    max_idx = min(range(len(zone_values)), key=lambda i: (-zone_values[i], i))
-    return f"Z{max_idx + 1}"
+    return dominant_zone(sport, detail.hr_zone_times, detail.power_zone_times, detail.pace_zone_times)

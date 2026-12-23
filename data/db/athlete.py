@@ -72,10 +72,10 @@ class AthleteSettings(Base):
     pace_units: Mapped[str | None] = mapped_column(String(20), nullable=True)  # SECS_100M / MINS_KM
 
     # Zone boundaries from Intervals.icu sport-settings (source of truth).
-    # N threshold values → N+1 zones. Top zone opens upward (often with a sentinel
-    # value like 999 as the last bound).
+    # N bounds → N zones: each value is the top of its zone. The last one is the max HR
+    # for hr_zones and usually the sentinel 999 for power and pace. Top zone opens upward.
     # Units differ per kind — keep this contract in sync with consumers:
-    #   hr_zones     — absolute bpm, ascending.    Example: [129, 136, 144, 152, 157, 161]
+    #   hr_zones     — absolute bpm, ascending.    Example: [153, 162, 171, 181, 186, 191, 200]
     #   power_zones  — **%FTP, ascending** (NOT absolute watts). Example: [55, 75, 90, 105, 120, 150, 999]
     #   pace_zones   — %threshold where 100.0 = threshold, ascending. Example: [77.5, 87.7, 94.3, 100.0, 103.4]
     hr_zones: Mapped[list | None] = mapped_column(JSON, nullable=True)

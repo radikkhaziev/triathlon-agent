@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from mcp_server.tools.compliance import _compute_compliance
+
 _MODULE_W = "mcp_server.tools.weight"
 _MODULE_C = "mcp_server.tools.compliance"
 
@@ -661,3 +663,23 @@ class TestComputeCompliance:
     def test_excellent_has_no_note(self):
         result = self._run(100, 100)
         assert "note" not in result
+
+
+# ---------------------------------------------------------------------------
+# hr_zone_distribution
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "hr_zone_times, expected",
+    [
+        ([500, 300, 100, 60, 40], {"Z1": 50, "Z2": 30, "Z3": 10, "Z4": 6, "Z5": 4}),
+        # Z1 is a real zone and stays in the total (#533)
+        ([500, 200, 100, 100, 50, 30, 20], {"Z1": 50, "Z2": 20, "Z3": 10, "Z4": 10, "Z5": 5, "Z6": 3, "Z7": 2}),
+        ([600, 400, 0, 0, 0, 0, None], {"Z1": 60, "Z2": 40, "Z3": 0, "Z4": 0, "Z5": 0, "Z6": 0, "Z7": 0}),
+    ],
+    ids=["5 zones", "7 zones", "missing seconds"],
+)
+def test_hr_zone_distribution_has_every_zone(hr_zone_times, expected):
+    result = _compute_compliance({"duration_min": 60}, {"duration_min": 60}, None, hr_zone_times, None)
+    assert result["hr_zone_distribution"] == expected
