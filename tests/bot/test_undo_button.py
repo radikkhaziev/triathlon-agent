@@ -11,18 +11,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
 from telegram.error import TelegramError
 
 from bot.agent import ChatResult
 from bot.i18n import get_language, set_language
 from bot.main import (
-    _LAST_UNDO_DRAFT_KEY,
     _LAST_UNDO_MSG_ID_KEY,
     _LAST_UNDOABLE_KEY,
     _UNDO_CALLBACK_DATA,
     _UNDO_EXPIRE_SECONDS,
-    _clear_prior_undo_button,
+    _clear_prior_buttons,
     _expire_undo_button,
     _extract_turn_undoables,
     _stash_undo,
@@ -48,9 +47,8 @@ WORKOUT_PREVIEW = ["workout_push", "workout_cancel"]
 RACE_PREVIEW = ["race_push", "race_cancel"]
 
 
-def _markup(*callbacks: str) -> InlineKeyboardMarkup:
-    """Keyboard with one button per row."""
-    return InlineKeyboardMarkup([[InlineKeyboardButton("x", callback_data=c)] for c in callbacks])
+def _draft(tool: str = "suggest_race", message_id: int = 55) -> dict:
+    return {"name": tool, "input": {"dry_run": True}, "message_id": message_id}
 
 
 def _callbacks(markup: InlineKeyboardMarkup | None) -> list[str] | None:
@@ -131,12 +129,11 @@ class TestStashUndo:
     def test_keeps_all_mutations_and_schedules_expiry(self):
         ctx = MagicMock(user_data={})
 
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1, SAVED_2], "pending_race")
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1, SAVED_2])
 
         assert ctx.user_data == {
             _LAST_UNDOABLE_KEY: [SAVED_1, SAVED_2],
             _LAST_UNDO_MSG_ID_KEY: 55,
-            _LAST_UNDO_DRAFT_KEY: "pending_race",
         }
         ctx.job_queue.run_once.assert_called_once_with(
             _expire_undo_button,
@@ -147,7 +144,7 @@ class TestStashUndo:
     def test_nothing_to_undo(self):
         ctx = MagicMock(user_data={})
 
-        _stash_undo(ctx, self.SENT, 7, [], None)
+        _stash_undo(ctx, self.SENT, 7, [])
 
         assert ctx.user_data == {}
         ctx.job_queue.run_once.assert_not_called()
@@ -155,7 +152,7 @@ class TestStashUndo:
     def test_works_without_job_queue(self):
         ctx = MagicMock(user_data={}, job_queue=None)
 
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], None)
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
 
         assert ctx.user_data[_LAST_UNDOABLE_KEY] == [SAVED_1]
 
@@ -174,7 +171,7 @@ class TestExpireUndoButton:
 
     async def test_clears_own_stash_and_button(self):
         ctx = MagicMock(user_data={})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1, SAVED_2], None)
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1, SAVED_2])
         job_ctx = _expiry_context(ctx, 7)
 
         await _expire_undo_button(job_ctx)
@@ -184,16 +181,15 @@ class TestExpireUndoButton:
 
     async def test_keeps_stash_of_a_newer_message(self):
         ctx = MagicMock(user_data={})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], None)
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         first_job_ctx = _expiry_context(ctx, 7)
-        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=77), 7, [SAVED_2], None)
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=77), 7, [SAVED_2])
 
         await _expire_undo_button(first_job_ctx)
 
         assert ctx.user_data == {
             _LAST_UNDOABLE_KEY: [SAVED_2],
             _LAST_UNDO_MSG_ID_KEY: 77,
-            _LAST_UNDO_DRAFT_KEY: None,
         }
         first_job_ctx.bot.edit_message_reply_markup.assert_not_awaited()
 
@@ -201,9 +197,9 @@ class TestExpireUndoButton:
         "draft_key, preview", [("pending_workout", WORKOUT_PREVIEW), ("pending_race", RACE_PREVIEW)]
     )
     async def test_live_preview_stays(self, draft_key, preview):
-        draft = {"name": "x", "input": {}}
+        draft = _draft()
         ctx = MagicMock(user_data={draft_key: draft})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], draft_key)
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
 
         await _expire_undo_button(job_ctx)
@@ -213,9 +209,9 @@ class TestExpireUndoButton:
         assert _callbacks(job_ctx.bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]) == preview
 
     async def test_preview_without_a_draft_is_removed(self):
-        """The handler stores None when the model made no workout."""
-        ctx = MagicMock(user_data={"pending_workout": None})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], "pending_workout")
+        """/workout shows the buttons even when the model made no workout."""
+        ctx = MagicMock(user_data={})
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
 
         await _expire_undo_button(job_ctx)
@@ -223,8 +219,8 @@ class TestExpireUndoButton:
         job_ctx.bot.edit_message_reply_markup.assert_awaited_once_with(chat_id=100, message_id=55, reply_markup=None)
 
     async def test_cancel_command_drops_the_preview(self):
-        ctx = MagicMock(user_data={"pending_workout": {"name": "x", "input": {}}})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], "pending_workout")
+        ctx = MagicMock(user_data={"pending_workout": _draft()})
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
         update = MagicMock()
         update.message.reply_text = AsyncMock()
@@ -236,22 +232,22 @@ class TestExpireUndoButton:
 
     @pytest.mark.parametrize("clear", ["next message", "undo tap"])
     async def test_message_without_undo_button_is_not_edited(self, clear, monkeypatch):
-        ctx = MagicMock(user_data={"pending_race": {"name": "x", "input": {}}})
+        ctx = MagicMock(user_data={"pending_race": _draft()})
         ctx.bot.edit_message_reply_markup = AsyncMock()
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], "pending_race")
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
 
         if clear == "next message":
-            await _clear_prior_undo_button(ctx, 100)
+            await _clear_prior_buttons(ctx, 100, "pending_race")
         else:
-            await TestFactUndo._tap(monkeypatch, ctx, [OK], [*RACE_PREVIEW, _UNDO_CALLBACK_DATA], RACE_PREVIEW)
+            await TestFactUndo._tap(monkeypatch, ctx, [OK], left=RACE_PREVIEW)
         await _expire_undo_button(job_ctx)
 
         job_ctx.bot.edit_message_reply_markup.assert_not_awaited()
 
     async def test_telegram_error_is_swallowed(self):
         ctx = MagicMock(user_data={})
-        _stash_undo(ctx, self.SENT, 7, [SAVED_1], None)
+        _stash_undo(ctx, self.SENT, 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
         job_ctx.bot.edit_message_reply_markup.side_effect = TelegramError("Message is not modified")
 
@@ -272,28 +268,29 @@ class TestPreviewButtonsKeepUndo:
     ]
 
     @staticmethod
-    async def _tap(handler, ctx, callbacks, monkeypatch, edit_error=None):
-        """Tap a preview button. Returns (callbacks left on the message, MCP call mock)."""
+    async def _tap(handler, ctx, monkeypatch, edit=None):
+        """Tap a preview button of message 55. Returns (callbacks left, MCP call mock, reply mock)."""
         call_tool = AsyncMock(return_value={"text": "ok"})
         monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=MagicMock(call_tool=call_tool)))
-        query = MagicMock(answer=AsyncMock(), edit_message_reply_markup=AsyncMock(side_effect=edit_error))
-        query.message.reply_markup = _markup(*callbacks)
+        ctx.bot.edit_message_reply_markup = edit = edit or AsyncMock()
+        query = MagicMock(answer=AsyncMock())
+        query.message.chat_id = 100
         query.message.message_id = 55
         query.message.reply_text = AsyncMock()
         query.message.chat.send_action = AsyncMock()
 
         await handler.__wrapped__(MagicMock(callback_query=query), ctx, user=SimpleNamespace(id=1, mcp_token="tok"))
 
-        query.edit_message_reply_markup.assert_awaited_once()
-        return _callbacks(query.edit_message_reply_markup.await_args.kwargs["reply_markup"]), call_tool
+        assert edit.await_args.kwargs["message_id"] == 55
+        return _callbacks(edit.await_args.kwargs["reply_markup"]), call_tool, query.message.reply_text
 
     @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
     async def test_undo_stays_until_expiry(self, handler, draft_key, tool, preview, monkeypatch):
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1], draft_key)
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1])
         job_ctx = _expiry_context(ctx, 7)
 
-        left, _ = await self._tap(handler, ctx, [*preview, _UNDO_CALLBACK_DATA], monkeypatch)
+        left, _, _ = await self._tap(handler, ctx, monkeypatch)
 
         assert left == [_UNDO_CALLBACK_DATA]
         assert ctx.user_data[_LAST_UNDOABLE_KEY] == [SAVED_1]
@@ -305,17 +302,17 @@ class TestPreviewButtonsKeepUndo:
 
     @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
     async def test_preview_only_removes_the_keyboard(self, handler, draft_key, tool, preview, monkeypatch):
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        left, _ = await self._tap(handler, ctx, preview, monkeypatch)
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        left, _, _ = await self._tap(handler, ctx, monkeypatch)
         assert left is None
 
     @pytest.mark.parametrize("handler, draft_key, tool, preview", [HANDLERS[0], HANDLERS[2]])
     async def test_draft_is_sent_after_undo(self, handler, draft_key, tool, preview, monkeypatch):
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1], draft_key)
-        await TestFactUndo._tap(monkeypatch, ctx, [OK], [*preview, _UNDO_CALLBACK_DATA], preview)
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1])
+        await TestFactUndo._tap(monkeypatch, ctx, [OK], left=preview)
 
-        left, call_tool = await self._tap(handler, ctx, preview, monkeypatch)
+        left, call_tool, _ = await self._tap(handler, ctx, monkeypatch)
 
         assert left is None
         call_tool.assert_awaited_once_with(tool, {"dry_run": False})
@@ -323,43 +320,105 @@ class TestPreviewButtonsKeepUndo:
     @pytest.mark.parametrize("undo_first", [True, False], ids=["undo-first", "preview-first"])
     @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
     async def test_quick_taps_leave_no_dead_row(self, handler, draft_key, tool, preview, undo_first, monkeypatch):
-        """Both callbacks carry the full keyboard. The second edit must not restore a removed row."""
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1], draft_key)
-        full = [*preview, _UNDO_CALLBACK_DATA]
+        """The second edit must not restore the row that the first one removed."""
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1])
 
         if undo_first:
-            await TestFactUndo._tap(monkeypatch, ctx, [OK], full, left=preview)
-            left, _ = await self._tap(handler, ctx, full, monkeypatch)
+            await TestFactUndo._tap(monkeypatch, ctx, [OK], left=preview)
+            left, _, _ = await self._tap(handler, ctx, monkeypatch)
             assert left is None
         else:
-            left, _ = await self._tap(handler, ctx, full, monkeypatch)
+            left, _, _ = await self._tap(handler, ctx, monkeypatch)
             assert left == [_UNDO_CALLBACK_DATA]
-            await TestFactUndo._tap(monkeypatch, ctx, [OK], full, left=None)
+            await TestFactUndo._tap(monkeypatch, ctx, [OK], left=None)
 
     @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
     async def test_undo_of_another_message_is_removed(self, handler, draft_key, tool, preview, monkeypatch):
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=77), 7, [SAVED_1], None)
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=77), 7, [SAVED_1])
 
-        left, _ = await self._tap(handler, ctx, [*preview, _UNDO_CALLBACK_DATA], monkeypatch)
+        left, _, _ = await self._tap(handler, ctx, monkeypatch)
 
         assert left is None
         assert ctx.user_data[_LAST_UNDO_MSG_ID_KEY] == 77
 
     @pytest.mark.parametrize("handler, draft_key, tool, preview", [HANDLERS[0], HANDLERS[2]])
     async def test_failed_edit_does_not_lose_the_draft(self, handler, draft_key, tool, preview, monkeypatch):
-        ctx = MagicMock(user_data={draft_key: {"name": tool, "input": {"dry_run": True}}})
-        _, call_tool = await self._tap(handler, ctx, preview, monkeypatch, edit_error=TelegramError("Timed out"))
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        edit = AsyncMock(side_effect=TelegramError("Timed out"))
+        _, call_tool, _ = await self._tap(handler, ctx, monkeypatch, edit)
         call_tool.assert_awaited_once_with(tool, {"dry_run": False})
 
     @pytest.mark.parametrize("handler", [workout_push, race_push])
     async def test_duplicate_tap_sends_nothing(self, handler, monkeypatch):
         with pytest.raises(TelegramError):
-            await self._tap(handler, MagicMock(user_data={}), [], monkeypatch, TelegramError("not modified"))
+            await self._tap(
+                handler, MagicMock(user_data={}), monkeypatch, AsyncMock(side_effect=TelegramError("not modified"))
+            )
+
+    @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
+    async def test_old_preview_does_not_touch_the_new_draft(self, handler, draft_key, tool, preview, monkeypatch):
+        draft = _draft(tool, message_id=77)
+        ctx = MagicMock(user_data={draft_key: draft})
+
+        left, call_tool, reply = await self._tap(handler, ctx, monkeypatch)
+
+        assert left is None
+        call_tool.assert_not_awaited()
+        assert ctx.user_data == {draft_key: draft}
+        reply.assert_awaited_once_with("Это превью устарело. Используй кнопки под последним.")
+
+    @staticmethod
+    def _slow_first_edit():
+        """Telegram edit whose first call takes longer. Returns (mock, keyboards in the order they were applied)."""
+        applied = []
+        delays = iter([0.05])
+
+        async def edit(*, chat_id, message_id, reply_markup):
+            await asyncio.sleep(next(delays, 0))
+            applied.append(_callbacks(reply_markup))
+
+        return AsyncMock(side_effect=edit), applied
+
+    @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
+    async def test_concurrent_undo_leaves_no_dead_row(self, handler, draft_key, tool, preview, monkeypatch):
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1])
+        edit, applied = self._slow_first_edit()
+        query = MagicMock(answer=AsyncMock())
+        query.message.chat_id = 100
+        query.message.message_id = 55
+        query.message.reply_text = AsyncMock()
+
+        async def undo():
+            await asyncio.sleep(0.01)  # the edit of the preview tap is already on its way
+            await fact_undo.__wrapped__(
+                MagicMock(callback_query=query), ctx, user=SimpleNamespace(id=1, mcp_token="tok")
+            )
+
+        await asyncio.gather(self._tap(handler, ctx, monkeypatch, edit), undo())
+
+        assert applied == [[_UNDO_CALLBACK_DATA], None]
+
+    @pytest.mark.parametrize("handler, draft_key, tool, preview", HANDLERS)
+    async def test_concurrent_expiry_leaves_no_dead_row(self, handler, draft_key, tool, preview, monkeypatch):
+        ctx = MagicMock(user_data={draft_key: _draft(tool)})
+        _stash_undo(ctx, SimpleNamespace(chat_id=100, message_id=55), 7, [SAVED_1])
+        edit, applied = self._slow_first_edit()
+        job_ctx = _expiry_context(ctx, 7)
+        job_ctx.bot.edit_message_reply_markup = edit
+
+        async def tap():
+            await asyncio.sleep(0.01)  # the edit of the expiry job is already on its way
+            await self._tap(handler, ctx, monkeypatch, edit)
+
+        await asyncio.gather(_expire_undo_button(job_ctx), tap())
+
+        assert applied == [preview, None]
 
 
-class TestClearPriorUndoButton:
+class TestClearPriorButtons:
     @staticmethod
     def _ctx(user_data, error=None):
         bot = MagicMock(edit_message_reply_markup=AsyncMock(side_effect=error))
@@ -367,25 +426,45 @@ class TestClearPriorUndoButton:
 
     async def test_clears_stash_and_prior_button(self):
         ctx = self._ctx(
-            {_LAST_UNDOABLE_KEY: [SAVED_1], _LAST_UNDO_MSG_ID_KEY: 40, _LAST_UNDO_DRAFT_KEY: "pending_race"}
+            {_LAST_UNDOABLE_KEY: [SAVED_1], _LAST_UNDO_MSG_ID_KEY: 40, "pending_race": _draft(message_id=40)}
         )
 
-        await _clear_prior_undo_button(ctx, 100)
+        await _clear_prior_buttons(ctx, 100, "pending_race")
 
         assert ctx.user_data == {}
         ctx.bot.edit_message_reply_markup.assert_awaited_once_with(chat_id=100, message_id=40, reply_markup=None)
 
+    async def test_clears_a_preview_without_undo_button(self):
+        """The undo was used or expired, only the preview buttons are left."""
+        ctx = self._ctx({"pending_race": _draft(message_id=40)})
+
+        await _clear_prior_buttons(ctx, 100, "pending_race")
+
+        assert ctx.user_data == {}
+        ctx.bot.edit_message_reply_markup.assert_awaited_once_with(chat_id=100, message_id=40, reply_markup=None)
+
+    async def test_other_draft_keeps_its_buttons(self):
+        """/workout after a race preview: the race draft is alive, so its buttons stay."""
+        race = _draft(message_id=40)
+        ctx = self._ctx({_LAST_UNDOABLE_KEY: [SAVED_1], _LAST_UNDO_MSG_ID_KEY: 40, "pending_race": race})
+
+        await _clear_prior_buttons(ctx, 100, "pending_workout")
+
+        assert ctx.user_data == {"pending_race": race}
+        ctx.bot.edit_message_reply_markup.assert_awaited_once()
+        assert _callbacks(ctx.bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]) == RACE_PREVIEW
+
     async def test_no_prior_button(self):
         ctx = self._ctx({})
 
-        await _clear_prior_undo_button(ctx, 100)
+        await _clear_prior_buttons(ctx, 100, "pending_race")
 
         ctx.bot.edit_message_reply_markup.assert_not_awaited()
 
     async def test_telegram_error_is_swallowed(self):
         ctx = self._ctx({_LAST_UNDOABLE_KEY: [SAVED_1], _LAST_UNDO_MSG_ID_KEY: 40}, TelegramError("Message not found"))
 
-        await _clear_prior_undo_button(ctx, 100)
+        await _clear_prior_buttons(ctx, 100, "pending_race")
 
         ctx.bot.edit_message_reply_markup.assert_awaited_once()
         assert ctx.user_data == {}
@@ -452,17 +531,16 @@ class TestHandlersShowTurnUndo:
 
         markup = message.reply_text.await_args.kwargs["reply_markup"]
         assert _callbacks(markup) == [*preview, _UNDO_CALLBACK_DATA]
-        assert ctx.user_data[_LAST_UNDO_DRAFT_KEY] == draft_key
-        assert ctx.user_data[draft_key]["name"] == tool
+        assert ctx.user_data[draft_key] == _draft(tool)
 
     @pytest.mark.parametrize("handler", [handle_chat_message, handle_photo_message])
-    async def test_chat_without_preview_has_no_draft_key(self, handler, monkeypatch, tmp_path):
+    async def test_chat_without_preview_has_no_draft(self, handler, monkeypatch, tmp_path):
         ctx = MagicMock(user_data={})
 
         _, message = await self._run_turn(handler, ctx, [_save(1)], monkeypatch, tmp_path)
 
         assert _callbacks(message.reply_text.await_args.kwargs["reply_markup"]) == [_UNDO_CALLBACK_DATA]
-        assert ctx.user_data[_LAST_UNDO_DRAFT_KEY] is None
+        assert "pending_race" not in ctx.user_data
 
     @pytest.mark.parametrize("handler", HANDLERS)
     async def test_next_turn_replaces_prior_button(self, handler, monkeypatch, tmp_path):
@@ -504,8 +582,8 @@ NETWORK = RuntimeError("network down")
 
 class TestFactUndo:
     @staticmethod
-    async def _tap(monkeypatch, ctx, outcomes, callbacks=(_UNDO_CALLBACK_DATA,), left=None):
-        """Tap the button on a message with ``callbacks``; ``left`` must remain.
+    async def _tap(monkeypatch, ctx, outcomes, left=None):
+        """Tap the undo button of message 55; the ``left`` buttons must remain.
 
         Returns (MCP calls in order, reply text).
         """
@@ -513,16 +591,16 @@ class TestFactUndo:
         monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client))
         query = MagicMock()
         query.answer = AsyncMock()
-        query.edit_message_reply_markup = AsyncMock()
-        query.message.reply_markup = _markup(*callbacks)
+        ctx.bot.edit_message_reply_markup = edit = AsyncMock()
+        query.message.chat_id = 100
         query.message.message_id = 55
         query.message.reply_text = AsyncMock()
 
         await fact_undo.__wrapped__(MagicMock(callback_query=query), ctx, user=SimpleNamespace(id=1, mcp_token="tok"))
 
         query.answer.assert_awaited_once()
-        query.edit_message_reply_markup.assert_awaited_once()
-        assert _callbacks(query.edit_message_reply_markup.await_args.kwargs["reply_markup"]) == left
+        edit.assert_awaited_once()
+        assert _callbacks(edit.await_args.kwargs["reply_markup"]) == left
         query.message.reply_text.assert_awaited_once()
         return [c.args for c in client.call_tool.await_args_list], query.message.reply_text.await_args.args[0]
 
@@ -582,8 +660,8 @@ class TestFactUndo:
     @pytest.mark.parametrize("preview", [WORKOUT_PREVIEW, RACE_PREVIEW])
     async def test_preview_buttons_stay(self, monkeypatch, preview):
         ctx = self._ctx(SAVED_1)
-        ctx.user_data["pending_" + preview[0].removesuffix("_push")] = {"name": "x", "input": {}}
-        calls, _ = await self._tap(monkeypatch, ctx, [OK], callbacks=[*preview, _UNDO_CALLBACK_DATA], left=preview)
+        ctx.user_data["pending_" + preview[0].removesuffix("_push")] = _draft()
+        calls, _ = await self._tap(monkeypatch, ctx, [OK], left=preview)
         assert calls == [_forget(1)]
 
     async def test_expired_button(self, monkeypatch):
@@ -609,13 +687,11 @@ class TestFactUndo:
 
         client = MagicMock(call_tool=AsyncMock(side_effect=yield_to_loop))
         monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client))
-        query = MagicMock(
-            answer=AsyncMock(side_effect=yield_to_loop),
-            edit_message_reply_markup=AsyncMock(side_effect=yield_to_loop),
-        )
+        query = MagicMock(answer=AsyncMock(side_effect=yield_to_loop))
         query.message.reply_text = AsyncMock()
         update = MagicMock(callback_query=query)
         ctx = self._ctx(SAVED_1, SAVED_2)
+        ctx.bot.edit_message_reply_markup = AsyncMock(side_effect=yield_to_loop)
         user = SimpleNamespace(id=1, mcp_token="tok")
 
         await asyncio.gather(*(fact_undo.__wrapped__(update, ctx, user=user) for _ in range(2)))

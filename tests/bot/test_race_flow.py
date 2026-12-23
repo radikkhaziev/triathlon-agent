@@ -38,8 +38,7 @@ def _tool_call(name: str, inp: dict) -> dict:
 def _update_with_callback(user_id: int = 1):
     query = MagicMock()
     query.answer = AsyncMock()
-    query.edit_message_reply_markup = AsyncMock()
-    query.message = MagicMock()
+    query.message = MagicMock(chat_id=100, message_id=55)
     query.message.chat = MagicMock()
     query.message.chat.send_action = AsyncMock()
     query.message.reply_text = AsyncMock()
@@ -52,9 +51,10 @@ def _update_with_callback(user_id: int = 1):
 
 def _make_context(pending_race: dict | None = None):
     ctx = MagicMock()
+    ctx.bot.edit_message_reply_markup = AsyncMock()
     ctx.user_data = {}
     if pending_race is not None:
-        ctx.user_data["pending_race"] = pending_race
+        ctx.user_data["pending_race"] = {**pending_race, "message_id": 55}
     return ctx
 
 
