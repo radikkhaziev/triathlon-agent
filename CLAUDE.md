@@ -74,7 +74,7 @@ All core modules done. Multi-tenant Phase 1.3, Intervals.icu OAuth Phase 2, OAut
 
 **Active pending** (see `## Next Steps` below for triggers): user-memory Phase 2 extractor; race-plan PR4 + Phase 3 actor/dashboards; DFA H1+H2 (sigmoid + per-step averaging); HumanGo backfill CLI; Multi-Tenant Phase 2 + 3 — deferred с audit + punch-list в `docs/MULTI_TENANT_SECURITY_SPEC.md` §9.
 
-**Key patterns:** ORM uses `@dual` (auto sync/async dispatch), `@with_session`/`@with_sync_session`. `AthleteSettings.get_thresholds()` + `AthleteGoal.get_goal_dto()`. MCP tools use `get_current_user_id()` from contextvars. Sentry with `@sentry_tool` for MCP. Bot decorators: `@athlete_required` (needs `athlete_id`), `@user_required` (any active user — for `/lang`, `/silent`, `/donate`). API DTOs in `api/dto.py`.
+**Key patterns:** ORM uses `@dual` (auto sync/async dispatch), `@with_session`/`@with_sync_session`. `AthleteSettings.get_thresholds()` + `AthleteGoal.get_goal_dto()`. MCP tools use `get_current_user_id()` from contextvars. Sentry with `@sentry_tool` for MCP. Bot decorators: `@athlete_required` (needs `athlete_id`), `@user_required` (any existing user, `athlete_id` not needed — for `/lang`, `/silent`, `/donate`); both reactivate a dormant `is_active=False` user. API DTOs in `api/dto.py`.
 
 ---
 

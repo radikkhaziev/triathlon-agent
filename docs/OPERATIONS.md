@@ -7,7 +7,7 @@
 
 ## Bot Commands (`bot/main.py`)
 
-Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any active user) decorator — resolves `User` from Telegram `chat_id`.
+Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any existing user, `athlete_id` not needed) decorator — resolves `User` from Telegram `chat_id`. Both reactivate a dormant `is_active=False` user on interaction.
 
 ```
 /start      — welcome + create User in DB. Branches on `athlete_id`: new users get "🔗 Подключить Intervals.icu" WebApp button → /settings onboarding. Existing athletes get the generic dashboard entry.
