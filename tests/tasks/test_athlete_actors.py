@@ -327,11 +327,12 @@ class TestActorSyncAthleteGoals:
         event = ScheduledWorkoutDTO(
             id=999,
             name="Ironman 70.3",
+            category="RACE_A",
             start_date_local=date(2026, 9, 15),
         )
 
         mock_client = MagicMock()
-        mock_client.get_events.side_effect = lambda oldest, newest, category: ([event] if category == "RACE_A" else [])
+        mock_client.get_events.return_value = [event]
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -344,6 +345,8 @@ class TestActorSyncAthleteGoals:
 
             actor_sync_athlete_goals(_user())
 
+        # One request: a race cannot move between two answers (#544).
+        mock_client.get_events.assert_called_once_with(oldest=ANY, newest=ANY, category="RACE_A,RACE_B,RACE_C")
         mock_goal.upsert_from_intervals.assert_called_once_with(
             user_id=1,
             category="RACE_A",
@@ -361,13 +364,14 @@ class TestActorSyncAthleteGoals:
         event = ScheduledWorkoutDTO(
             id=999,
             name="Ironman 70.3",
+            category="RACE_A",
             start_date_local=date(2026, 9, 15),
         )
         existing_goal = MagicMock()
         existing_goal.intervals_event_id = 999
 
         mock_client = MagicMock()
-        mock_client.get_events.side_effect = lambda oldest, newest, category: ([event] if category == "RACE_A" else [])
+        mock_client.get_events.return_value = [event]
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -387,13 +391,11 @@ class TestActorSyncAthleteGoals:
         """Two RACE_A events (e.g. IM 70.3 + Oceanlava) → both upserted, both notified."""
         from tasks.actors.athlets import actor_sync_athlete_goals
 
-        ev1 = ScheduledWorkoutDTO(id=101, name="Ironman 70.3", start_date_local=date(2026, 9, 15))
-        ev2 = ScheduledWorkoutDTO(id=102, name="Oceanlava", start_date_local=date(2026, 10, 10))
+        ev1 = ScheduledWorkoutDTO(id=101, name="Ironman 70.3", category="RACE_A", start_date_local=date(2026, 9, 15))
+        ev2 = ScheduledWorkoutDTO(id=102, name="Oceanlava", category="RACE_A", start_date_local=date(2026, 10, 10))
 
         mock_client = MagicMock()
-        mock_client.get_events.side_effect = lambda oldest, newest, category: (
-            [ev1, ev2] if category == "RACE_A" else []
-        )
+        mock_client.get_events.return_value = [ev1, ev2]
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -434,8 +436,8 @@ class TestActorSyncAthleteGoals:
         mock_notify.send.assert_not_called()
 
 
-def _race(id: int, name: str = "Race") -> ScheduledWorkoutDTO:
-    return ScheduledWorkoutDTO(id=id, name=name, start_date_local=local_today() + timedelta(days=90))
+def _race(id: int, category: str = "RACE_A", name: str = "Race") -> ScheduledWorkoutDTO:
+    return ScheduledWorkoutDTO(id=id, name=name, category=category, start_date_local=local_today() + timedelta(days=90))
 
 
 class TestActorSyncAthleteGoalsDeactivation:
@@ -444,15 +446,16 @@ class TestActorSyncAthleteGoalsDeactivation:
 
     @pytest.fixture
     def sync(self):
-        """Run the actor with the given answer per category. An exception is raised,
-        a callable runs during the request and returns the answer."""
+        """Run the actor with the given races as the answer. ``during`` happens
+        while the request runs: an exception is raised, a callable is called."""
 
-        def _run(**answers):
-            def get_events(oldest, newest, category):
-                answer = answers.get(category, [])
-                if isinstance(answer, Exception):
-                    raise answer
-                return answer() if callable(answer) else answer
+        def _run(*races, during=None):
+            def get_events(**kwargs):
+                if isinstance(during, Exception):
+                    raise during
+                if during:
+                    during()
+                return list(races)
 
             with (
                 patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -472,20 +475,20 @@ class TestActorSyncAthleteGoalsDeactivation:
         return {g.intervals_event_id: (g.category, g.event_name, g.is_active) for g in AthleteGoal.get_all(1)}
 
     def test_deleted_race_is_deactivated(self, sync):
-        sync(RACE_A=[_race(1), _race(2)])
-        sync(RACE_A=[_race(2)])
+        sync(_race(1), _race(2))
+        sync(_race(2))
 
         assert self._goals() == {1: ("RACE_A", "Race", False), 2: ("RACE_A", "Race", True)}
         assert self.notified == 0
 
     def test_changed_category_stays_active(self, sync):
-        sync(RACE_A=[_race(1)])
-        sync(RACE_B=[_race(1)])
+        sync(_race(1, "RACE_A"))
+        sync(_race(1, "RACE_B"))
 
         assert self._goals() == {1: ("RACE_B", "Race", True)}
 
     def test_race_created_during_sync_stays_active(self, sync):
-        """`suggest_race` writes its goal after the RACE_A request of the sync."""
+        """`suggest_race` writes its goal while the request of the sync runs."""
 
         def suggest_race():
             AthleteGoal.upsert_from_intervals(
@@ -496,21 +499,26 @@ class TestActorSyncAthleteGoalsDeactivation:
                 intervals_event_id=5,
                 sport_type="run",
             )
-            return []
 
-        sync(RACE_C=suggest_race)
+        sync(during=suggest_race)
 
         assert self._goals() == {5: ("RACE_A", "Suggested", True)}
 
     def test_slow_sync_does_not_bring_back_deleted_race(self, sync):
-        """A newer sync runs in full while the older one waits for RACE_B."""
-        sync(RACE_A=[_race(1)])
+        """A newer sync runs in full while the older one waits for its answer."""
+        sync(_race(1))
 
-        def newer_sync():
-            sync(RACE_A=[])
-            return []
+        sync(_race(1), during=sync)
 
-        sync(RACE_A=[_race(1)], RACE_B=newer_sync)
+        assert self._goals() == {1: ("RACE_A", "Race", False)}
+
+    def test_slow_sync_does_not_reactivate_inactive_goal(self, sync):
+        """The race was a note, then a race (the older sync saw it), then a note
+        again: the newer sync does not find it and finishes first."""
+        sync(_race(1))
+        sync()
+
+        sync(_race(1), during=sync)
 
         assert self._goals() == {1: ("RACE_A", "Race", False)}
 
@@ -528,27 +536,23 @@ class TestActorSyncAthleteGoalsDeactivation:
                 sport_type="run",
                 synced_at=datetime.now(timezone.utc) - timedelta(minutes=1),
             )
-            return []
 
-        sync(RACE_C=older_sync_writes)
+        sync(during=older_sync_writes)
 
         assert self._goals() == {1: ("RACE_A", "Race", False)}
 
     def test_access_error_changes_nothing(self, sync):
-        sync(RACE_A=[_race(1)], RACE_C=[_race(2)])
-        sync(RACE_A=[_race(1, "Renamed"), _race(3)], RACE_B=IntervalsAccessError("no scope"))
+        sync(_race(1), _race(2, "RACE_C"))
+        sync(during=IntervalsAccessError("no scope"))
 
         assert self._goals() == {1: ("RACE_A", "Race", True), 2: ("RACE_C", "Race", True)}
         assert self.notified == 0
 
     def test_rate_limit_changes_nothing_and_is_raised(self, sync):
         """`QuotaAwareRetries` needs the exception to defer the message."""
-        sync(RACE_A=[_race(1)], RACE_C=[_race(2)])
+        sync(_race(1), _race(2, "RACE_C"))
         with pytest.raises(IntervalsRateLimitError):
-            sync(
-                RACE_A=[_race(1, "Renamed"), _race(3)],
-                RACE_B=IntervalsRateLimitError(900, method="GET", path="/events"),
-            )
+            sync(during=IntervalsRateLimitError(900, method="GET", path="/events"))
 
         assert self._goals() == {1: ("RACE_A", "Race", True), 2: ("RACE_C", "Race", True)}
         assert self.notified == 0

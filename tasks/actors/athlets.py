@@ -122,8 +122,9 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
     notification.
 
     Active goals that Intervals no longer returns (race deleted, or changed to a
-    non-race category) are deactivated (#544). All requests run before the first
-    write, so a failed request leaves every goal as it was.
+    non-race category) are deactivated (#544). One request gets all categories: with
+    a request per category, a race that changes its category between two requests is
+    in no answer and looks deleted.
 
     Webhook-driven (CALENDAR_UPDATED) — dormancy gate skips API quota for
     inactive users. CLI admin (`force_inactive=True`) bypasses.
@@ -135,34 +136,26 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
     # `newest` is required: without it the API returns only `oldest` + 6 days, and the
     # races after that would look deleted.
     newest = today + timedelta(days=2 * 365)
-    # Taken before the requests: goals changed after this moment are newer than the answer.
+    # Taken before the request: goals changed after this moment are newer than the answer.
     started_at = datetime.now(timezone.utc)
 
-    events: list[tuple[str, ScheduledWorkoutDTO]] = []
     try:
         with IntervalsSyncClient.for_user(user) as client:
-            for category in ("RACE_A", "RACE_B", "RACE_C"):
-                for event in client.get_events(oldest=today, newest=newest, category=category):
-                    events.append((category, event))
+            events: list[ScheduledWorkoutDTO] = client.get_events(
+                oldest=today, newest=newest, category="RACE_A,RACE_B,RACE_C"
+            )
     except IntervalsAccessError as e:
         # CALENDAR scope revoked / no creds — nothing to sync, abort cleanly.
         logger.info("Skipping goal sync for user %d: %s", user.id, e)
         return
 
     existing_ids = {g.intervals_event_id for g in AthleteGoal.get_all(user.id)}
-    new_events: list[tuple[str, ScheduledWorkoutDTO]] = []
 
-    for category, event in events:
-        if event.id not in existing_ids:
-            new_events.append((category, event))
-            # Guard against the same event.id appearing under more
-            # than one category — without this, a second pass would
-            # notify twice for the same race.
-            existing_ids.add(event.id)
+    for event in events:
         AthleteGoal.upsert_from_intervals(
             user_id=user.id,
-            category=category,
-            event_name=event.name or f"{category} event",
+            category=event.category,
+            event_name=event.name or f"{event.category} event",
             event_date=event.start_date_local,
             intervals_event_id=event.id,
             sport_type=resolve_race_sport_type(event.type),
@@ -170,7 +163,7 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
         )
         logger.info(
             "Synced goal %s for user %d: %s %s",
-            category,
+            event.category,
             user.id,
             event.name,
             event.start_date_local,
@@ -178,7 +171,7 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
 
     deactivated = AthleteGoal.deactivate_missing(
         user.id,
-        {event.id for _category, event in events},
+        {event.id for event in events},
         oldest=today,
         newest=newest,
         synced_at=started_at,
@@ -186,12 +179,14 @@ def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
     if deactivated:
         logger.info("Deactivated goals missing in Intervals for user %d: %s", user.id, deactivated)
 
-    for category, event in new_events:
+    for event in events:
+        if event.id in existing_ids:
+            continue
         _actor_send_goal_notification.send(
             user=user,
-            event_name=event.name or category,
+            event_name=event.name or event.category,
             event_date=event.start_date_local,
-            category=category,
+            category=event.category,
         )
 
 

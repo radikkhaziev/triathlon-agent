@@ -364,11 +364,15 @@ class AthleteGoal(Base):
         that was deleted in the meantime (#544).
         """
         synced_at = synced_at or datetime.now(timezone.utc)
+        # Row lock: a parallel sync must not write between the check of
+        # `synced_at` below and the commit.
         existing = session.execute(
-            select(cls).where(
+            select(cls)
+            .where(
                 cls.user_id == user_id,
                 cls.intervals_event_id == intervals_event_id,
             )
+            .with_for_update()
         ).scalar_one_or_none()
 
         if existing:
@@ -527,29 +531,32 @@ class AthleteGoal(Base):
         deleted the last race. Goals outside the period and goals without an
         ``intervals_event_id`` do not change.
 
-        ``synced_at`` is the moment before the first request. A goal with a later
+        ``synced_at`` is the moment before the request. A goal with a later
         ``synced_at`` (``suggest_race`` during the sync) is not in the answer but
-        exists. The deactivated rows get this ``synced_at``, see
+        exists. All missing rows get this ``synced_at``, the inactive ones too:
+        otherwise an older sync could reactivate them, see
         :meth:`upsert_from_intervals`.
 
         CTL targets stay in the row: ``upsert_from_intervals`` reactivates it if
         the same event returns. Returns the ids of the deactivated goals.
         """
-        ids = session.scalars(
-            update(cls)
+        missing = session.scalars(
+            select(cls)
             .where(
                 cls.user_id == user_id,
-                cls.is_active.is_(True),
                 cls.intervals_event_id.is_not(None),
                 cls.intervals_event_id.notin_(event_ids),
                 cls.event_date.between(oldest, newest),
                 or_(cls.synced_at.is_(None), cls.synced_at < synced_at),
             )
-            .values(is_active=False, synced_at=synced_at)
-            .returning(cls.id)
+            .with_for_update()
         ).all()
+        deactivated = [goal.id for goal in missing if goal.is_active]
+        for goal in missing:
+            goal.is_active = False
+            goal.synced_at = synced_at
         session.commit()
-        return list(ids)
+        return deactivated
 
     @classmethod
     @dual

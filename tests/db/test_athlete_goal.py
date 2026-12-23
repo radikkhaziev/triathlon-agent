@@ -9,12 +9,15 @@ Intervals must not stomp the user-edit. See ``athlete.py`` docstring of
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import text
 
 from data.db import AthleteGoal, AthleteGoalDTO, User, focus_goal
-from data.db.common import get_session
+from data.db.common import get_session, get_sync_session
 
 
 class TestUpsertFromIntervalsSportType:
@@ -358,3 +361,51 @@ class TestDeactivateMissing:
             )
             assert goal.id in (by_sync, by_user)
             assert (goal.is_active, goal.category, goal.event_name) == (False, "RACE_A", "Race")
+
+    async def test_inactive_goal_is_not_reported_again(self, _test_db):
+        """It still gets the new `synced_at`, which protects it from an older sync."""
+        await self._add(is_active=False)
+
+        assert await self._deactivate(set()) == []
+        [goal] = await AthleteGoal.get_all(1)
+        assert (goal.is_active, goal.synced_at) == (False, self.STARTED_AT)
+
+
+def test_upsert_waits_for_a_parallel_write(_test_db):
+    """The older sync reads the row while the newer one has not committed yet: it
+    must see the new `synced_at`, not the one before the commit."""
+    started_at = datetime(2026, 5, 9, 12, 0, tzinfo=timezone.utc)
+
+    def upsert(event_name: str, synced_at: datetime) -> None:
+        AthleteGoal.upsert_from_intervals(
+            user_id=1,
+            category="RACE_A",
+            event_name=event_name,
+            event_date=date(2026, 9, 1),
+            intervals_event_id=10,
+            sport_type="run",
+            synced_at=synced_at,
+        )
+
+    upsert("Race", started_at - timedelta(days=1))
+
+    with ThreadPoolExecutor(max_workers=1) as pool, get_sync_session() as newer:
+        goal = newer.query(AthleteGoal).one()
+        goal.event_name = "Newer"
+        goal.synced_at = started_at
+        newer.flush()
+
+        older = pool.submit(upsert, "Older", started_at - timedelta(hours=1))
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        deadline = time.monotonic() + 10
+        with get_sync_session() as monitor:
+            while not monitor.scalar(waiting) and time.monotonic() < deadline:
+                monitor.rollback()
+                time.sleep(0.02)
+        newer.commit()
+        older.result(timeout=10)
+
+    [goal] = AthleteGoal.get_all(1)
+    assert (goal.event_name, goal.synced_at) == ("Newer", started_at)
