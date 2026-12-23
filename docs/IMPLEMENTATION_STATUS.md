@@ -11,6 +11,18 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Activities with a GPX, TCX or unreadable FIT file get an HRV status (#529, 2026-12-23)
+
+- **Problem** — `GET /activity/{id}/file` returns the original upload. For some activities it is GPX or TCX. The pipeline saved it as `<id>.fit`, could not open it, and wrote no `activity_hrv` row. On production, 21 Run/Ride activities from 2026-07-01 had this cause.
+- **Not a FIT file** — `_actor_download_fit_file` checks the `.FIT` signature. Without it, the file is not saved and the status is `no_fit_file`, as for the answers 404 and 422. In all three cases `fit_file_path` is cleared and a non-FIT copy on the disk is deleted. An existing analysis row and a stored FIT file are kept.
+- **Unreadable FIT file** — if nothing can be read from the file, the status is `error`, with a text in the webapp. If a part was read, the status is still `low_quality`. Parse errors still do not go to Sentry.
+- **Logs** — an INFO line names the reason when the activity card is not sent (no activity row, not today) and when unchanged details do not start the pipeline.
+- **Second attempt** — still only `cli sync-activities <user> <period> --force`.
+- **After the deploy** — run this command for the days of the activities that have `fit_file_path` and no `activity_hrv` row.
+- **Tests** — `tests/tasks/test_activity_actors.py::TestHrvRowWrites`, `::TestSilentExitsAreLogged`, `tests/tasks/test_actors.py`, `tests/mcp/test_activities_hrv_status.py`, `tests/data/test_hrv_analysis_status.py`.
+
+---
+
 ## Heart rate zones of athletes with 7 zones (#533, 2026-12-23)
 
 Ошибки, которые проявлялись при 7 зонах. Миграций схемы нет; старые метки `training_log` правит разовый скрипт.
@@ -210,7 +222,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 Бот и страница активности называют причину, по которой нет DFA a1. Миграций нет.
 
 - **`hrv_status`** (`data/utils.py:hrv_analysis_status`) в `get_activities`, `get_activity_details`, `get_activity_hrv` и `GET /api/activity/{id}/details`. Есть строка `activity_hrv` — её `processing_status`; нет строки — `unsupported_type`, `activity_too_short` или `not_processed`. `get_activity_hrv` без строки отдаёт статус вместо ошибки.
-- **Новый `processing_status = no_fit_file`:** пишется, когда Intervals.icu отвечает 422 или 404 на скачивание FIT. Готовую строку не затирает. Сетевые сбои и ошибки разбора строку не создают (#529).
+- **Новый `processing_status = no_fit_file`:** пишется, когда Intervals.icu отвечает 422 или 404 на скачивание FIT. Готовую строку не затирает. Сетевые сбои строку не создают; не-FIT файлы и ошибки разбора — см. #529 выше.
 - **Webapp:** для Ride/Run без анализа вместо карточки DFA строка с причиной (`activities.dfa_status.*`).
 - **Da:** `_actor_update_analityc_tables` не сохранял `da_pct`, теперь сохраняет. Строка `Da` снова появляется в сообщении после тренировки от 40 минут.
 - **Старые данные не пересчитаны:** Da пуст с 2026-04-06, активности без FIT до этой правки остаются `not_processed`.
