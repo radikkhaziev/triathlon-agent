@@ -112,6 +112,7 @@ def bootstrap_mocks():
         patch(
             "tasks.actors.bootstrap._actor_send_bootstrap_completion_notification.send_with_options"
         ) as mock_notify_send,
+        patch("tasks.actors.bootstrap.actor_recalc_sport_load.send") as mock_recalc_send,
     ):
         session = MagicMock()
         mock_session_cm.return_value.__enter__.return_value = session
@@ -151,6 +152,7 @@ def bootstrap_mocks():
             actor_details=SimpleNamespace(send=mock_actor_details_send),
             actor_self=SimpleNamespace(send=mock_self_send, send_with_options=mock_self_send_delayed),
             actor_notify=SimpleNamespace(send_with_options=mock_notify_send),
+            actor_recalc=SimpleNamespace(send=mock_recalc_send),
         )
 
 
@@ -640,6 +642,9 @@ class TestLastChunk:
         finish_kwargs = bootstrap_mocks.state_cls.mark_finished.call_args.kwargs
         assert finish_kwargs["status"] == "completed"
         assert finish_kwargs["last_error"] is None
+
+        # No ``to_dt``: the range ends today, although the chunks end yesterday (#486).
+        bootstrap_mocks.actor_recalc.send.assert_called_once_with(user=user, from_dt=oldest)
 
         # Completion notification is delayed 60s so the wellness dispatch tail
         # from the last chunk can drain; the actor re-queries counts at dispatch.

@@ -329,60 +329,60 @@ class Wellness(Base):
 
     @classmethod
     @with_sync_session
-    def update_sport_load(
+    def update_sport_load_range(
         cls,
         user_id: int,
-        dt: DateDTO,
-        sport_ctl: dict[str, float],
-        sport_atl: dict[str, float],
+        values: dict[_dt.date, tuple[dict[str, float], dict[str, float]]],
         *,
         session: Session,
-    ) -> None:
-        """Merge per-sport CTL+ATL into wellness.sport_info JSON.
+    ) -> int:
+        """Merge per-sport ``(ctl, atl)`` of each day into wellness.sport_info JSON.
 
-        Preserves existing per-sport fields (eftp, wPrime, pMax from Intervals.icu);
-        only the ctl/atl keys are overwritten.
+        Preserves the Intervals.icu fields (eftp, wPrime, pMax). A day without a
+        wellness row is skipped. Returns the number of changed rows.
         """
-        date_str = dt.isoformat()
-        result = session.execute(
+        if not values:
+            return 0
+
+        rows = session.scalars(
             select(cls).where(
                 cls.user_id == user_id,
-                cls.date == date_str,
+                cls.date >= min(values).isoformat(),
+                cls.date <= max(values).isoformat(),
             )
-        )
-        row = result.scalar_one_or_none()
-        if row is None:
-            return
+        ).all()
 
-        # JSON column is NOT MutableList-wrapped → SQLAlchemy compares the new
-        # list value to its loaded one by equality. If we mutate dicts in place
-        # via shared references and then reassign, both sides see the mutation
-        # and compare equal → no UPDATE issued (silently). Build the new list
-        # with FRESH dict copies so identity differs from the loaded value.
-        new_info: list[dict] = [dict(e) for e in (row.sport_info or [])]
-        existing_types = {e["type"].lower(): i for i, e in enumerate(new_info) if e.get("type")}
-
-        for canonical_sport in ("swim", "ride", "run"):
-            ctl_val = sport_ctl.get(canonical_sport)
-            atl_val = sport_atl.get(canonical_sport)
-            ctl_ok = ctl_val is not None and ctl_val >= 0
-            atl_ok = atl_val is not None and atl_val >= 0
-            if not ctl_ok and not atl_ok:
+        changed = 0
+        for row in rows:
+            day_values = values.get(_dt.date.fromisoformat(row.date))
+            if day_values is None:
                 continue
+            sport_info = cls._with_sport_load(row.sport_info, *day_values)
+            if sport_info != row.sport_info:
+                row.sport_info = sport_info
+                changed += 1
+        session.commit()
+        return changed
 
-            iv_type = _CANONICAL_TO_TYPE[canonical_sport]
-            iv_type_lower = iv_type.lower()
-            if iv_type_lower in existing_types:
-                entry = new_info[existing_types[iv_type_lower]]
-            else:
+    @staticmethod
+    def _with_sport_load(
+        sport_info: list[dict] | None,
+        sport_ctl: dict[str, float],
+        sport_atl: dict[str, float],
+    ) -> list[dict]:
+        """Copy of ``sport_info`` with the ctl/atl keys of swim, ride and run set.
+
+        The JSON column is not MutableList-wrapped: SQLAlchemy compares the new value
+        with the loaded one. The dicts are copied, because after a change in place
+        both sides are equal and no UPDATE is issued.
+        """
+        new_info = [dict(e) for e in (sport_info or [])]
+        by_type = {e["type"].lower(): e for e in new_info if e.get("type")}
+        for sport, iv_type in _CANONICAL_TO_TYPE.items():
+            entry = by_type.get(sport)
+            if entry is None:
                 entry = {"type": iv_type}
                 new_info.append(entry)
-                existing_types[iv_type_lower] = len(new_info) - 1
-
-            if ctl_ok:
-                entry["ctl"] = ctl_val
-            if atl_ok:
-                entry["atl"] = atl_val
-
-        row.sport_info = new_info
-        session.commit()
+            entry["ctl"] = sport_ctl[sport]
+            entry["atl"] = sport_atl[sport]
+        return new_info

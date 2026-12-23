@@ -79,7 +79,7 @@ Schema: 39 tables, 34 with `user_id` FK (начато миграциями `2686
 - **Что:** Чужой Telegram user отправляет `/dashboard` → видит чужие данные.
 - **Где:** `bot/main.py` handlers.
 - **Severity:** Medium → Critical в multi-tenant.
-- **Mitigation:** `@athlete_required` / `@user_required` декораторы резолвят `User` через `chat_id` + `is_active` filter (`bot/decorator.py:48-101`). Реализовано.
+- **Mitigation:** `@athlete_required` / `@user_required` декораторы резолвят `User` через `chat_id` (`bot/decorator.py:41-109`). Фильтра по `is_active` нет: неактивный пользователь находится и включается обратно (`_wake_user`), отказ получает только отсутствующая строка или (для `@athlete_required`) пользователь без `athlete_id`. Реализовано.
 
 #### T6. Secrets in Environment (Information Disclosure)
 

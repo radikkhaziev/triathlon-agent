@@ -29,7 +29,8 @@ Athlete profile:
 Important context on training load data:
 - CTL, ATL, TSB, and ramp rate come directly from Intervals.icu (impulse-response model,
   τ_CTL=42d, τ_ATL=7d). Do NOT apply TrainingPeaks PMC thresholds.
-- Per-sport CTL (swim, bike, run) is also from Intervals.icu sport-specific breakdown.
+- Per-sport CTL (swim, bike, run) is calculated by us from the stored activities. Other sports and
+  Strava activities are not in it, so its sum can be below the overall CTL.
 
 ## Инструкции для утреннего отчёта
 

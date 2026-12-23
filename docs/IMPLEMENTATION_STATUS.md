@@ -11,6 +11,16 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Per-sport CTL is recalculated forward (#486, 2026-12-23)
+
+- **Problem** — `sport_ctl` of a day was calculated once, from the activities stored at that moment. An activity that arrived, changed or was deleted later corrected its own day only. After the first connection today's row stayed near zero (swim 0.7 / ride 0.2 / run 0.0 with an overall CTL of 31.9): it was calculated before the history was imported.
+- **Fix** — `actor_recalc_sport_load(user, from_dt)` recalculates each day from the activity's day up to today. Triggers: `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED` / `ACTIVITY_ANALYZED` (only when the stored date, type or load changed), activity sync, activity deletion, end of bootstrap. It replaces `_actor_enrich_wellness_sport_info` and `Wellness.update_sport_load`.
+- **CLI** — `recalc-sport-load` works from the stored activities without Intervals.icu requests, for all users with activities. Default start: the first activity of the user.
+- **Texts for the model** — the `get_training_load` descriptions and `bot/prompts.py` said that per-sport CTL comes from Intervals.icu. It is our own calculation without Strava and other sports.
+- **After the deploy** — run `recalc-sport-load` once, then `backfill-endurance-scores --force`: the stored scores used the old values.
+- **Not in this change** — `null` instead of zeros, days without a wellness row.
+- **Tests** — `tests/tasks/test_sport_load_recalc.py`, `tests/test_sport_load.py`, `tests/db/test_wellness.py`, `tests/api/test_webhook_dispatch.py`. Decisions: `docs/PER_SPORT_LOAD_SPEC.md`.
+
 ## Chat always has `get_activity_details` (#509, 2026-12-23)
 
 - **Problem** — the chat keyword filter (`bot/tool_filter.py`) sent `get_activity_details` to the model only when the message matched a word of the `analysis` group. "разбери брик", "какой был пульс и мощность на велосипеде?" and "какой темп был на пробежке?" matched no `analysis` keyword, so the model had no tool with power, pace or intervals (`get_activities` gives load + duration) and asked the athlete to send HR / power / pace by hand.
@@ -723,7 +733,7 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 ## Webhook dispatchers — 10/10 implemented
 
-`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED save-only path), `ACTIVITY_DELETED` (2026-12-18, #519: our copy is deleted).
+`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED path; since #486 both recalculate the per-sport load when it changed), `ACTIVITY_DELETED` (2026-12-18, #519: our copy is deleted).
 
 ### Strava signature (`actor_rename_activity`)
 

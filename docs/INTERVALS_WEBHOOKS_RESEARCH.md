@@ -38,7 +38,7 @@
 | `CALENDAR_UPDATED` | CALENDAR | `_dispatch_calendar` | `actor_user_scheduled_workouts` + `actor_sync_athlete_goals` |
 | `SPORT_SETTINGS_UPDATED` | SETTINGS | `_dispatch_sport_settings` | `actor_sync_athlete_settings` с настройками из payload, без обратного запроса к API |
 | `ACTIVITY_UPLOADED` | ACTIVITY | `_dispatch_activity_uploaded` | `Activity.save_bulk` + погода и поля деталей из payload → `actor_update_activity_details`; отложенный rename по allowlist |
-| `ACTIVITY_UPDATED` | ACTIVITY | `_dispatch_activity_updated` | только `Activity.save_bulk`; акторов нет, иначе цикл rename → update |
+| `ACTIVITY_UPDATED` | ACTIVITY | `_dispatch_activity_updated` | `Activity.save_bulk`; если изменились дата, тип или нагрузка — `actor_recalc_sport_load` (#486). Других акторов нет, иначе цикл rename → update |
 | `ACTIVITY_ANALYZED` | ACTIVITY | `_dispatch_activity_updated` | то же |
 | `ACTIVITY_ACHIEVEMENTS` | ACTIVITY | `_dispatch_achievements` | `ActivityAchievement.save_bulk` + `ActivityDetail.patch` → Telegram |
 | `APP_SCOPE_CHANGED` | — | `_dispatch_scope_changed` | обновить `intervals_oauth_scope` или `clear_oauth_tokens()` |

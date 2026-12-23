@@ -24,6 +24,24 @@ Per-sport CTL (200-day window, τ=42) + ATL (τ=7) written to `wellness.sport_in
 | 12 | Overall `ctl/atl/tsb` тоже проецируются вперёд через `project_sport_load_forward` поверх суммарной TSS | Изначально планировался null-padding, но Form/TSB чарт без продолжения линии терялся в forecast-зоне. Reversal of original decision; see code-review W1 |
 | 13 | Fallback горизонт = **28 дней zero-load decay** когда нет future workouts | «Что будет если перестану тренироваться» — полезная инфо. 28d ≈ один мезоцикл (4×τ_ATL + ~half-life CTL) |
 
+## Decisions log (2026-12-23, #486)
+
+Раньше значение за день D считалось один раз, в момент запуска актора для D. Активность, которая пришла, изменилась или удалилась задним числом, меняла только свой день, а строка «сегодня» после подключения оставалась посчитанной по пустой истории.
+
+| # | Choice | Rationale |
+|---|---|---|
+| 14 | Пересчёт D…сегодня при появлении, изменении или удалении активности за день D | EMA переносит нагрузку на все следующие дни. Если активность перенесли, D — более ранняя из старой и новой даты |
+| 15 | Каждый день считается с нуля по своим 200 дням, не продолжением EMA от предыдущего дня | Значение не зависит от диапазона пересчёта; повторный запуск даёт то же |
+| 16 | Триггеры стоят там, где активность сохраняется, а не в акторе деталей | Активности без метрик до `actor_after_activity_update` не доходят |
+| 17 | `ACTIVITY_UPDATED` / `ACTIVITY_ANALYZED` пересчитывают, только если в БД изменились дата, тип или нагрузка | Переименование не должно запускать пересчёт. Сравниваются сохранённые строки: `save_bulk` не затирает нагрузку пустым значением |
+| 18 | В конце bootstrap один пересчёт от `oldest_dt` до сегодня | Чанки заканчиваются вчера, строку «сегодня» fast-path считает до импорта истории |
+| 19 | Нули остаются нулями, `null` не вводим | Восемь читателей ради окна в несколько минут при подключении |
+| 20 | Сумма по видам может быть меньше общего CTL | Strava и другие виды спорта в расчёт не входят |
+| 21 | `recalc-sport-load` без запросов к Intervals.icu, для всех пользователей с активностями | Все данные уже в БД; неактивные пользователи возвращаются с верной историей |
+| 22 | Пересчёты одного пользователя идут по очереди (`pg_advisory_xact_lock` до чтения активностей) | Иначе запуск, прочитавший активности до сохранения новой, мог записать результат последним. Реально при загрузке пачки старых файлов |
+
+Дни без строки `wellness` пересчёт не создаёт.
+
 ## Known limitation
 
 Если последняя wellness-row отстаёт от реальной даты (юзер не синхронизировался N дней), `today_date` указывает на дату той row'ы, и первые N дней forecast получают zero-load decay даже если в промежутке были workouts. Edge case для забросивших юзеров. Не блокер — fix при необходимости через `anchor_dt = min(today_iso_as_date, last_past_date)` + расширение planned-workouts WHERE до anchor.
@@ -32,9 +50,10 @@ Per-sport CTL (200-day window, τ=42) + ATL (τ=7) written to `wellness.sport_in
 
 | File | Role |
 |---|---|
-| `tasks/actors/common.py` `_actor_enrich_wellness_sport_info` | Writer per-sport CTL + ATL |
-| `data/metrics.py` `calculate_sport_ctl` / `calculate_sport_atl` / `project_sport_load_forward` | Math |
-| `data/db/wellness.py` `update_sport_load` | JSON write |
+| `tasks/actors/common.py` `actor_recalc_sport_load` | The only writer of per-sport CTL + ATL, range `from_dt..to_dt` |
+| `api/routers/intervals/webhook.py`, `tasks/actors/activities.py`, `tasks/actors/bootstrap.py` | Triggers: upload, update / re-analyze, sync, deletion, end of bootstrap |
+| `data/metrics.py` `calculate_sport_ctl` / `calculate_sport_atl` / `calculate_sport_load_series` / `project_sport_load_forward` | Math |
+| `data/db/wellness.py` `update_sport_load_range` | JSON write |
 | `api/routers/dashboard.py` `/api/training-load` | Reader endpoint, plan-aware forecast |
 | `webapp/src/pages/LoadDetail.tsx` `LoadLineChart` | UI consumer (overall + per-sport) |
-| `cli.py` `recalc-sport-load` | Backfill command (Step 1.5) |
+| `cli.py` `recalc-sport-load` | One-off recalculation from the stored activities |

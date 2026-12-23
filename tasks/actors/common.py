@@ -6,11 +6,11 @@ from collections import defaultdict
 import dramatiq
 from dramatiq import group
 from pydantic import validate_call
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from data.db import Activity, AthleteSettings, AthleteThresholdsDTO, User, UserDTO, Wellness, get_sync_session
-from data.metrics import calculate_banister_for_date, calculate_sport_atl, calculate_sport_ctl
-from tasks.dto import DateDTO
+from data.metrics import calculate_banister_for_date, calculate_sport_load_series
+from tasks.dto import DateDTO, local_today
 
 from .training_log import actor_fill_training_log, actor_fill_training_log_post
 
@@ -23,6 +23,13 @@ CATEGORY_TO_READINESS = {
     "moderate": "yellow",
     "low": "red",
 }
+
+# 5τ of the CTL EMA (τ=42), see docs/PER_SPORT_LOAD_SPEC.md
+SPORT_LOAD_WINDOW_DAYS = 200
+
+# First key of the per-user advisory lock in ``actor_recalc_sport_load``. Advisory
+# keys are shared by the whole database, see also ``_FACTS_LOCK_NAMESPACE``.
+_SPORT_LOAD_LOCK_NAMESPACE = 486
 
 
 def is_user_dormant(user_id: int, actor_name: str) -> bool:
@@ -59,46 +66,42 @@ def is_user_dormant(user_id: int, actor_name: str) -> bool:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
-def _actor_enrich_wellness_sport_info(
+def actor_recalc_sport_load(
     user: UserDTO,
-    dt: DateDTO,
+    from_dt: DateDTO,
+    to_dt: DateDTO | None = None,
 ) -> None:
-    """Enrich wellness with per-sport CTL + ATL from DB (not API).
+    """Recalculate per-sport CTL + ATL in wellness for ``from_dt..to_dt`` from the stored activities.
 
-    Uses a 200-day activity window so the CTL EMA (τ=42) and ATL EMA (τ=7) both
-    have ~5τ of warm-up — see `docs/PER_SPORT_LOAD_SPEC.md`.
+    An activity changes the load of its day and of each later day, so ``to_dt``
+    defaults to today. Local math without API requests: runs for dormant users
+    too, so their history is complete when they come back.
     """
+    # The activity date is local to the athlete and can be ahead of our today.
+    to_dt = to_dt or max(from_dt, local_today())
 
     with get_sync_session() as session:
-        activity_row: list[Activity] = Activity.get_windowed(
+        # One recalculation per user at a time, until commit. Otherwise a run that
+        # read the activities before a new one was saved can write its result last.
+        session.execute(select(func.pg_advisory_xact_lock(_SPORT_LOAD_LOCK_NAMESPACE, user.id)))
+        activities = Activity.get_windowed(
             user.id,
             filters=(Activity.icu_training_load.isnot(None),),
-            as_of=dt,
-            days=200,
+            as_of=to_dt,
+            days=(to_dt - from_dt).days + SPORT_LOAD_WINDOW_DAYS,
             session=session,
         )
+        series = calculate_sport_load_series(activities, from_dt, to_dt, window_days=SPORT_LOAD_WINDOW_DAYS)
+        changed = Wellness.update_sport_load_range(user.id, series, session=session)
 
-        # `as_of=dt` ensures the EMA decays through any rest gap between the
-        # last activity and `dt` — without it the value freezes at the last
-        # activity date and a 30-day rest leaves CTL at its pre-rest level.
-        sport_ctl: dict[str, float] = calculate_sport_ctl(activity_row, as_of=dt)
-        sport_atl: dict[str, float] = calculate_sport_atl(activity_row, as_of=dt)
-        logger.info(
-            "Sport load for user %d on %s: ctl=%s atl=%s (%d activities)",
-            user.id,
-            dt,
-            sport_ctl,
-            sport_atl,
-            len(activity_row),
-        )
-
-        Wellness.update_sport_load(
-            user_id=user.id,
-            dt=dt,
-            sport_ctl=sport_ctl,
-            sport_atl=sport_atl,
-            session=session,
-        )
+    logger.info(
+        "Sport load for user %d, %s..%s: %d day(s) changed (%d activities)",
+        user.id,
+        from_dt,
+        to_dt,
+        changed,
+        len(activities),
+    )
 
 
 @dramatiq.actor(queue_name="default")
@@ -160,10 +163,10 @@ def actor_after_activity_update(
     user: UserDTO,
     dt: DateDTO,
 ):
-    """After updating an activity, recalculate sport CTL and Banister ESS for the day."""
+    """After updating an activity, recalculate per-sport load, Banister ESS and training log for the day."""
     g = group(
         [
-            _actor_enrich_wellness_sport_info.message(user=user, dt=dt),
+            actor_recalc_sport_load.message(user=user, from_dt=dt, to_dt=dt),
             _actor_update_banister_ess.message(user=user, dt=dt),
             actor_fill_training_log.message(user=user, dt=dt),
             actor_fill_training_log_post.message(user=user, dt=dt),

@@ -56,7 +56,7 @@ class TestSaveWellness:
         assert fetched.sleep_score == 90
 
 
-class TestUpdateSportLoad:
+class TestUpdateSportLoadRange:
     """Regression: sport_info is a non-Mutable JSON column, so mutating the
     loaded dicts in place doesn't get persisted even after reassignment — the
     new list and the loaded one share dict refs and compare equal. Fix builds
@@ -77,11 +77,9 @@ class TestUpdateSportLoad:
             await s.merge(row)
             await s.commit()
 
-        Wellness.update_sport_load(
-            user_id=1,
-            dt=date(2026, 3, 15),
-            sport_ctl={"swim": 4.6, "ride": 11.3, "run": 12.8},
-            sport_atl={"swim": 9.0, "ride": 16.5, "run": 30.2},
+        Wellness.update_sport_load_range(
+            1,
+            {date(2026, 3, 15): ({"swim": 4.6, "ride": 11.3, "run": 12.8}, {"swim": 9.0, "ride": 16.5, "run": 30.2})},
         )
 
         refetched = await Wellness.get(1, date(2026, 3, 15))
@@ -102,17 +100,12 @@ class TestUpdateSportLoad:
         """Re-running the actor on the same date must overwrite stale ctl/atl,
         not silently freeze at the first-written value."""
         Wellness.save(1, wellness=_make_wellness())
-        Wellness.update_sport_load(
-            user_id=1,
-            dt=date(2026, 3, 15),
-            sport_ctl={"swim": 1.0, "ride": 2.0, "run": 3.0},
-            sport_atl={"swim": 4.0, "ride": 5.0, "run": 6.0},
+        Wellness.update_sport_load_range(
+            1, {date(2026, 3, 15): ({"swim": 1.0, "ride": 2.0, "run": 3.0}, {"swim": 4.0, "ride": 5.0, "run": 6.0})}
         )
-        Wellness.update_sport_load(
-            user_id=1,
-            dt=date(2026, 3, 15),
-            sport_ctl={"swim": 10.0, "ride": 20.0, "run": 30.0},
-            sport_atl={"swim": 40.0, "ride": 50.0, "run": 60.0},
+        Wellness.update_sport_load_range(
+            1,
+            {date(2026, 3, 15): ({"swim": 10.0, "ride": 20.0, "run": 30.0}, {"swim": 40.0, "ride": 50.0, "run": 60.0})},
         )
 
         row = await Wellness.get(1, date(2026, 3, 15))
@@ -121,6 +114,21 @@ class TestUpdateSportLoad:
         assert by_type["Run"]["atl"] == 60.0
         assert by_type["Ride"]["ctl"] == 20.0
         assert by_type["Ride"]["atl"] == 50.0
+
+    async def test_writes_only_changed_rows_of_the_user(self):
+        """Days without a row are skipped, a second run changes nothing, another user keeps the old value."""
+        await _seed_user(2)
+        days = [date(2026, 3, d) for d in (14, 15, 16)]
+        load = {"swim": 1.0, "ride": 2.0, "run": 3.0}
+        for user_id, dt in ((1, days[0]), (1, days[2]), (2, days[0])):
+            Wellness.save(user_id, wellness=_make_wellness(dt=dt))
+
+        values = {dt: (load, load) for dt in days}
+        assert Wellness.update_sport_load_range(1, values) == 2
+        assert Wellness.update_sport_load_range(1, values) == 0
+
+        assert await Wellness.get(1, days[1]) is None
+        assert not (await Wellness.get(2, days[0])).sport_info
 
 
 class TestGetWellness:
