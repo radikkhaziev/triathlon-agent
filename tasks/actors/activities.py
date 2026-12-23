@@ -780,11 +780,13 @@ def actor_fetch_user_activities(
     if not activities:
         return
 
+    stored_date = Activity.get_earliest_date(user.id, [a.id for a in activities])
     activity_ids = Activity.save_bulk(user, activities=activities)
     # Before the early return: save_bulk reports only new rows, but it also updates
-    # the load of the stored ones. From the start of the window, because an activity
-    # can be moved away from a day that is no longer in the answer.
-    actor_recalc_sport_load.send(user=user, from_dt=_oldest)
+    # the stored ones. An activity can be moved away from a day inside the window
+    # (no longer in the answer) or before it, so both dates count.
+    window_start = _oldest.isoformat()
+    actor_recalc_sport_load.send(user=user, from_dt=min(window_start, stored_date or window_start))
 
     if force:
         activity_ids = [a.id for a in activities]

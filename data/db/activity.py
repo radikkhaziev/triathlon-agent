@@ -303,6 +303,14 @@ class Activity(Base):
         return activities, last_synced_at
 
     @classmethod
+    @dual
+    def get_earliest_date(cls, user_id: int, activity_ids: list[str], *, session: Session) -> str | None:
+        """Earliest stored date of the given activities, None if none of them is stored."""
+        return session.execute(
+            select(func.min(cls.start_date_local)).where(cls.user_id == user_id, cls.id.in_(activity_ids))
+        ).scalar_one()
+
+    @classmethod
     @with_session
     async def get_load_key(
         cls,

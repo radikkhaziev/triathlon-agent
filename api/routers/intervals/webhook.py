@@ -258,6 +258,8 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
         return
 
     dto = ActivityDTO.model_validate(event.activity)
+    # The activity can be stored already, and on another day (bootstrap, sync, redelivery).
+    stored_date = await Activity.get_earliest_date(user.id, [dto.id])
     await Activity.save_bulk(user.id, [dto])
     # save_bulk skips a row of another user. The weather and details tables have
     # no user_id, so the writes below need their own check (T19).
@@ -301,7 +303,8 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
             )
 
     actor_update_activity_details.send(user=user, activity_id=dto.id)
-    actor_recalc_sport_load.send(user=user, from_dt=dto.start_date_local)
+    new_date = dto.start_date_local.isoformat()
+    actor_recalc_sport_load.send(user=user, from_dt=min(new_date, stored_date or new_date))
     # Delayed rename (5 min) — gated by per-user allowlist while AI-generated
     # title/description are in private beta. Global kill-switch lives in the
     # actor (settings.STRAVA_SIGNATURE_ENABLED); allowlist keeps the queue clean

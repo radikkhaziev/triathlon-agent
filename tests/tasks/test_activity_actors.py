@@ -218,7 +218,24 @@ class TestActorFetchUserActivities:
         ):
             actor_fetch_user_activities(user.model_dump(), oldest=date(2026, 4, 1), newest=date(2026, 4, 5))
 
-        mock_recalc.send.assert_called_once_with(user=user, from_dt=date(2026, 4, 1))
+        mock_recalc.send.assert_called_once_with(user=user, from_dt="2026-04-01")
+
+    def test_sport_load_is_recalculated_from_the_day_before_the_window(self):
+        """A stored activity was moved into the window: its old day is recalculated too."""
+        from tasks.actors import actor_fetch_user_activities
+
+        user = _user()
+        Activity.save_bulk(user, activities=[_activity_dto(id="moved", dt=date(2026, 3, 20))])
+        mock_client = _mock_client()
+        mock_client.get_activities.return_value = [_activity_dto(id="moved", dt=date(2026, 4, 3))]
+
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            patch("tasks.actors.activities.actor_recalc_sport_load") as mock_recalc,
+        ):
+            actor_fetch_user_activities(user.model_dump(), oldest=date(2026, 4, 1), newest=date(2026, 4, 5))
+
+        mock_recalc.send.assert_called_once_with(user=user, from_dt="2026-03-20")
 
     def test_filters_strava_activities(self):
         """Strava-sourced activities must be dropped before save_bulk — Intervals.icu API
