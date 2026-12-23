@@ -241,9 +241,8 @@ def actor_user_wellness(
     # short-circuits *upstream* so the API fetch + recalcs don't happen
     # either. First bot interaction reactivates via `bot/decorator._wake_user`.
     #
-    # ``force_inactive=True`` is the admin override (CLI sync-wellness /
-    # recalc-sport-load) — operator can backfill data for a stale-deactivated
-    # user without reactivating them first.
+    # ``force_inactive=True`` is the admin override (CLI sync-wellness) — operator
+    # can backfill data for a stale-deactivated user without reactivating them first.
     if not force_inactive and is_user_dormant(user.id, "actor_user_wellness"):
         return
 

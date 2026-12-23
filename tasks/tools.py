@@ -76,7 +76,8 @@ MORNING_TOOLS = [
         "name": "get_training_load",
         "description": (
             "Get CTL/ATL/TSB and per-sport CTL for a given date. "
-            "All values from Intervals.icu (tau_CTL=42d, tau_ATL=7d). "
+            "CTL/ATL from Intervals.icu (tau_CTL=42d, tau_ATL=7d). Per-sport CTL is calculated by us from "
+            "the stored Swim/Ride/Run activities, so its sum can be below the overall CTL. "
             "TSB zones (5-band): <-30 risk (high risk, warn user), -30..-10 optimal (productive), "
             "-10..+5 gray (neutral), +5..+25 fresh (well-rested), >=+25 transition (under-training). "
             "`strain` block: 7-day load x monotony (high monotony = too few easy days), "

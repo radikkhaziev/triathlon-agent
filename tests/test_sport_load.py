@@ -6,7 +6,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from data.metrics import _project_loads_one_day, calculate_sport_atl, calculate_sport_ctl, project_sport_load_forward
+from data.metrics import (
+    _project_loads_one_day,
+    calculate_sport_atl,
+    calculate_sport_ctl,
+    calculate_sport_load_series,
+    project_sport_load_forward,
+)
 
 
 def _act(sport: str, dt: date, load: float):
@@ -605,3 +611,31 @@ class TestRecomputeTodayRamp:
         await _seed_wellness_at(1, _WEEK_AGO, ctl=50.0)
         monkeypatch.setattr(metrics, "local_today", lambda: _TODAY + timedelta(days=1))
         assert await metrics.recompute_today_ramp(1, ctl_today=55.5, today=_TODAY) == pytest.approx(5.5)
+
+
+class TestCalculateSportLoadSeries:
+    def test_each_day_equals_its_own_calculation(self):
+        """The first activities leave the 200-day window inside the range."""
+        start, end = date(2026, 7, 1), date(2026, 7, 20)
+        first = start - timedelta(days=200)
+        acts = [
+            _act(sport, first + timedelta(days=i), 40.0 + i % 50)
+            for i in range((end - first).days + 1)
+            for sport in ("Run", "Ride", "Swim")
+            if i % (2 + len(sport)) == 0
+        ]
+
+        series = calculate_sport_load_series(list(reversed(acts)), start, end)
+
+        assert list(series) == [start + timedelta(days=i) for i in range(20)]
+        for dt, (ctl, atl) in series.items():
+            oldest = (dt - timedelta(days=200)).isoformat()
+            window = [a for a in acts if oldest <= a.start_date_local <= dt.isoformat()]
+            assert ctl == calculate_sport_ctl(window, as_of=dt)
+            assert atl == calculate_sport_atl(window, as_of=dt)
+        assert ctl["run"] > 0
+
+    def test_no_activities_gives_zeros(self):
+        dt = date(2026, 7, 1)
+        zeros = {"swim": 0.0, "ride": 0.0, "run": 0.0}
+        assert calculate_sport_load_series([], dt, dt) == {dt: (zeros, zeros)}

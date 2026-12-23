@@ -61,7 +61,7 @@ from tasks.formatter import (
 )
 from tasks.tools import TelegramTool
 
-from .common import actor_after_activity_update, is_user_dormant
+from .common import actor_after_activity_update, actor_recalc_sport_load, is_user_dormant
 from .training_log import actor_fill_training_log_post
 
 logger = logging.getLogger(__name__)
@@ -738,6 +738,7 @@ def actor_delete_activity(user: UserDTO, activity_id: str) -> None:
             kwargs={"user": user, "dt": dt + timedelta(days=1)}, delay=60 * 1000
         )
         actor_after_activity_update.send(user=user, dt=today)
+        actor_recalc_sport_load.send(user=user, from_dt=dt)
     actor_snapshot_endurance_scores.send(user_id=user.id)
     (_FIT_DIR / f"{activity_id}.fit").unlink(missing_ok=True)
 
@@ -780,6 +781,10 @@ def actor_fetch_user_activities(
         return
 
     activity_ids = Activity.save_bulk(user, activities=activities)
+    # Before the early return: save_bulk reports only new rows, but it also updates
+    # the load of the stored ones. From the start of the window, because an activity
+    # can be moved away from a day that is no longer in the answer.
+    actor_recalc_sport_load.send(user=user, from_dt=_oldest)
 
     if force:
         activity_ids = [a.id for a in activities]
