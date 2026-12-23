@@ -94,7 +94,7 @@ class PaBaselineDTO(BaseModel):
 class FitProcessingResultDTO(BaseModel):
     """Result of FIT file DFA a1 processing."""
 
-    status: str  # processed | too_short | no_rr_data | low_quality
+    status: str  # processed | too_short | no_rr_data | low_quality | error (unreadable FIT)
     hrv_quality: str | None = None
     artifact_pct: float | None = None
     rr_count: int = 0

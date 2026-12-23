@@ -43,6 +43,7 @@ const DFA_STATUS_WITH_TEXT = new Set([
   'too_short',
   'low_quality',
   'no_fit_file',
+  'error',
   'activity_too_short',
   'not_processed',
 ])

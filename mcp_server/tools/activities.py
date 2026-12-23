@@ -17,8 +17,8 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
     No HR, power, pace or intervals here: call `get_activity_details(id)` for each activity you analyze.
 
     `hrv_status` says why DFA a1 is missing: no_rr_data (no RR intervals in the recording; needs a chest strap
-    with HRV recording on), low_quality, too_short (too little RR data), no_fit_file, activity_too_short (< 15 min),
-    unsupported_type (not Ride/Run), not_processed (no result stored).
+    with HRV recording on), low_quality, too_short (too little RR data), no_fit_file, error (unreadable FIT),
+    activity_too_short (< 15 min), unsupported_type (not Ride/Run), not_processed (no result stored).
     `training_load_source` is what the TSS is based on: power, hr, pace or unknown (edited by hand or no data).
     """
     end = date.fromisoformat(target_date) if target_date else date.today()

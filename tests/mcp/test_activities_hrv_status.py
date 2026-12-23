@@ -9,7 +9,7 @@ from mcp_server.tools.activity_details import get_activity_details
 from mcp_server.tools.activity_hrv import get_activity_hrv
 
 DT = "2026-12-20"
-EXPECTED = {"i1": "processed", "i2": "no_rr_data", "i3": "not_processed", "i4": "unsupported_type"}
+EXPECTED = {"i1": "processed", "i2": "no_rr_data", "i3": "not_processed", "i4": "unsupported_type", "i5": "error"}
 
 
 @pytest.fixture(autouse=True)
@@ -22,11 +22,12 @@ async def activities(test_session):
             ("i2", "Run", 1),
             ("i3", "Ride", 1),
             ("i4", "Other", 1),
+            ("i5", "Run", 1),
             ("i9", "Run", 2),
         ]:
             session.add(Activity(id=aid, user_id=user_id, start_date_local=DT, type=sport, moving_time=3600))
         await session.flush()
-        for aid, status in [("i1", "processed"), ("i2", "no_rr_data"), ("i9", "processed")]:
+        for aid, status in [("i1", "processed"), ("i2", "no_rr_data"), ("i5", "error"), ("i9", "processed")]:
             session.add(ActivityHrv(activity_id=aid, activity_type="Run", processing_status=status))
         await session.commit()
     set_current_user_id(1)
