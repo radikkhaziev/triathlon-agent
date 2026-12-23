@@ -681,10 +681,8 @@ async def handle_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         # new response so stale buttons don't linger across turns.
         await _clear_prior_undo_button(context, update.effective_chat.id)
 
-        rows: list[list[InlineKeyboardButton]] = []
-        if pending_race is not None:
-            rows.append([InlineKeyboardButton("✅ Отправить в Intervals", callback_data="race_push")])
-            rows.append([InlineKeyboardButton("❌ Отмена", callback_data="race_cancel")])
+        draft_key = "pending_race" if pending_race is not None else None
+        rows = _preview_rows(draft_key)
         undo_row = _undo_row(undoables)
         if undo_row is not None:
             rows.append(undo_row)
@@ -698,7 +696,7 @@ async def handle_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             logger.warning("HTML render failed, falling back to plain text", exc_info=True)
             sent = await update.message.reply_text(result.text, reply_markup=reply_markup)
 
-        _stash_undo(context, sent, update.effective_user.id, undoables)
+        _stash_undo(context, sent, update.effective_user.id, undoables, draft_key)
 
         if should_show_nudge(user, result.nudge_boundary, result.request_count):
             # Nudge send is best-effort — never let it surface an outer error
@@ -766,10 +764,8 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
         undoables = _extract_turn_undoables(result.tool_calls)
         await _clear_prior_undo_button(context, update.effective_chat.id)
 
-        rows: list[list[InlineKeyboardButton]] = []
-        if pending_race is not None:
-            rows.append([InlineKeyboardButton("✅ Отправить в Intervals", callback_data="race_push")])
-            rows.append([InlineKeyboardButton("❌ Отмена", callback_data="race_cancel")])
+        draft_key = "pending_race" if pending_race is not None else None
+        rows = _preview_rows(draft_key)
         undo_row = _undo_row(undoables)
         if undo_row is not None:
             rows.append(undo_row)
@@ -783,7 +779,7 @@ async def handle_photo_message(update: Update, context: ContextTypes.DEFAULT_TYP
             logger.warning("HTML render failed, falling back to plain text", exc_info=True)
             sent = await update.message.reply_text(result.text, reply_markup=reply_markup)
 
-        _stash_undo(context, sent, update.effective_user.id, undoables)
+        _stash_undo(context, sent, update.effective_user.id, undoables, draft_key)
 
         if should_show_nudge(user, result.nudge_boundary, result.request_count):
             nudge_text = get_nudge_text()
@@ -899,8 +895,12 @@ _UNDOABLE_TOOL_NAMES: set[str] = set(_UNDOABLE_TOOLS.keys())
 #                          of the turn in call order, payload for the callback
 # - ``last_undo_msg_id`` : int — message id hosting the button, so the NEXT chat
 #                                message can clear the markup before sending.
+# - ``last_undo_draft_key`` : ``"pending_workout"`` / ``"pending_race"`` when the
+#                             same message shows a preview, else None. The expiry
+#                             job needs it to keep the preview buttons.
 _LAST_UNDOABLE_KEY = "last_undoable"
 _LAST_UNDO_MSG_ID_KEY = "last_undo_msg_id"
+_LAST_UNDO_DRAFT_KEY = "last_undo_draft_key"
 _UNDO_EXPIRE_SECONDS = 600  # 10 min fallback if user never sends another message
 _UNDO_CALLBACK_DATA = "fact_undo"
 
@@ -922,6 +922,12 @@ def _extract_turn_undoables(tool_calls: list[dict]) -> list[dict]:
     return undoables
 
 
+def _pop_undo_stash(user_data: dict) -> None:
+    """Remove all undo stash keys together, so none of them outlives the button."""
+    for key in (_LAST_UNDOABLE_KEY, _LAST_UNDO_MSG_ID_KEY, _LAST_UNDO_DRAFT_KEY):
+        user_data.pop(key, None)
+
+
 async def _clear_prior_undo_button(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     """Remove the inline undo button from the previous bot message (if any).
 
@@ -929,8 +935,8 @@ async def _clear_prior_undo_button(context: ContextTypes.DEFAULT_TYPE, chat_id: 
     survive on stale messages where the user might tap them days later and
     silently lose a fact the bot has since cited in other contexts.
     """
-    prev_msg_id = context.user_data.pop(_LAST_UNDO_MSG_ID_KEY, None)
-    context.user_data.pop(_LAST_UNDOABLE_KEY, None)
+    prev_msg_id = context.user_data.get(_LAST_UNDO_MSG_ID_KEY)
+    _pop_undo_stash(context.user_data)
     if not prev_msg_id:
         return
     try:
@@ -942,6 +948,12 @@ async def _clear_prior_undo_button(context: ContextTypes.DEFAULT_TYPE, chat_id: 
 
 async def _expire_undo_button(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Job-queue callback: strip the undo button after ``_UNDO_EXPIRE_SECONDS``.
+
+    If the stash no longer points at this message, its undo button is already
+    gone and the message is left alone. Otherwise the preview buttons stay while
+    their draft is alive. A sent or cancelled draft is popped from user_data, so
+    its buttons don't come back. The bot can't read a keyboard from Telegram,
+    hence the rows are rebuilt.
 
     Looks up the PTB user_data dict via ``context.application.user_data[tg_user_id]``
     rather than carrying a live reference in ``job.data`` — a live reference
@@ -957,17 +969,48 @@ async def _expire_undo_button(context: ContextTypes.DEFAULT_TYPE) -> None:
     if not (chat_id and message_id and tg_user_id):
         return
     user_data = context.application.user_data.get(tg_user_id)
-    if user_data is not None:
-        # Pop only if the stash still points at THIS message — if the user
-        # already sent another chat and got a new undo, user_data was rotated
-        # and we must not clobber the fresh state.
-        if user_data.get(_LAST_UNDO_MSG_ID_KEY) == message_id:
-            user_data.pop(_LAST_UNDO_MSG_ID_KEY, None)
-            user_data.pop(_LAST_UNDOABLE_KEY, None)
+    if user_data is None or user_data.get(_LAST_UNDO_MSG_ID_KEY) != message_id:
+        return
+    draft_key = user_data.get(_LAST_UNDO_DRAFT_KEY)
+    _pop_undo_stash(user_data)
+    rows = _preview_rows(draft_key) if draft_key and user_data.get(draft_key) else []
+    reply_markup = InlineKeyboardMarkup(rows) if rows else None
     try:
-        await context.bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=None)
+        await context.bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=reply_markup)
     except TelegramError:
         pass
+
+
+def _preview_rows(draft_key: str | None) -> list[list[InlineKeyboardButton]]:
+    """Send / cancel rows for the draft in ``user_data[draft_key]``, empty without a preview.
+
+    The labels are not wrapped in ``_()``. If they get translated, the expiry job
+    must set the user's language before it rebuilds the rows.
+    """
+    if draft_key is None:
+        return []
+    prefix = draft_key.removeprefix("pending_")
+    return [
+        [InlineKeyboardButton("✅ Отправить в Intervals", callback_data=f"{prefix}_push")],
+        [InlineKeyboardButton("❌ Отмена", callback_data=f"{prefix}_cancel")],
+    ]
+
+
+def _live_markup(message: Message, user_data: dict) -> InlineKeyboardMarkup | None:
+    """Keyboard of a tapped message without the rows that no longer work.
+
+    ``message.reply_markup`` is a snapshot from the moment of the tap. After two
+    quick taps it still has the row that the first tap removed, so ``user_data``
+    decides which rows stay: preview rows need their draft, the undo row needs a
+    stash that points at this message. Pop the consumed state before the call.
+    """
+    markup = message.reply_markup
+    for draft_key in ("pending_workout", "pending_race"):
+        if not user_data.get(draft_key):
+            markup = _strip_rows_with_prefix(markup, draft_key.removeprefix("pending_") + "_")
+    if user_data.get(_LAST_UNDO_MSG_ID_KEY) != message.message_id:
+        markup = _strip_rows_with_prefix(markup, _UNDO_CALLBACK_DATA)
+    return markup
 
 
 def _undo_row(undoables: list[dict]) -> list[InlineKeyboardButton] | None:
@@ -988,12 +1031,22 @@ def _undo_row(undoables: list[dict]) -> list[InlineKeyboardButton] | None:
     return [InlineKeyboardButton(label, callback_data=_UNDO_CALLBACK_DATA)]
 
 
-def _stash_undo(context: ContextTypes.DEFAULT_TYPE, sent: Message, tg_user_id: int, undoables: list[dict]) -> None:
-    """Remember the turn's mutations for ``fact_undo`` and schedule the button expiry."""
+def _stash_undo(
+    context: ContextTypes.DEFAULT_TYPE,
+    sent: Message,
+    tg_user_id: int,
+    undoables: list[dict],
+    draft_key: str | None,
+) -> None:
+    """Remember the turn's mutations for ``fact_undo`` and schedule the button expiry.
+
+    ``draft_key`` names the draft whose preview buttons are on the same message.
+    """
     if not undoables:
         return
     context.user_data[_LAST_UNDOABLE_KEY] = undoables
     context.user_data[_LAST_UNDO_MSG_ID_KEY] = sent.message_id
+    context.user_data[_LAST_UNDO_DRAFT_KEY] = draft_key
     if context.job_queue is not None:
         context.job_queue.run_once(
             _expire_undo_button,
@@ -1126,10 +1179,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
     # button hangs around forever if the user keeps advancing the dialog.
     await _clear_prior_undo_button(context, query.message.chat_id)
 
-    keyboard_rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton("✅ Отправить в Intervals", callback_data="workout_push")],
-        [InlineKeyboardButton("❌ Отмена", callback_data="workout_cancel")],
-    ]
+    keyboard_rows = _preview_rows("pending_workout")
     undo_row = _undo_row(undoables)
     if undo_row is not None:
         keyboard_rows.append(undo_row)
@@ -1141,7 +1191,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
         logger.warning("HTML render failed, falling back to plain text", exc_info=True)
         sent = await query.message.reply_text(response_text, reply_markup=keyboard)
 
-    _stash_undo(context, sent, update.effective_user.id, undoables)
+    _stash_undo(context, sent, update.effective_user.id, undoables, "pending_workout")
 
     return WORKOUT_DIALOG
 
@@ -1181,10 +1231,7 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     # TTL for undo must fire whether or not THIS turn produced a new undoable).
     await _clear_prior_undo_button(context, update.effective_chat.id)
 
-    keyboard_rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton("✅ Отправить в Intervals", callback_data="workout_push")],
-        [InlineKeyboardButton("❌ Отмена", callback_data="workout_cancel")],
-    ]
+    keyboard_rows = _preview_rows("pending_workout")
     undo_row = _undo_row(undoables)
     if undo_row is not None:
         keyboard_rows.append(undo_row)
@@ -1196,7 +1243,7 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         logger.warning("HTML render failed, falling back to plain text", exc_info=True)
         sent = await update.message.reply_text(response_text, reply_markup=keyboard)
 
-    _stash_undo(context, sent, update.effective_user.id, undoables)
+    _stash_undo(context, sent, update.effective_user.id, undoables, "pending_workout")
 
     return WORKOUT_DIALOG
 
@@ -1211,11 +1258,18 @@ async def workout_push(update: Update, context: ContextTypes.DEFAULT_TYPE, user:
     """
     query = update.callback_query
     await query.answer()
-    await query.edit_message_reply_markup(reply_markup=None)
 
     # Consume-on-read: pop immediately so a duplicate tap (or a follow-up
     # tap from an older message's inline button) cannot replay the draft.
     pending = context.user_data.pop("pending_workout", None)
+    try:
+        await query.edit_message_reply_markup(reply_markup=_live_markup(query.message, context.user_data))
+    except TelegramError:
+        # The draft is already popped, so a failed edit must not stop the push.
+        # Without a draft this is a duplicate tap ("message is not modified").
+        if not pending:
+            raise
+
     if not pending:
         await query.message.reply_text("Не нашёл черновик тренировки — сгенерируй её заново через /workout.")
         context.user_data.pop("workout_sport", None)
@@ -1267,12 +1321,12 @@ async def workout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, use
     """Cancel workout creation."""
     query = update.callback_query
     await query.answer()
-    await query.edit_message_reply_markup(reply_markup=None)
+    context.user_data.pop("pending_workout", None)
+    await query.edit_message_reply_markup(reply_markup=_live_markup(query.message, context.user_data))
     await query.message.reply_text(_("Отменено."))
 
     context.user_data.pop("workout_sport", None)
     context.user_data.pop("workout_messages", None)
-    context.user_data.pop("pending_workout", None)
     return ConversationHandler.END
 
 
@@ -1304,10 +1358,17 @@ async def race_push(update: Update, context: ContextTypes.DEFAULT_TYPE, user: Us
     """
     query = update.callback_query
     await query.answer()
-    await query.edit_message_reply_markup(reply_markup=None)
 
     # Consume-on-read: pop immediately so a duplicate tap cannot replay the draft.
     pending = context.user_data.pop("pending_race", None)
+    try:
+        await query.edit_message_reply_markup(reply_markup=_live_markup(query.message, context.user_data))
+    except TelegramError:
+        # The draft is already popped, so a failed edit must not stop the push.
+        # Without a draft this is a duplicate tap ("message is not modified").
+        if not pending:
+            raise
+
     if not pending:
         await query.message.reply_text("Не нашёл черновик гонки — опиши её снова в чате.")
         return
@@ -1346,8 +1407,8 @@ async def race_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, user: 
     """Discard the pending race draft."""
     query = update.callback_query
     await query.answer()
-    await query.edit_message_reply_markup(reply_markup=None)
     context.user_data.pop("pending_race", None)
+    await query.edit_message_reply_markup(reply_markup=_live_markup(query.message, context.user_data))
     await query.message.reply_text(_("Отменено."))
 
 
@@ -1366,13 +1427,14 @@ async def race_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, user: 
 async def fact_undo(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
     """Reverse all save_fact / deactivate_fact calls of the turn via direct MCP calls."""
     query = update.callback_query
-    undoables = context.user_data.pop(_LAST_UNDOABLE_KEY, None)
-    context.user_data.pop(_LAST_UNDO_MSG_ID_KEY, None)
+    undoables = context.user_data.get(_LAST_UNDOABLE_KEY)
+    _pop_undo_stash(context.user_data)
 
     # Ack first so Telegram doesn't show a spinner while MCP runs.
     await query.answer()
     try:
-        await query.edit_message_reply_markup(reply_markup=None)
+        # The message may also carry preview buttons, they stay while the draft is alive.
+        await query.edit_message_reply_markup(reply_markup=_live_markup(query.message, context.user_data))
     except TelegramError:
         pass
 
@@ -1480,12 +1542,7 @@ async def handle_adapt_callback(update: Update, context: ContextTypes.DEFAULT_TY
             pass
         return
 
-    keyboard = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("✅ Отправить в Intervals", callback_data="workout_push")],
-            [InlineKeyboardButton("❌ Отмена", callback_data="workout_cancel")],
-        ]
-    )
+    keyboard = InlineKeyboardMarkup(_preview_rows("pending_workout"))
 
     try:
         await query.message.reply_text(md_to_html(response), reply_markup=keyboard, parse_mode="HTML")
