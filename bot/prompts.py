@@ -413,21 +413,21 @@ def _pct_ranges_from_hr(boundaries: list[int], lthr: int) -> list[tuple[int, int
     tight zone spacing), bump the second by +1 so we never render zero-width
     zones like ``Z2 84-84%`` into the prompt.
 
-    The last boundary is the max HR, the top of the last zone, so it starts no new zone.
+    The last boundary is the max HR, so it is the top of the last zone and no target goes above it.
     """
     pct_bounds: list[int] = []
     prev: int | None = None
-    for b in boundaries[:-1]:
+    for b in boundaries:
         pct = round(b / lthr * 100)
         if prev is not None and pct <= prev:
             pct = prev + 1
         pct_bounds.append(pct)
         prev = pct
-    return _pct_ranges(pct_bounds)
+    return list(zip([0, *pct_bounds], pct_bounds))
 
 
 def _fallback_run_ranges() -> list[tuple[int, int]]:
-    return _pct_ranges([round(high * 100) for _, _, high in FRIEL_RUN_HR_ZONES[:-1]])
+    return [(round(low * 100), round(high * 100)) for _, low, high in FRIEL_RUN_HR_ZONES]
 
 
 def _format_range_list(ranges: list[tuple[int, int]]) -> str:

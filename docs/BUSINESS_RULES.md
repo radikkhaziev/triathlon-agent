@@ -86,7 +86,7 @@ The chat prompt renders these straight into the athlete block via
 Friel fallbacks (applied only when Intervals.icu hasn't been synced yet):
 
 ```
-Run  (HR %LTHR):    Z1 0-84%, Z2 84-89%, Z3 89-94%, Z4 94-99%, Z5 99-103%, Z6 103-106%, Z7 106-120%
+Run  (HR %LTHR):    Z1 0-84%, Z2 85-89%, Z3 90-94%, Z4 95-99%, Z5 100-103%, Z6 103-106%, Z7 106-120%
 Bike (HR %LTHR):    Z1 0-68%, Z2 68-83%, Z3 83-94%, Z4 94-105%, Z5 105-120%
 Ride (power %FTP):  Z1 0-55%, Z2 55-75%, Z3 75-90%, Z4 90-105%, Z5 105-120%
 ```

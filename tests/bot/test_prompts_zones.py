@@ -57,12 +57,12 @@ class TestPctRangesFromHr:
     def test_converts_bpm_to_percent_of_lthr(self):
         # forkbomb: LTHR 182, boundaries [153, 162, 171, 181, 186, 191, 200]
         ranges = _pct_ranges_from_hr([153, 162, 171, 181, 186, 191, 200], 182)
-        # 7 boundaries → 7 zones: the last one is the max HR, not the start of Z8 (#533)
-        assert ranges == [(0, 84), (84, 89), (89, 94), (94, 99), (99, 102), (102, 105), (105, 120)]
+        # 7 boundaries → 7 zones: the last one is the max HR, so it is the top of Z7 (#533)
+        assert ranges == [(0, 84), (84, 89), (89, 94), (94, 99), (99, 102), (102, 105), (105, 110)]
 
     def test_five_boundaries_give_five_zones(self):
         ranges = _pct_ranges_from_hr([120, 140, 160, 180, 195], 200)
-        assert ranges == [(0, 60), (60, 70), (70, 80), (80, 90), (90, 120)]
+        assert ranges == [(0, 60), (60, 70), (70, 80), (80, 90), (90, 98)]
 
     def test_monotonic_enforcement_prevents_zero_width_zones(self):
         # Two boundaries that would round to the same integer percent must be
@@ -98,9 +98,9 @@ class TestZonesBlock:
     def test_run_falls_back_without_synced_zones(self):
         out = _zones_block({}, self._thresholds(lthr_run=170))
         assert "Friel fallback" in out
-        ranges = "Z1 0-84%, Z2 84-89%, Z3 89-94%, Z4 94-99%, Z5 99-103%, Z6 103-106%, Z7 106-120%"
+        ranges = "Z1 0-84%, Z2 85-89%, Z3 90-94%, Z4 95-99%, Z5 100-103%, Z6 103-106%, Z7 106-120%"
         assert ranges in out  # the same table as in `get_zones` (#533)
-        assert '"start": 84, "end": 89' in out
+        assert '"start": 85, "end": 89' in out
 
     def test_ride_power_zones_treated_as_percentages(self):
         # Intervals stores power_zones already as %FTP (not absolute watts).
@@ -155,8 +155,8 @@ class TestZonesBlock:
         out = _zones_block({}, self._thresholds(lthr_bike=170))
         ride_line = next(line for line in out.splitlines() if "**Ride**" in line)
         assert "LTHR bike = 170" in ride_line
-        assert "Z2 68-83%" in ride_line  # bike-specific fallback, not run's 84-89%
-        assert "Z2 84-89%" not in ride_line
+        assert "Z2 68-83%" in ride_line  # bike-specific fallback, not run's 85-89%
+        assert "Z2 85-89%" not in ride_line
         assert 'Example Z2: `"hr":' in ride_line  # prompt contract requires example step
 
     def test_swim_css_formatted(self):

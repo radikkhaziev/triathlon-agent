@@ -6,7 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from data.metrics import dominant_zone
-from tasks.utils import compute_max_zone_sync
+
+# Not from `tasks.utils`: it and `tasks.actors` import each other, and `tasks.actors` must load first.
+from tasks.actors.training_log import compute_max_zone_sync
 
 HR = [60, 1800, 600, 120, 30]
 

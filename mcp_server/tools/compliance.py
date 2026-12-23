@@ -163,9 +163,10 @@ def _compute_compliance(
 
     # Zone distribution (informational)
     if hr_zone_times and len(hr_zone_times) >= 5:
-        total = sum(hr_zone_times)
+        secs = [s or 0 for s in hr_zone_times]
+        total = sum(secs)
         if total > 0:
-            result["hr_zone_distribution"] = {f"Z{i+1}": round(z / total * 100) for i, z in enumerate(hr_zone_times)}
+            result["hr_zone_distribution"] = {f"Z{i+1}": round(z / total * 100) for i, z in enumerate(secs)}
 
     # Overall from worst score
     if not scores:
