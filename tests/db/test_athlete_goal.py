@@ -1,6 +1,6 @@
-"""DB-level tests for ``AthleteGoal.upsert_from_intervals``.
+"""DB-level tests for ``AthleteGoal``.
 
-The load-bearing invariant in this file: **on the update branch, an existing
+The load-bearing invariant of ``upsert_from_intervals``: **on the update branch, an existing
 row's `sport_type` MUST NOT be overwritten by the supplied value**. The user
 may have fixed the sport via Settings (#323 Strand B); a re-sync from
 Intervals must not stomp the user-edit. See ``athlete.py`` docstring of
@@ -9,11 +9,12 @@ Intervals must not stomp the user-edit. See ``athlete.py`` docstring of
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from data.db import AthleteGoal, AthleteGoalDTO, focus_goal
+from data.db import AthleteGoal, AthleteGoalDTO, User, focus_goal
+from data.db.common import get_session
 
 
 class TestUpsertFromIntervalsSportType:
@@ -224,10 +225,7 @@ class TestGetGoalsForSettings:
 
     @pytest.mark.asyncio
     async def test_per_user_scoping(self, _test_db):
-        from data.db import User
-        from data.db.common import _AsyncSessionLocal
-
-        async with _AsyncSessionLocal() as session:
+        async with get_session() as session:
             session.add(User(id=2, chat_id="test_user_2", role="athlete"))
             await session.commit()
 
@@ -243,3 +241,120 @@ class TestGetGoalsForSettings:
         out2 = await AthleteGoal.get_goals_for_settings(user_id=2, today=date(2026, 5, 9))
         assert len(out1) == 1
         assert out2 == []
+
+
+class TestDeactivateMissing:
+    """`AthleteGoal.deactivate_missing` turns off the goals that Intervals.icu
+    no longer returns (#544)."""
+
+    OLDEST = date(2026, 5, 9)
+    NEWEST = date(2028, 5, 8)
+    STARTED_AT = datetime(2026, 5, 9, 12, 0, tzinfo=timezone.utc)
+
+    async def _add(self, **kwargs) -> int:
+        """Insert a goal of user 1 inside the period, synced before the start."""
+        values = {
+            "user_id": 1,
+            "category": "RACE_A",
+            "event_name": "Race",
+            "event_date": date(2026, 9, 1),
+            "sport_type": "run",
+            "intervals_event_id": 10,
+            "is_active": True,
+            "synced_at": self.STARTED_AT - timedelta(days=1),
+        }
+        goal = AthleteGoal(**(values | kwargs))
+        async with get_session() as session:
+            session.add(goal)
+            await session.commit()
+        return goal.id
+
+    async def _deactivate(self, event_ids: set[int]) -> list[int]:
+        return await AthleteGoal.deactivate_missing(
+            1, event_ids, oldest=self.OLDEST, newest=self.NEWEST, synced_at=self.STARTED_AT
+        )
+
+    async def _active_ids(self, user_id: int = 1) -> set[int]:
+        return {g.id for g in await AthleteGoal.get_all(user_id) if g.is_active}
+
+    async def test_only_missing_goal_is_deactivated(self, _test_db):
+        kept = await self._add(intervals_event_id=10)
+        missing = await self._add(intervals_event_id=11)
+
+        assert await self._deactivate({10}) == [missing]
+        assert await self._active_ids() == {kept}
+
+    async def test_empty_answer_deactivates_the_whole_period(self, _test_db):
+        """Both borders of the period belong to it; a row without `synced_at` counts."""
+        ids = {
+            await self._add(intervals_event_id=10, event_date=self.OLDEST),
+            await self._add(intervals_event_id=11, event_date=self.NEWEST),
+            await self._add(intervals_event_id=12, synced_at=None),
+        }
+
+        assert set(await self._deactivate(set())) == ids
+        assert await self._active_ids() == set()
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            pytest.param({"event_date": OLDEST - timedelta(days=1)}, id="past"),
+            pytest.param({"event_date": NEWEST + timedelta(days=1)}, id="after-newest"),
+            pytest.param({"intervals_event_id": None}, id="no-event-id"),
+            pytest.param({"synced_at": STARTED_AT + timedelta(seconds=1)}, id="written-during-sync"),
+        ],
+    )
+    async def test_goal_is_kept(self, _test_db, kwargs):
+        goal_id = await self._add(**kwargs)
+
+        assert await self._deactivate(set()) == []
+        assert await self._active_ids() == {goal_id}
+
+    async def test_other_user_is_kept(self, _test_db):
+        async with get_session() as session:
+            session.add(User(id=2, chat_id="test_user_2", role="athlete"))
+            await session.commit()
+        goal_id = await self._add(user_id=2)
+
+        assert await self._deactivate(set()) == []
+        assert await self._active_ids(user_id=2) == {goal_id}
+
+    async def test_returned_race_keeps_ctl_targets(self, _test_db):
+        targets = {"swim": 15, "ride": 35, "run": 25}
+        goal_id = await self._add(ctl_target=75, per_sport_targets=targets)
+
+        await self._deactivate(set())
+        [goal] = await AthleteGoal.get_all(1)
+        assert (goal.is_active, goal.ctl_target, goal.per_sport_targets) == (False, 75, targets)
+
+        await AthleteGoal.upsert_from_intervals(
+            user_id=1,
+            category="RACE_A",
+            event_name="Race",
+            event_date=date(2026, 9, 1),
+            intervals_event_id=10,
+            sport_type="run",
+        )
+        [goal] = await AthleteGoal.get_all(1)
+        assert goal.id == goal_id
+        assert (goal.is_active, goal.ctl_target, goal.per_sport_targets) == (True, 75, targets)
+
+    async def test_older_sync_does_not_reactivate(self, _test_db):
+        """Both ways to deactivate a goal protect it from a sync that started earlier."""
+        by_sync = await self._add(intervals_event_id=10)
+        by_user = await self._add(intervals_event_id=11)
+        await self._deactivate({11})
+        await AthleteGoal.deactivate_by_id(by_user, 1)
+
+        for event_id in (10, 11):
+            goal = await AthleteGoal.upsert_from_intervals(
+                user_id=1,
+                category="RACE_B",
+                event_name="Old answer",
+                event_date=date(2026, 9, 1),
+                intervals_event_id=event_id,
+                sport_type="run",
+                synced_at=self.STARTED_AT - timedelta(seconds=1),
+            )
+            assert goal.id in (by_sync, by_user)
+            assert (goal.is_active, goal.category, goal.event_name) == (False, "RACE_A", "Race")
