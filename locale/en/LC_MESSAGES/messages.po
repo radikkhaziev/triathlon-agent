@@ -347,6 +347,9 @@ msgstr "Undone {done} of {total}. Ask me in the chat to fix the rest."
 msgid "Нечего отменять — кнопка истекла."
 msgstr "Nothing to undo — the button has expired."
 
+msgid "Это превью устарело. Используй кнопки под последним."
+msgstr "This preview is out of date. Use the buttons under the latest one."
+
 msgid "Не получилось отменить — попробуй написать в чате."
 msgstr "Couldn't undo — try asking in the chat."
 
