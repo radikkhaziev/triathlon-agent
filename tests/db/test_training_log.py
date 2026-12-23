@@ -249,8 +249,8 @@ class TestUniqueActivityMigration:
                 ("plan", "none", None, 50.0, False),
                 ("plan", "humango", None, None, True),
                 ("plan", "humango", None, None, False),
-                ("post", "none", None, None, False),
-                ("post", "none", None, 50.0, True),
+                ("post", "none", None, None, True),  # gets the POST score of the next row
+                ("post", "none", None, 50.0, False),
                 ("race", "humango", None, None, True),
                 ("race", "none", race.id, None, False),
                 ("single", "none", None, None, True),
@@ -264,6 +264,7 @@ class TestUniqueActivityMigration:
                     actual_activity_id=activity_id,
                     source=source,
                     race_id=race_id,
+                    pre_recovery_score=40.0,
                     post_recovery_score=score,
                 )
                 for activity_id, source, race_id, score, _ in rows
@@ -271,10 +272,20 @@ class TestUniqueActivityMigration:
             session.add_all(logs)
             session.flush()
 
+            other_day = TrainingLog(
+                user_id=1, date="2026-04-02", actual_activity_id="race", source="none", post_recovery_score=60.0
+            )
+            session.add(other_day)
+            session.flush()
+
             session.execute(text(migration._COPY_RACE_LINKS))
+            session.execute(text(migration._COPY_POST_DATA))
             session.execute(text(migration._DELETE_EXTRA_ROWS))
 
-            links = dict(session.execute(select(TrainingLog.id, TrainingLog.race_id)).all())
-            assert set(links) == {log.id for log, row in zip(logs, rows, strict=True) if row[-1]}
-            assert links[logs[5].id] == race.id
+            session.expire_all()
+            left = {log.id: log for log in session.scalars(select(TrainingLog))}
+            assert set(left) == {log.id for log, row in zip(logs, rows, strict=True) if row[-1]}
+            assert (logs[5].race_id, logs[5].is_race) == (race.id, True)
+            assert (logs[1].post_recovery_score, logs[1].recovery_delta) == (50.0, 10.0)
+            assert logs[5].post_recovery_score is None  # the POST data of another day
             session.rollback()

@@ -19,6 +19,7 @@ from sqlalchemy import (
     func,
     select,
     text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,7 +79,8 @@ class ScheduledWorkout(Base):
 
         When oldest/newest are provided, any DB rows in that date range whose IDs
         are not in the incoming workouts list are deleted (workout removed or moved
-        in Intervals.icu).
+        in Intervals.icu). Their AI workouts are cancelled: without the event they
+        would look like workouts that are not synced yet.
 
         Returns count of upserted rows.
         """
@@ -139,10 +141,19 @@ class ScheduledWorkout(Base):
             )
             if incoming_ids:
                 stale_q = stale_q.where(cls.id.notin_(incoming_ids))
-            result = session.execute(stale_q)
+            stale_ids = list(session.scalars(stale_q.returning(cls.id)))
 
-            if result.rowcount:
-                logger.info("Deleted %d stale scheduled workouts (%s → %s)", result.rowcount, oldest_str, newest_str)
+            if stale_ids:
+                session.execute(
+                    update(AiWorkout)
+                    .where(
+                        AiWorkout.user_id == user_id,
+                        AiWorkout.intervals_id.in_(stale_ids),
+                        AiWorkout.status == "active",
+                    )
+                    .values(status="cancelled")
+                )
+                logger.info("Deleted %d stale scheduled workouts (%s → %s)", len(stale_ids), oldest_str, newest_str)
 
         session.commit()
         return count

@@ -99,7 +99,8 @@ def _build_slots(workouts: list[ScheduledWorkout], ai_workouts: list[AiWorkout])
 
     An AI workout pushed to Intervals.icu is in both lists, so it shares the slot of its event.
     An adaptation shares the slot of the original workout, together with its own event.
-    An event that is not in our calendar can be a late sync, so its AI workout has a slot.
+    An event that is not in our calendar can be a late sync, so its AI workout has a slot. The slot
+    keeps the event ID: the paired activity can come before the event.
     """
     workouts = sorted(workouts, key=lambda w: w.id)
     ai_workouts = sorted(ai_workouts, key=lambda a: a.id)
@@ -132,8 +133,9 @@ def _build_slots(workouts: list[ScheduledWorkout], ai_workouts: list[AiWorkout])
         for a in (ai, adapted):
             if a:
                 slot.names.add(a.name)
-            if a and a.intervals_id in event_names:
+            if a and a.intervals_id:
                 slot.event_ids.add(a.intervals_id)
+            if a and a.intervals_id in event_names:
                 slot.names.add(event_names[a.intervals_id])
         slots.append(slot)
     for a in ai_workouts:
@@ -142,7 +144,7 @@ def _build_slots(workouts: list[ScheduledWorkout], ai_workouts: list[AiWorkout])
         slots.append(
             _PlanSlot(
                 sport=a.sport,
-                event_ids=set(),
+                event_ids={a.intervals_id} if a.intervals_id else set(),
                 names={a.name},
                 plan_kwargs=dict(
                     source="ai",

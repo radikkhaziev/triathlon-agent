@@ -309,6 +309,13 @@ class TestPlanMatching:
         _run()
         assert _plans() == {"a1": ("none", None)}
 
+    def test_ai_workout_of_a_removed_event_is_not_a_plan(self):
+        """The athlete deleted the event or moved it out of the synced dates."""
+        _add(_wellness(), _event(1, name="AI: Tempo"), _ai_workout("Tempo", intervals_id=1), _activity("a1"))
+        ScheduledWorkout.save_bulk(1, [], oldest=_DT, newest=_DT)
+        _run()
+        assert _plans() == {"a1": ("none", None)}
+
     @pytest.mark.parametrize("runs", [1, 2])
     def test_ai_workout_shares_the_plan_of_its_event(self, runs):
         _add(_wellness(), _event(1, name="Event name"), _ai_workout("AI name", intervals_id=1), _activity("a1"))
@@ -330,6 +337,19 @@ class TestPlanMatching:
         _run()
         assert _plans() == {"a1": ("ai", "AI name"), "a2": ("none", None)}
         assert _logs()["a1"].compliance == "followed_ai"
+
+    def test_pairing_with_an_event_that_is_not_synced_yet(self):
+        _add(_wellness(), _event(1, name="Easy"), _ai_workout("Tempo", intervals_id=5))
+        _add(_activity("a1", paired_event_id=5))
+        _run()
+        assert _plans() == {"a1": ("ai", "Tempo")}
+
+    def test_pairing_with_an_adaptation_that_is_not_synced_yet(self):
+        _add(_wellness(), _event(1, name="AI: Strides"), _event(10, name="Long"))
+        _add(_ai_workout("Strides", intervals_id=1), _ai_workout("Short", intervals_id=20, rationale="adapted"))
+        _add(_activity("a1", paired_event_id=20))
+        _run()
+        assert _plans() == {"a1": ("adapted", "Long")}
 
     @pytest.mark.parametrize("runs", [1, 2])
     @pytest.mark.parametrize("paired_event_id", [None, 10, 20])
