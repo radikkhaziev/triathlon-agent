@@ -7,7 +7,8 @@ isolation). The invariants under test:
 - ``TOPIC_CAPS['injury'] = 5`` (and ``'health' = 5``); everything else = 3.
 - Global hard cap of 200 evicts with ``deactivated_reason='hard_cap'`` after
   per-topic eviction has run — the two reasons must not shadow each other.
-- ``FOR UPDATE`` lock serializes concurrent saves on the same ``(user, topic)``.
+- A per-user advisory lock serializes concurrent saves of one user, on the same
+  topic and on different topics, and does not block other users.
 - ``reactivate`` refuses to flip a fact owned by another user (tenant guard).
 - The 300-char validator fires at the ORM layer.
 """
@@ -16,10 +17,11 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import func, select
 
 from data.db import User, UserFact
 from data.db.common import get_session
-from data.db.user_fact import DEFAULT_TOPIC_CAP, TOPIC_CAPS
+from data.db.user_fact import _FACTS_LOCK_NAMESPACE, DEFAULT_TOPIC_CAP, TOPIC_CAPS
 
 
 async def _ensure_user(user_id: int) -> None:
@@ -134,14 +136,15 @@ class TestHardCap:
 
 
 class TestRaceProtection:
-    """``SELECT ... FOR UPDATE`` must serialize concurrent saves on the same
-    (user, topic). Without it both callers could see ``active_count == cap``
-    and each evict their own victim → 2 evictions instead of 1.
+    """The per-user advisory lock must serialize concurrent saves of one user.
+    Without it the second save works from a wrong view of the active facts: on
+    one topic it misses the fact the first one inserted, on different topics it
+    picks the same hard-cap victim. Both leave the user above a cap.
 
     Spec §3 documents the **two-writer** scenario as the contract (bot +
-    extractor, or two bot instances). Asserting that case is enough to prove
-    the lock is in place; at higher fan-out the asyncio+greenlet scheduling
-    introduces variance we deliberately don't encode as an invariant.
+    extractor, or two bot instances). The ``gather`` tests check the result of
+    that scenario but depend on scheduling, so they can pass without the lock.
+    ``test_save_waits_for_the_lock_of_its_user`` is the one that proves it.
     """
 
     async def test_two_concurrent_saves_honor_cap(self, _test_db):
@@ -155,8 +158,8 @@ class TestRaceProtection:
             UserFact.save_with_cap(user_id=1, topic="preference", fact="parallel B"),
         )
 
-        # Cap invariant: active must equal cap. Failure here = FOR UPDATE
-        # did not serialize the two writers.
+        # Cap invariant: active must equal cap. Failure here = the two writers
+        # were not serialized.
         active = await UserFact.list_active(user_id=1)
         prefs_active = [f for f in active if f.topic == "preference"]
         assert (
@@ -169,6 +172,54 @@ class TestRaceProtection:
         all_rows = await UserFact.list_all(user_id=1, include_inactive=True)
         evicted_rows = [f for f in all_rows if f.deactivated_reason == "topic_cap"]
         assert len(evicted_rows) == 2
+
+    async def test_save_waits_for_the_lock_of_its_user(self, _test_db):
+        """While another writer holds the lock of user 1, a save of user 1 waits
+        and a save of user 2 does not. After the wait, the save counts the fact
+        which that writer committed: the lock comes before the other queries."""
+        await _ensure_user(2)
+        for i in range(DEFAULT_TOPIC_CAP):
+            await UserFact.save_with_cap(user_id=1, topic="job", fact=f"seed #{i}")
+
+        async with get_session() as holder:
+            await holder.execute(select(func.pg_advisory_xact_lock(_FACTS_LOCK_NAMESPACE, 1)))
+            blocked = asyncio.create_task(UserFact.save_with_cap(user_id=1, topic="job", fact="waits"))
+            try:
+                other = UserFact.save_with_cap(user_id=2, topic="job", fact="does not wait")
+                assert (await asyncio.wait_for(other, timeout=5))["fact_id"]
+
+                done, _ = await asyncio.wait({blocked}, timeout=0.5)
+                assert not done, "save_with_cap did not wait for the lock of its user"
+                holder.add(UserFact(user_id=1, topic="job", fact="other writer", source="tool"))
+            finally:
+                await holder.commit()
+                result = await asyncio.wait_for(blocked, timeout=5)
+
+        assert len(result["evicted_ids"]) == 2
+        active = await UserFact.list_active(user_id=1)
+        assert {f.fact for f in active} == {"seed #2", "other writer", "waits"}
+
+    async def test_two_concurrent_saves_on_different_topics_honor_hard_cap(self, _test_db, monkeypatch):
+        """Two parallel saves on different topics at the hard cap → each evicts
+        its own victim and the active count stays at the cap (#241)."""
+        monkeypatch.setattr("data.db.user_fact.HARD_CAP_ACTIVE", 10)
+        for topic, n in (("preference", 2), ("equipment", 2), ("travel", 3), ("health", 3)):
+            for i in range(n):
+                await UserFact.save_with_cap(user_id=1, topic=topic, fact=f"{topic} #{i}")
+
+        first, second = await asyncio.gather(
+            UserFact.save_with_cap(user_id=1, topic="job", fact="parallel A"),
+            UserFact.save_with_cap(user_id=1, topic="family", fact="parallel B"),
+        )
+
+        assert await UserFact.count_active(user_id=1) == 10
+        assert len(first["evicted_ids"]) == len(second["evicted_ids"]) == 1
+        assert first["evicted_ids"] != second["evicted_ids"]
+
+        all_rows = await UserFact.list_all(user_id=1, include_inactive=True)
+        evicted = {f.id: f.fact for f in all_rows if f.deactivated_reason == "hard_cap"}
+        assert set(evicted) == {*first["evicted_ids"], *second["evicted_ids"]}
+        assert set(evicted.values()) == {"preference #0", "preference #1"}
 
 
 class TestReactivateTenantGuard:

@@ -40,6 +40,10 @@ HARD_CAP_ACTIVE = 200
 
 FACT_MAX_LEN = 300
 
+# First key of the per-user advisory lock in ``save_with_cap``. Advisory keys
+# are shared by the whole database: another per-user lock must use its own value.
+_FACTS_LOCK_NAMESPACE = 241
+
 
 class SaveFactResult(TypedDict):
     """Return shape of ``UserFact.save_with_cap``. Consumed directly by the
@@ -94,10 +98,11 @@ class UserFact(Base):
         transaction. Returns the new id plus any evicted ids and a soft-cap
         warning (see ``SaveFactResult``).
 
-        Race protection: we ``SELECT ... FOR UPDATE`` the topic's active rows
-        before inserting, so two concurrent saves on the same ``(user_id, topic)``
-        serialize at the PG level — without this, each caller could see the
-        same count-at-cap and both evict, dropping two facts instead of one.
+        Race protection: a per-user advisory lock, held until commit, puts all
+        saves of one user in a queue. Without it, two saves on different topics
+        pick the same hard-cap victim and leave the user above the cap (#241).
+        ``SELECT ... FOR UPDATE`` on the topic's active rows stays: it guards
+        them against ``deactivate``, which does not take the advisory lock.
 
         Normalization: ``topic`` and ``fact`` are trimmed; an all-whitespace
         fact / topic raises ``ValueError`` (the MCP tool maps that into a
@@ -114,8 +119,12 @@ class UserFact(Base):
 
         cap = TOPIC_CAPS.get(topic, DEFAULT_TOPIC_CAP)
 
-        # Lock the topic's active slice before the count so the post-insert
-        # eviction sees a consistent view across concurrent writers.
+        # Must be the first query: under READ COMMITTED every later query then
+        # sees what the previous writer committed.
+        session.execute(select(func.pg_advisory_xact_lock(_FACTS_LOCK_NAMESPACE, user_id)))
+
+        # Lock the topic's active slice before the count so that a concurrent
+        # ``deactivate`` cannot change these rows before the eviction below.
         # ``expires_at > now()`` matches ``list_active`` — a row that's
         # lapsed but not yet marked by the daily cron (``expire_lapsed``)
         # shouldn't count toward the cap or it'd kick out a healthy fact

@@ -99,9 +99,16 @@ Partial index `ix_user_facts_active(user_id, topic, created_at DESC) WHERE deact
 
 ### Race на append-with-cap
 
-Два параллельных `save_fact` на один `(user_id, topic)` (один юзер, несколько MCP-клиентов — бот + webapp Phase 3 + extractor) могут оба увидеть активных=N, оба вставить, оба деактивировать «самого старого» — выбьют 2 факта вместо 1.
+Два параллельных `save_fact` на один `(user_id, topic)` (один юзер, несколько MCP-клиентов — бот + webapp Phase 3 + extractor) могут оба увидеть активных=N, оба вставить, оба деактивировать «самого старого» — выбьют 1 факт вместо 2, и в topic останется на один больше лимита.
 
-Фикс: весь append-with-cap делается в одной транзакции с `SELECT id FROM user_facts WHERE user_id = ? AND topic = ? AND deactivated_at IS NULL FOR UPDATE` перед INSERT. Блокирует параллельных writer'ов в пределах одной ORM-транзакции. PG advisory lock тоже сработал бы, но `FOR UPDATE` идёт через существующий SQLAlchemy workflow без отдельного lock-release protocol.
+То же с global hard cap, но на **разных** topic: оба видят 201 активный, оба выбирают одну и ту же самую старую строку — остаётся 201 вместо 200, а `evicted_ids` у обоих одинаковый (#241).
+
+Фикс: весь append-with-cap делается в одной транзакции с двумя блокировками:
+
+1. `pg_advisory_xact_lock(<namespace>, user_id)` первым запросом — все `save_fact` одного пользователя идут по очереди. Снимается сама на commit/rollback. Ключи advisory-блокировок общие на всю базу, поэтому первый ключ — namespace (`_FACTS_LOCK_NAMESPACE`); другой блокировке по пользователю нужен свой.
+2. `SELECT … FOR UPDATE` активных строк `(user_id, topic)` перед INSERT — защищает их от параллельного `deactivate_fact`, который advisory-блокировку не берёт.
+
+До #241 был только `FOR UPDATE` по topic, и его не хватало в обоих случаях (воспроизведено). В одном topic дождавшийся `SELECT` не видит строку, которую вставил первый writer: 4 активных при лимите 3. На разных topic блокируются разные строки, writer'ы друг друга не ждут: на один факт больше hard cap. `FOR UPDATE` на все строки пользователя исправил бы только второй случай.
 
 ---
 
@@ -109,12 +116,12 @@ Partial index `ix_user_facts_active(user_id, topic, created_at DESC) WHERE deact
 
 ### Phase 1 — MCP tool `save_fact` (✅ shipped)
 
-Claude сам решает, что сохранить, вызывая tool во время диалога. Сигнатура: `save_fact(topic: str, fact: str, expires_at: str | None = None) -> dict`. Полный docstring живёт в `mcp_server/tools/user_facts.py` — задаёт критерии «save vs save_mood_checkin», topic canon, формат `fact` (first-person, ≤300 chars), guidance вызывать `list_facts` перед save при подозрении на duplicate. Returns `{"fact_id": int, "evicted_id": int | None, "warning": str | None}`.
+Claude сам решает, что сохранить, вызывая tool во время диалога. Сигнатура: `save_fact(topic: str, fact: str, expires_at: str | None = None) -> dict`. Полный docstring живёт в `mcp_server/tools/user_facts.py` — задаёт критерии «save vs save_mood_checkin», topic canon, формат `fact` (first-person, ≤300 chars), guidance вызывать `list_facts` перед save при подозрении на duplicate. Returns `{"fact_id": int, "evicted_ids": list[int], "warning": str | None}`.
 
-**Семантика** — append-with-cap (см. §3), всё в одной транзакции с `SELECT … FOR UPDATE`:
+**Семантика** — append-with-cap (см. §3), всё в одной транзакции под блокировкой по пользователю:
 
 1. Валидация: `len(fact) <= 300`, `topic` не пустой. Иначе — tool error (Claude увидит, перепишет).
-2. Lock активных фактов `(user_id, topic)` через `SELECT … FOR UPDATE`.
+2. `pg_advisory_xact_lock` по пользователю, затем lock активных фактов `(user_id, topic)` через `SELECT … FOR UPDATE`.
 3. Insert новый факт → `source='tool'`, `fact_language=user.language`.
 4. Если после вставки у `(user_id, topic)` активных `>TOPIC_CAPS[topic]` — деактивировать самые старые по `created_at` с `reason='topic_cap'`. Вернуть их ids как `evicted_ids` (plural — теоретически >1 при extractor batch write'е).
 5. Global hard cap: если total active всё ещё `>200` — деактивировать глобально самые старые до 200, `reason='hard_cap'`.
@@ -328,7 +335,7 @@ cached_system = [
 
 ### Phase 1 — MVP (tool-based + undo) — ✅ shipped (commit `cf624ba`)
 
-См. code anchors в шапке. 28 acceptance items закрыты unit-тестами (`tests/data/test_user_facts.py`, `tests/bot/test_undo_button.py`, `tests/bot/test_personal_patterns_block.py`). Coverage:
+См. code anchors в шапке. 28 acceptance items закрыты unit-тестами (`tests/db/test_user_fact.py`, `tests/bot/test_undo_button.py`, `tests/bot/test_personal_patterns_block.py`). Coverage:
 - Append-with-cap (per-topic `injury=5` / `health=5` / `default=3`, hard-cap 200)
 - Concurrent two-writer race (`asyncio.gather`) → cap honored, eviction reasons correct
 - Cross-tenant guard на `reactivate_fact`
