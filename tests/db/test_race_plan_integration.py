@@ -295,12 +295,13 @@ class TestForceRegenAndRateLimit:
             out = await build_race_plan(user_id=1, goal_id=goal_id, force_regen=True)
 
         assert "error" not in out
-        # Request shape (Sonnet 5.5): `disabled` thinking and forced tool_choice
-        # both 400 there — `between_tools` + default auto tool_choice instead.
+        # Request shape: thinking can't be turned off and forced tool_choice is a
+        # 400, so low effort + room for thinking + default auto tool_choice.
         kwargs = fake_anthropic.return_value.messages.create.call_args.kwargs
-        assert kwargs["model"] == "claude-sonnet-5-5"
-        assert kwargs["max_tokens"] == 4096
-        assert kwargs["thinking"] == {"type": "between_tools"}
+        assert kwargs["model"] == "claude-sonnet-5-6"
+        assert kwargs["max_tokens"] == 8192
+        assert "thinking" not in kwargs
+        assert kwargs["output_config"] == {"effort": "low"}
         assert "tool_choice" not in kwargs
         assert kwargs["tools"][0]["strict"] is True
         # Same id → in-place UPDATE, not DELETE+INSERT.

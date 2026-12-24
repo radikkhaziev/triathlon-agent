@@ -553,7 +553,8 @@ def _mojibake(text: str) -> str:
 
 def _anthropic_response(blocks: list[Any], stop_reason: str = "tool_use"):
     """Build a fake Anthropic Messages response with .content / .stop_reason."""
-    return SimpleNamespace(content=blocks, stop_reason=stop_reason)
+    usage = SimpleNamespace(input_tokens=100, output_tokens=50)
+    return SimpleNamespace(content=blocks, stop_reason=stop_reason, usage=usage)
 
 
 def _tool_use_block(plan_input: dict, *, name: str = "submit_race_plan"):
@@ -719,16 +720,20 @@ class TestGenerateRacePlanDryRun:
             (None, "refusal", 1),
             # Cut off mid-call: the partial tool input must not be read, and the same request isn't re-sent.
             ({"warmup": "10 min easy", "legs": [{"leg": "swim", "pacing": {}}]}, "max_tokens", 1),
+            # Valid-looking input on purpose: the stop reason alone must reject it.
+            (_valid_plan_input(), "refusal", 1),
+            (_valid_plan_input(), "schema_enforcement_failed", 2),
         ],
     )
     async def test_no_usable_plan_returns_error(self, plan_input, stop_reason, expected_calls):
-        """No submit_race_plan call (prose / refusal) or a truncated one → clean error;
-        only the prose reply is worth a retry."""
+        """No submit_race_plan call (prose / refusal) or an incomplete one → clean error;
+        only prose and a schema failure are worth a retry."""
         from mcp_server.tools.races import generate_race_plan
 
         goal = _race_goal(days_to_race=30)
         anthropic_patch = _patch_anthropic(plan_input=plan_input, stop_reason=stop_reason)
         save_mock = AsyncMock()
+        usage_mock = AsyncMock()
 
         get_session_patch, _ = _patch_session_for_plan()
         with (
@@ -740,6 +745,7 @@ class TestGenerateRacePlanDryRun:
             patch(f"{_SERVICE}.get_session", get_session_patch),
             patch(f"{_SERVICE}.RacePlan.save", save_mock),
             patch(f"{_SERVICE}.RacePlan.get_today_for_goal", AsyncMock(return_value=None)),
+            patch(f"{_SERVICE}.ApiUsageDaily.increment", usage_mock),
             patch(f"{_SERVICE}.settings") as fake_settings,
             patch("anthropic.AsyncAnthropic", anthropic_patch),
         ):
@@ -750,13 +756,16 @@ class TestGenerateRacePlanDryRun:
         assert "structured plan" in out["error"]
         save_mock.assert_not_called()
         assert anthropic_patch.return_value.messages.create.await_count == expected_calls
+        # Rejected replies cost tokens too: every attempt is counted.
+        assert usage_mock.await_count == expected_calls
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "first_plan_input, first_stop_reason",
         [
-            (None, "end_turn"),  # prose instead of the tool call (tool_choice can't be forced on Sonnet 5.5)
+            (None, "end_turn"),  # prose instead of the tool call (tool_choice can't be forced on Sonnet 5.6)
             ({**_valid_plan_input(), "warmup": _mojibake("Утром 10 минут лёгкого бега и ускорения")}, "tool_use"),
+            ({"warmup": "10 min easy", "legs": []}, "schema_enforcement_failed"),
         ],
     )
     async def test_unusable_first_reply_retried_once_then_succeeds(self, first_plan_input, first_stop_reason):
@@ -769,6 +778,7 @@ class TestGenerateRacePlanDryRun:
             create_mock.return_value,
             _anthropic_response([_tool_use_block(_valid_plan_input())]),
         ]
+        usage_mock = AsyncMock()
 
         get_session_patch, _ = _patch_session_for_plan()
         with (
@@ -780,6 +790,7 @@ class TestGenerateRacePlanDryRun:
             patch(f"{_SERVICE}.get_session", get_session_patch),
             patch(f"{_SERVICE}.RacePlan.save", AsyncMock()),
             patch(f"{_SERVICE}.RacePlan.get_today_for_goal", AsyncMock(return_value=None)),
+            patch(f"{_SERVICE}.ApiUsageDaily.increment", usage_mock),
             patch(f"{_SERVICE}.settings") as fake_settings,
             patch("anthropic.AsyncAnthropic", anthropic_patch),
         ):
@@ -789,6 +800,7 @@ class TestGenerateRacePlanDryRun:
         assert "error" not in out
         assert out["payload"]["plan"]["headline"].startswith("Steady")
         assert create_mock.await_count == 2
+        assert usage_mock.await_count == 2
 
 
 class TestGenerateRacePlanValidator:

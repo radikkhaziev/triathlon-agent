@@ -20,7 +20,7 @@ import dramatiq
 import httpx
 import sentry_sdk
 
-from config import CLAUDE_MODEL, CLAUDE_NO_THINKING, settings
+from config import CLAUDE_EFFORT_SINGLE_SHOT, CLAUDE_MODEL, settings
 from data.github import LATEST_DISCUSSION_QUERY
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 GITHUB_REST_BASE = "https://api.github.com"
 GITHUB_GRAPHQL = "https://api.github.com/graphql"
 
-CLAUDE_MAX_TOKENS = 800
+CLAUDE_MAX_TOKENS = 4096  # includes thinking; the prompt sets the length of the text
 
 # Sentinel returned by Claude when every PR in the input is internal.
 NO_USER_FACING_CHANGES = "NO_USER_FACING_CHANGES"
@@ -249,9 +249,12 @@ def call_claude(prompt: str) -> str:
     resp = client.messages.create(
         model=CLAUDE_MODEL,
         max_tokens=CLAUDE_MAX_TOKENS,
-        thinking=CLAUDE_NO_THINKING,
+        output_config={"effort": CLAUDE_EFFORT_SINGLE_SHOT},
         messages=[{"role": "user", "content": prompt}],
     )
+    if resp.stop_reason != "end_turn":
+        # max_tokens / refusal can leave partial text — never publish it.
+        raise RuntimeError(f"Claude stopped with stop_reason={resp.stop_reason}")
     return next(b.text for b in resp.content if b.type == "text").strip()
 
 
