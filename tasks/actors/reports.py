@@ -38,7 +38,7 @@ from tasks.formatter import build_evening_message, build_morning_message, build_
 from tasks.tools import MCPTool, TelegramTool
 
 from ._constants import MORNING_REPORT_DELAY_SEC
-from .common import is_user_dormant
+from .common import is_user_dormant, night_data_ready
 from .workout import actor_enrich_humango_workout
 
 logger = logging.getLogger(__name__)
@@ -351,7 +351,7 @@ def actor_compose_user_morning_report(
             select(Wellness).where(Wellness.user_id == user.id, Wellness.date == _dt).with_for_update()
         ).scalar_one_or_none()
 
-        if not _wellness_row or _wellness_row.sleep_score is None:
+        if not _wellness_row or not night_data_ready(_wellness_row, session=session):
             return
 
         # Sentinel formats:

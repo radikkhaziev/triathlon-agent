@@ -2,16 +2,19 @@
 
 import logging
 from collections import defaultdict
+from datetime import date, timedelta
 
 import dramatiq
 from dramatiq import group
 from pydantic import validate_call
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from data.db import Activity, AthleteSettings, AthleteThresholdsDTO, User, UserDTO, Wellness, get_sync_session
 from data.metrics import calculate_banister_for_date, calculate_sport_load_series
 from tasks.dto import DateDTO, local_today
 
+from ._constants import SLEEP_SCORE_LOOKBACK_DAYS
 from .training_log import actor_fill_training_log, actor_fill_training_log_post
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,23 @@ def is_user_dormant(user_id: int, actor_name: str) -> bool:
             logger.info("%s skipped: user %d is inactive", actor_name, user_id)
             return True
     return False
+
+
+def night_data_ready(row: Wellness, *, session: Session) -> bool:
+    """True if ``row`` has a recovery score and the data of a finished night.
+
+    A sleep score means that the night is over. Sleep duration alone does not:
+    Garmin can send a partial duration in the middle of the night, before the
+    score. So duration counts only for a user whose watch sends no sleep score.
+    """
+    if row.recovery_score is None:
+        return False
+    if row.sleep_score is not None:
+        return True
+    if not row.sleep_secs:
+        return False
+    from_dt = date.fromisoformat(row.date) - timedelta(days=SLEEP_SCORE_LOOKBACK_DAYS)
+    return not Wellness.has_sleep_score_since(row.user_id, from_dt, session=session)
 
 
 @dramatiq.actor(queue_name="default")
