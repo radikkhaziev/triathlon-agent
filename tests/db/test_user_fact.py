@@ -271,6 +271,24 @@ class TestFactValidator:
             await UserFact.save_with_cap(user_id=1, topic=" ", fact="some fact")
 
 
+class TestInactiveUser:
+    """An erasure request sets ``is_active=False``. A save after the erasure must not leave a fact behind (#548)."""
+
+    async def test_save_is_refused(self, _test_db):
+        async with get_session() as session:
+            session.add(User(id=2, chat_id="222", role="athlete", is_active=False))
+            await session.commit()
+
+        with pytest.raises(ValueError, match="user is not active"):
+            await UserFact.save_with_cap(user_id=2, topic="job", fact="too late")
+
+        assert await UserFact.list_all(user_id=2, include_inactive=True) == []
+
+    async def test_save_for_a_missing_user_is_refused(self, _test_db):
+        with pytest.raises(ValueError, match="user is not active"):
+            await UserFact.save_with_cap(user_id=999, topic="job", fact="nobody")
+
+
 class TestExpiredFactsSkipCapAccounting:
     """Expired rows that the daily cron has not marked yet must NOT
     inflate cap counters. Otherwise ``save_with_cap`` would kick out a fresh

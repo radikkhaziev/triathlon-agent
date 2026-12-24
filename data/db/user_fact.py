@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .common import Base
 from .decorator import dual
+from .user import User
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,11 @@ class UserFact(Base):
         ``SELECT ... FOR UPDATE`` on the topic's active rows stays: it guards
         them against ``deactivate``, which does not take the advisory lock.
 
+        Data deletion: the ``users`` row is locked before ``user_facts``, in the
+        same order as in ``erase_user_data``, so the two cannot deadlock (#548).
+        A save for an inactive or missing user raises ``ValueError``: after the
+        erasure has run, nothing would delete the new fact.
+
         Normalization: ``topic`` and ``fact`` are trimmed; an all-whitespace
         fact / topic raises ``ValueError`` (the MCP tool maps that into a
         model-visible tool-error message so Claude can retry).
@@ -122,6 +128,14 @@ class UserFact(Base):
         # Must be the first query: under READ COMMITTED every later query then
         # sees what the previous writer committed.
         session.execute(select(func.pg_advisory_xact_lock(_FACTS_LOCK_NAMESPACE, user_id)))
+
+        # If an erasure holds the row, this waits for its commit. ``KEY SHARE`` is
+        # the lock that the foreign key takes on INSERT anyway.
+        is_active = session.scalar(
+            select(User.is_active).where(User.id == user_id).with_for_update(read=True, key_share=True)
+        )
+        if not is_active:
+            raise ValueError("user is not active")
 
         # Lock the topic's active slice before the count so that a concurrent
         # ``deactivate`` cannot change these rows before the eviction below.

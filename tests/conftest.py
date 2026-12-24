@@ -64,6 +64,13 @@ async def _test_db():
     alembic_cfg.set_main_option("sqlalchemy.url", _make_sync_url(test_url))
     command.upgrade(alembic_cfg, "head")
 
+    # On a new database the migrations leave an inactive user 1 with seed data.
+    # Without this the first test runs on other data than the rest.
+    engine = create_async_engine(test_url)
+    async with engine.begin() as conn:
+        await conn.execute(text("TRUNCATE TABLE users CASCADE"))
+    await engine.dispose()
+
     yield test_url, test_name
 
 
