@@ -74,79 +74,16 @@ TOOL_GROUPS: dict[str, list[str]] = {
     ],
 }
 
-ALWAYS_INCLUDE = {"core", "tracking", "workouts"}
+# ``analysis`` is always sent: the chat prompt tells the model to call its tools
+# (``tag_race``, ``get_efficiency_trend``, ...) for messages that have no keyword, and
+# a tool set that changes between messages writes the cached prefix again (#549).
+# ``tests/test_tool_filter.py::TestChatPromptTools`` keeps the prompt and this set in step.
+ALWAYS_INCLUDE = {"core", "tracking", "workouts", "analysis"}
 
+# Only ``admin`` is behind keywords: the chat prompt does not name its tools, and they
+# write to GitHub, the calendar and the zones.
 KEYWORD_TO_GROUPS: dict[str, list[str]] = {
-    # Workouts
-    "тренировк": ["workouts"],
-    "workout": ["workouts"],
-    "зарядк": ["workouts"],
-    "exercise": ["workouts"],
-    "упражнен": ["workouts"],
-    "suggest": ["workouts"],
-    "plan": ["workouts"],
-    "план": ["workouts"],
-    "создай тренировку": ["workouts"],
-    "создай": ["workouts"],
-    "добав": ["workouts"],
-    "запланир": ["workouts"],
-    "календар": ["workouts"],
-    "calendar": ["workouts"],
-    "пробежк": ["workouts"],
-    "бег": ["workouts"],
-    "заплыв": ["workouts"],
-    "велотрен": ["workouts"],
-    "анимац": ["workouts"],
-    "карточк": ["workouts"],
-    # Analysis
-    "детал": ["analysis"],
-    "detail": ["analysis"],
-    "тренд": ["analysis"],
-    "trend": ["analysis"],
-    "прогресс": ["analysis"],
-    "progress": ["analysis"],
-    "goal": ["analysis"],
-    "цел": ["analysis"],
-    "эффективн": ["analysis"],
-    "efficiency": ["analysis"],
-    "drift": ["analysis"],
-    "decoupling": ["analysis"],
-    "зон": ["analysis"],
-    "zone": ["analysis"],
-    "порог": ["analysis"],
-    "поляризац": ["analysis"],
-    "polariz": ["analysis"],
-    "серая зона": ["analysis"],
-    "gray zone": ["analysis"],
-    "threshold": ["analysis"],
-    "вес": ["analysis"],
-    "weight": ["analysis"],
-    "compliance": ["analysis"],
-    "выполнен": ["analysis"],
-    "dfa": ["analysis"],
-    "ctl": ["analysis"],
-    "гонк": ["analysis"],
-    "race": ["analysis"],
-    "марафон": ["analysis"],
-    "тейпер": ["analysis"],
-    "taper": ["analysis"],
-    "подводк": ["analysis"],
-    "marathon": ["analysis"],
-    "обнови": ["analysis", "admin"],
-    "паттерн": ["analysis"],
-    "log": ["analysis"],
-    "лог": ["analysis"],
-    "недел": ["analysis"],
-    "week": ["analysis"],
-    "итог": ["analysis"],
-    "summary": ["analysis"],
-    # Tracking
-    "настроен": ["tracking"],
-    "mood": ["tracking"],
-    "стик": ["tracking"],
-    "iqos": ["tracking"],
-    "курен": ["tracking"],
-    # Admin
+    "обнови": ["admin"],
     "issue": ["admin"],
     "баг": ["admin"],
     "bug": ["admin"],
