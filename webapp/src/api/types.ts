@@ -1003,6 +1003,7 @@ export interface StrainTrendPoint {
   strain: number
   monotony: number
   weekly_load: number
+  zone: StrainZoneId  // from the unrounded values — do not re-derive on the client
 }
 
 export interface TrainingStrainResponse {

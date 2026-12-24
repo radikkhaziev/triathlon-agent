@@ -11,6 +11,19 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Strain trend chart: full width, ranges in the zone legend (2026-12-24)
+
+- **Chart** — the trend chart on `/wellness/strain` takes the full width of its card and has no y-axis. The threshold values moved to the «Zones» card, next to the zone names.
+- **Shared boundaries** — the ranges are `< 694`, `694 – 950`, `950+`, not `694 – 949`. Strain is fractional: the page shows 949.6 as 950, but its zone is still «Hard build».
+- **Baseline mode** — with fewer than 56 days of non-zero strain in the past year (`bands.source = monotony_fallback`) the chart shows monotony with bands at 1.5 / 2.0, and the legend shows the same values. Before, the line showed strain, but its colour came from monotony.
+- **Zone of a point** — each item of `trend` in `GET /api/training-strain` has a new field, `zone`, from the unrounded values. Before, the webapp calculated it again from the rounded values: monotony 1.997 came as 2.00, so the line was red while the current zone was «Hard build».
+- **Zone descriptions** — they are hidden in baseline mode, because they compare strain with the usual level of the athlete.
+- **Chart width on the dev server** — `useMeasuredWidth` has no effect cleanup now. StrictMode ran it after each mount, for example after a change of the period, so a chart could stay at the default width. The production build did not have this problem.
+- **Not changed** — the `strain` block of `get_training_load`, the iPhone widget and the card on the home screen.
+- **Tests** — `webapp/src/utils/strain.test.ts`, `tests/data/test_training_strain_service.py::TestCardPayload`. The chart geometry has no automatic test.
+
+---
+
 ## The webhook body is no longer in the application log (#562, 2026-12-24)
 
 - **Problem** — `intervals_webhook` wrote the full body of each request to the `api` log, before the check of the secret. The body holds the shared webhook secret and the wellness values of the athletes.
