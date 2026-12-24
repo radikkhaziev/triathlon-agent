@@ -4,7 +4,7 @@ import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -181,18 +181,44 @@ def test_workout_pages_go_unless_another_athlete_shares_them(avatar_dir, monkeyp
     assert shared.exists()
 
 
+@pytest.fixture()
+def lock_timeout() -> None:
+    """A hang must fail the test, not stop the test run."""
+
+    def set_timeout(connection):
+        connection.exec_driver_sql("SET LOCAL lock_timeout = '10s'")
+
+    event.listen(db_common._sync_engine, "begin", set_timeout)
+
+
+@contextmanager
+def _paused_before(statement: str) -> Iterator[tuple[threading.Event, Callable[[], None]]]:
+    """Stop the first query that starts with ``statement`` until ``release`` is called."""
+    reached, released = threading.Event(), threading.Event()
+
+    def pause(conn, cursor, sql, *_):
+        if sql.startswith(statement) and not reached.is_set():
+            reached.set()
+            released.wait(10)
+
+    event.listen(db_common._sync_engine, "before_cursor_execute", pause)
+    try:
+        yield reached, released.set
+    finally:
+        released.set()
+
+
+def _is_request_open(user_id: int) -> bool:
+    with get_sync_session() as session:
+        return session.get(User, user_id).data_erasure_requested_at is not None
+
+
 class TestParallelFactSave:
     """``save_with_cap`` and ``erase_user_data`` lock ``users`` first, so they cannot deadlock (#548)."""
 
     @pytest.fixture(autouse=True)
-    def _user_with_a_fact(self, avatar_dir):
+    def _user_with_a_fact(self, avatar_dir, lock_timeout):
         """Without an active fact in the topic the save locks no row of ``user_facts``."""
-
-        def set_timeout(connection):
-            """A hang must fail the test, not stop the test run."""
-            connection.exec_driver_sql("SET LOCAL lock_timeout = '10s'")
-
-        event.listen(db_common._sync_engine, "begin", set_timeout)
         _add(User(id=2, chat_id="222", role="athlete"))
         self._save("old fact")
 
@@ -200,30 +226,8 @@ class TestParallelFactSave:
     def _save(fact: str = "new fact") -> None:
         UserFact.save_with_cap(2, "job", fact)
 
-    @staticmethod
-    @contextmanager
-    def _paused_before(statement: str) -> Iterator[tuple[threading.Event, Callable[[], None]]]:
-        """Stop the first query that starts with ``statement`` until ``release`` is called."""
-        reached, released = threading.Event(), threading.Event()
-
-        def pause(conn, cursor, sql, *_):
-            if sql.startswith(statement) and not reached.is_set():
-                reached.set()
-                released.wait(10)
-
-        event.listen(db_common._sync_engine, "before_cursor_execute", pause)
-        try:
-            yield reached, released.set
-        finally:
-            released.set()
-
-    @staticmethod
-    def _is_request_open() -> bool:
-        with get_sync_session() as session:
-            return session.get(User, 2).data_erasure_requested_at is not None
-
     def test_erasure_starts_during_a_save(self):
-        with ThreadPoolExecutor(2) as pool, self._paused_before("INSERT INTO user_facts") as (reached, release):
+        with ThreadPoolExecutor(2) as pool, _paused_before("INSERT INTO user_facts") as (reached, release):
             save = pool.submit(self._save)
             assert reached.wait(5)
             _request_erasure(2)
@@ -234,11 +238,11 @@ class TestParallelFactSave:
             assert erasure.result(timeout=15) is True
 
         assert _count(UserFact, 2) == 0
-        assert not self._is_request_open()
+        assert not _is_request_open(2)
 
     def test_save_starts_during_an_erasure(self):
         User.erase_personal_data(2)
-        with ThreadPoolExecutor(2) as pool, self._paused_before("DELETE FROM user_facts") as (reached, release):
+        with ThreadPoolExecutor(2) as pool, _paused_before("DELETE FROM user_facts") as (reached, release):
             erasure = pool.submit(erase_user_data, 2)
             assert reached.wait(5)
             save = pool.submit(self._save)
@@ -249,7 +253,58 @@ class TestParallelFactSave:
                 save.result(timeout=15)
 
         assert _count(UserFact, 2) == 0
-        assert not self._is_request_open()
+        assert not _is_request_open(2)
+
+
+class TestParallelActivityDeletion:
+    """``delete_for_user`` and ``erase_user_data`` lock ``users`` first, so they cannot deadlock (#568)."""
+
+    _AID = "u2-a1"
+    _ERASED = (Activity, TrainingLog, ActivityDetail, ActivityHrv)
+
+    @pytest.fixture(autouse=True)
+    def _activity_with_derived_rows(self, avatar_dir, lock_timeout):
+        """Without the derived rows the deletion waits for nothing. A race would stop it before them."""
+        _add(
+            User(id=2, chat_id="222", role="athlete"),
+            Activity(id=self._AID, user_id=2, start_date_local=_DT, type="Run"),
+            TrainingLog(user_id=2, date=_DT, sport="Run", source="none", actual_activity_id=self._AID),
+            ActivityDetail(activity_id=self._AID),
+            ActivityHrv(activity_id=self._AID, activity_type="Run", processing_status="processed"),
+        )
+
+    def _delete(self) -> date | None:
+        return Activity.delete_for_user(2, self._AID)
+
+    def _assert_all_erased(self) -> None:
+        assert [_count(model, 2) for model in self._ERASED] == [0] * len(self._ERASED)
+        assert not _is_request_open(2)
+
+    def test_erasure_starts_during_a_deletion(self):
+        with ThreadPoolExecutor(2) as pool, _paused_before("DELETE FROM training_log") as (reached, release):
+            deletion = pool.submit(self._delete)
+            assert reached.wait(5)
+            _request_erasure(2)
+            erasure = pool.submit(erase_user_data, 2)
+            assert not wait([erasure], timeout=0.5).done  # it waits for the user row
+            release()
+            assert deletion.result(timeout=15) == date.fromisoformat(_DT)
+            assert erasure.result(timeout=15) is True
+
+        self._assert_all_erased()
+
+    def test_deletion_starts_during_an_erasure(self):
+        User.erase_personal_data(2)
+        with ThreadPoolExecutor(2) as pool, _paused_before("DELETE FROM training_log") as (reached, release):
+            erasure = pool.submit(erase_user_data, 2)
+            assert reached.wait(5)
+            deletion = pool.submit(self._delete)
+            assert not wait([deletion], timeout=0.5).done  # it waits for the user row
+            release()
+            assert erasure.result(timeout=15) is True
+            assert deletion.result(timeout=15) is None
+
+        self._assert_all_erased()
 
 
 async def test_only_old_open_requests_are_overdue():

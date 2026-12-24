@@ -36,6 +36,7 @@ from tasks.dto import ORMDTO, DateDTO
 
 from .common import Session
 from .decorator import dual, with_session, with_sync_session
+from .user import User
 from .workout import TrainingLog
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,11 @@ class Activity(Base):
         The training log matches each plan to one activity. If the deleted one
         held the plan, its unplanned same-sport siblings are dropped as well, so
         ``actor_fill_training_log`` can match the plan to the remaining copy.
+
+        The user row is locked first, as in ``erase_user_data``: the two then run
+        one after the other and cannot deadlock.
         """
+        session.execute(select(User.id).where(User.id == user_id).with_for_update(read=True, key_share=True))
         row = session.execute(
             select(cls).where(cls.user_id == user_id, cls.id == activity_id).with_for_update()
         ).scalar_one_or_none()
