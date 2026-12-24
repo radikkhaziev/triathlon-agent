@@ -143,6 +143,9 @@ def to_card_payload(snapshot: TrainingStrainSnapshot) -> dict:
                 "strain": round(p.strain, 1),
                 "monotony": round(p.monotony, 2),
                 "weekly_load": round(p.weekly_load, 1),
+                # From the UNrounded values, for the same reason as acwr_status:
+                # monotony 1.996 is shown as 2.00 but is still "building".
+                "zone": classify_strain(p.strain, p.monotony, res.bands),
             }
             for p in res.trend
         ],

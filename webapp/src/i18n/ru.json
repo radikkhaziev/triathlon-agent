@@ -108,6 +108,7 @@
       "week_delta": "{{sign}}{{delta}} TSS к прошлой неделе",
       "daily_load_title": "Нагрузка по дням (7 дней)",
       "trend_title": "Динамика стрейна",
+      "trend_title_monotony": "Динамика монотонности",
       "baseline_note": "Набираю baseline — зоны пока по монотонности.",
       "insufficient": "За последнюю неделю нагрузки нет — заглядывай после тренировок.",
       "tip": {
@@ -131,7 +132,8 @@
         "caution": "агрессивно",
         "danger": "риск"
       },
-      "zones_title": "Зоны"
+      "zones_title": "Зоны",
+      "zones_by_monotony": "монотонность"
     },
     "recent_sessions": "Недавние сессии",
     "no_swim_data": "За этот период плавательных сессий не найдено",

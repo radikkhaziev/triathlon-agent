@@ -108,6 +108,7 @@
       "week_delta": "{{sign}}{{delta}} TSS vs last week",
       "daily_load_title": "Daily load (last 7d)",
       "trend_title": "Strain trend",
+      "trend_title_monotony": "Monotony trend",
       "baseline_note": "Building baseline — zones use monotony for now.",
       "insufficient": "No load in the last week — check back after training.",
       "tip": {
@@ -131,7 +132,8 @@
         "caution": "aggressive",
         "danger": "risk"
       },
-      "zones_title": "Zones"
+      "zones_title": "Zones",
+      "zones_by_monotony": "monotony"
     },
     "recent_sessions": "Recent sessions",
     "no_swim_data": "No swim sessions found in this period",
