@@ -22,6 +22,8 @@ _MIN_DURATION = {"bike": 30 * 60, "run": 20 * 60, "swim": 15 * 60}
 
 # Z2 HR ranges as fraction of LTHR
 _Z2_BIKE = (0.68, 0.83)
+# The lower run limit is intentionally below Z2 of the Friel table (85%): the filter means "an aerobic
+# session, not a walk". With 85% it keeps only 389 of 1,686 runs (all athletes, 365 days, 2026-12-24).
 _Z2_RUN = (0.72, 0.89)
 
 

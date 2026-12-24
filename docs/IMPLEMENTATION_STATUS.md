@@ -11,6 +11,20 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Adaptation check uses the zones of the athlete (#557, 2026-12-24)
+
+- **Source of the steps** — the morning report reads `workout_doc.steps`. The HumanGo text is the fallback. Since June 2026 the check skipped all Run and Ride workouts, because the enrichment replaces the HumanGo text in `description`.
+- **Zone of a step** — heart rate targets use the synced zones of the sport, the same as `get_zones`. Without synced zones, Run and Ride use the shared tables in `data/utils.py`. The old table of 5 zones is removed. The 5-zone power table did not change.
+- **Targets** — `%lthr`, `%hr`, `hr_zone`, `bpm`, `%ftp`, `w`, `power_zone`, as a range or as one value. The middle of the range counts, rounded to a whole bpm, because the zone limits in `get_zones` are whole bpm.
+- **No threshold** — the step is skipped. The hardcoded LTHR 153 and FTP 233 are removed.
+- **Day limit 5** means «no limit», so Z6 and Z7 give no warning.
+- **Known limits** — a pace-only step counts as Z2; the peak of a ramp step is not used; the synced power zones are not used; for custom schemes with 5 zones the limits 2 and 3 have no single meaning.
+- **`_Z2_RUN`** — the lower limit of 72% is intentional and has a comment with the reason.
+- **Dry run on production data** (30 days, 2026-12-24) — 138 workouts of 11 athletes: 0 warnings before, 14 after, at most one a day for each athlete. The 7 active athletes get 5 of them.
+- **Tests** — `tests/bot/test_workout_adapter.py`, `tests/tasks/test_activity_actors.py::TestActorSendUserMorningReport`.
+
+---
+
 ## Claude model migration — Sonnet 5.5 → Sonnet 5.6 (2026-12-24)
 
 - **Model** — all Claude calls use `claude-sonnet-5-6` (`config.CLAUDE_MODEL`). The price for each token is the same.

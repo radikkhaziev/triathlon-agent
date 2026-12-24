@@ -30,8 +30,15 @@ from data.intervals.client import IntervalsAccessError, IntervalsSyncClient
 from data.intervals.dto import RecoveryScoreDTO, ScheduledWorkoutDTO
 from data.metrics import decoupling_check_sync
 from data.taper_service import get_taper_plan_for_user_sync
+from data.utils import normalize_sport
 from data.weekly_preview import extract_weekly_preview
-from data.workout_adapter import compute_constraints, is_humango_event, needs_adaptation, parse_humango_description
+from data.workout_adapter import (
+    StepZoneContext,
+    compute_constraints,
+    is_humango_event,
+    needs_adaptation,
+    steps_for_adaptation_check,
+)
 from tasks.actors.avatars import actor_download_user_avatar
 from tasks.dto import local_today
 from tasks.formatter import build_evening_message, build_morning_message, build_onboarding_hey_message, format_pace
@@ -224,26 +231,21 @@ def _actor_send_user_morning_report(
 
     tsb = (wellness.ctl - wellness.atl) if wellness.ctl is not None and wellness.atl is not None else 0
 
-    scheduled = ScheduledWorkout.get_for_date(user.id, today)
-    for w in scheduled:
-        if not w.description:
-            continue
-        steps = parse_humango_description(w.description)
+    recovery = RecoveryScoreDTO(
+        score=wellness.recovery_score or 50,
+        category=wellness.recovery_category or "moderate",
+        recommendation="",
+    )
+    max_zone, _constraint_detail = compute_constraints(recovery, hrv_status, tsb)
+
+    for w in ScheduledWorkout.get_for_date(user.id, today):
+        steps = steps_for_adaptation_check(w.description, w.workout_doc)
         if not steps:
             continue
 
-        recovery = RecoveryScoreDTO(
-            score=wellness.recovery_score or 50,
-            category=wellness.recovery_category or "moderate",
-            recommendation="",
-        )
-        max_zone, _constraint_detail = compute_constraints(recovery, hrv_status, tsb)
-
-        s = AthleteSettings.get(user.id, w.type or "Run")
-        ftp = float(s.ftp) if s and s.ftp else 233
-        lthr = s.lthr if s and s.lthr else 153
-
-        if needs_adaptation(steps, max_zone, ftp, lthr):
+        sport = normalize_sport(w.type)
+        ctx = StepZoneContext.from_settings(sport, AthleteSettings.get(user.id, sport) if sport else None)
+        if needs_adaptation(steps, max_zone, ctx):
             w_name = w.name or _("Тренировка")
             summary += f"\n\n⚠️ {w_name} {_('требует адаптации')} (recovery {recovery.category}, max Z{max_zone})"
             keyboard["inline_keyboard"].append(

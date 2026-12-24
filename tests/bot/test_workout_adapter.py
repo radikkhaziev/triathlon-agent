@@ -1,10 +1,15 @@
 """Tests for ATP Phase 2: workout parsing and adaptation."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from data.db import AthleteThresholdsDTO
 from data.intervals.dto import RecoveryScoreDTO, WorkoutStepDTO
+from data.utils import FALLBACK_BIKE_HR_ZONES, FRIEL_RUN_HR_ZONES
 from data.workout_adapter import (
+    StepZoneContext,
     _humango_announced_total_meters,
     _humango_shrink_repeats_to_announced,
     _step_distance_meters,
@@ -13,11 +18,14 @@ from data.workout_adapter import (
     compute_constraints,
     estimate_step_zone,
     estimate_workout_max_zone,
+    hr_zone_for_bpm,
     humango_to_intervals_steps,
     is_humango_event,
     needs_adaptation,
     parse_humango_description,
+    steps_for_adaptation_check,
 )
+from mcp_server.tools.zones import _fallback_hr_zones, _hr_zones_from_boundaries
 
 # ---------------------------------------------------------------------------
 # Real HumanGo descriptions (from production DB)
@@ -359,32 +367,175 @@ class TestParseHumangoDescription:
 # ---------------------------------------------------------------------------
 
 
+HR_ZONES_7 = [136, 152, 160, 169, 174, 180, 190]
+HR_ZONES_5 = [120, 140, 155, 170, 185]
+HR_ZONES_BAD_MAX = [136, 152, 160, 169, 174, 180, 150]  # the max HR is below the previous limit
+
+
+class TestHrZoneForBpm:
+    @pytest.mark.parametrize("hr_zones", [HR_ZONES_7, HR_ZONES_5, HR_ZONES_BAD_MAX])
+    def test_synced_zones_agree_with_get_zones(self, hr_zones):
+        zones = _hr_zones_from_boundaries(hr_zones, None)
+        for bpm in range(60, 201):
+            expected = [z["zone"] for z in zones if z["min_hr"] <= bpm <= z.get("max_hr", 999)]
+            assert [hr_zone_for_bpm(bpm, sport="Run", lthr=170, hr_zones=hr_zones)] == expected, bpm
+
+    @pytest.mark.parametrize("sport, table", [("Run", FRIEL_RUN_HR_ZONES), ("Ride", FALLBACK_BIKE_HR_ZONES)])
+    @pytest.mark.parametrize("lthr", [153, 165, 170])
+    def test_fallback_zones_agree_with_get_zones(self, sport, table, lthr):
+        zones = _fallback_hr_zones(lthr, table)
+        for bpm in range(60, 201):
+            # `get_zones` gives a shared limit to two zones and leaves gaps: the lower zone wins.
+            inside = [z["zone"] for z in zones if z["min_hr"] <= bpm <= z["max_hr"]]
+            below = [z["zone"] for z in zones if z["min_hr"] <= bpm]
+            expected = inside[0] if inside else below[-1]
+            assert hr_zone_for_bpm(bpm, sport=sport, lthr=lthr, hr_zones=None) == expected, bpm
+
+    @pytest.mark.parametrize("sport, lthr", [("Run", None), ("Swim", 170), ("Other", 170), (None, 170)])
+    def test_unknown_zones(self, sport, lthr):
+        assert hr_zone_for_bpm(150, sport=sport, lthr=lthr, hr_zones=None) is None
+
+
 class TestZoneEstimation:
+    RUN = StepZoneContext(sport="Run", lthr=170, max_hr=190)
+    RIDE = StepZoneContext(sport="Ride", lthr=170, max_hr=190, ftp=233)
+
     def test_power_z2(self):
         step = WorkoutStepDTO(power={"low": 116, "high": 151, "units": "watts"})
-        assert estimate_step_zone(step, ftp=233) == 2  # ~57% FTP
+        assert estimate_step_zone(step, self.RIDE) == 2  # ~57% FTP
 
     def test_power_z3(self):
         step = WorkoutStepDTO(power={"low": 180, "high": 210, "units": "watts"})
-        assert estimate_step_zone(step, ftp=233) == 3  # ~84% FTP
+        assert estimate_step_zone(step, self.RIDE) == 3  # ~84% FTP
 
     def test_power_z4(self):
         step = WorkoutStepDTO(power={"low": 210, "high": 245, "units": "watts"})
-        assert estimate_step_zone(step, ftp=233) == 4  # ~98% FTP
+        assert estimate_step_zone(step, self.RIDE) == 4  # ~98% FTP
 
-    def test_hr_z1(self):
-        step = WorkoutStepDTO(hr={"low": 90, "high": 110, "units": "bpm"})
-        assert estimate_step_zone(step, lthr=153) == 1  # ~65% LTHR
+    def test_run_step_without_synced_zones(self):
+        """The example of #557: the old table of 5 zones returned Z3."""
+        step = WorkoutStepDTO(hr={"low": 144, "high": 151, "units": "bpm"})
+        assert estimate_step_zone(step, self.RUN) == 2
 
-    def test_hr_z4(self):
-        step = WorkoutStepDTO(hr={"low": 127, "high": 148, "units": "bpm"})
-        # mid = 137.5 bpm, 137.5/153 = 89.9% LTHR → Z4 (87-92%)
-        assert estimate_step_zone(step, lthr=153) == 4
+    def test_ride_step_without_synced_zones(self):
+        step = WorkoutStepDTO(hr={"low": 144, "high": 151, "units": "bpm"})
+        assert estimate_step_zone(step, self.RIDE) == 3  # 86.8% LTHR, Z3 of the bike table is 83-94%
+
+    @pytest.mark.parametrize("sport", ["Run", "Ride", "Swim"])
+    def test_synced_zones_win(self, sport):
+        ctx = StepZoneContext(sport=sport, lthr=170, hr_zones=[150, 160, 170, 180, 190])
+        assert estimate_step_zone(WorkoutStepDTO(hr={"low": 144, "high": 151, "units": "bpm"}), ctx) == 1
+
+    @pytest.mark.parametrize(
+        "target, zone",
+        [
+            ({"start": 84, "end": 90, "units": "%lthr"}, 2),  # 147.03 bpm
+            ({"low": 147, "high": 148, "units": "bpm"}, 2),  # 147.5 bpm
+            ({"start": 87, "end": 88, "units": "%lthr"}, 3),  # 147.9 bpm
+        ],
+    )
+    def test_fraction_of_a_beat_at_the_zone_limit(self, target, zone):
+        """`get_zones` shows Z2 up to 147 and Z3 from 148."""
+        ctx = StepZoneContext(sport="Run", lthr=169, hr_zones=[130, 147, 155, 165, 185])
+        assert estimate_step_zone(WorkoutStepDTO(hr=target), ctx) == zone
+
+    def test_fallback_z2_starts_at_85_pct(self):
+        assert estimate_step_zone(WorkoutStepDTO(hr={"value": 85, "units": "%lthr"}), self.RUN) == 2
+
+    @pytest.mark.parametrize("hr_zones", [None, HR_ZONES_7])
+    def test_pct_lthr_equals_the_same_range_in_bpm(self, hr_zones):
+        ctx = StepZoneContext(sport="Run", lthr=170, hr_zones=hr_zones)
+        pct = WorkoutStepDTO(hr={"start": 85, "end": 89, "units": "%lthr"})
+        bpm = WorkoutStepDTO(hr={"low": 144.5, "high": 151.3, "units": "bpm"})
+        assert estimate_step_zone(pct, ctx) == estimate_step_zone(bpm, ctx) == 2
+
+    @pytest.mark.parametrize(
+        "target, zone",
+        [
+            ({"start": 85, "end": 89, "units": "%lthr"}, 2),
+            ({"start": 92, "units": "%lthr"}, 3),
+            ({"value": 92, "units": "%lthr"}, 3),
+            ({"target": "hr", "value": 92, "units": "%lthr"}, 3),
+            ({"start": 75, "end": 80, "units": "%hr"}, 2),  # 147 bpm
+            ({"value": 4, "units": "hr_zone"}, 4),
+            ({"start": 2, "end": 3, "units": "hr_zone"}, 2),
+            ({"start": 85, "end": 89, "units": "new_unit"}, None),
+            ({"units": "%lthr"}, None),
+        ],
+    )
+    def test_hr_target_forms_and_units(self, target, zone):
+        assert estimate_step_zone(WorkoutStepDTO(hr=target), self.RUN) == zone
+
+    @pytest.mark.parametrize(
+        "target, zone",
+        [
+            ({"start": 65, "end": 78, "units": "%ftp"}, 2),
+            ({"value": 95, "units": "%ftp"}, 4),
+            ({"value": 200, "units": "w"}, 3),
+            ({"start": 120, "end": 190, "units": "w"}, 2),
+            ({"value": 3, "units": "power_zone"}, 3),
+            ({"value": 200, "units": "new_unit"}, None),
+        ],
+    )
+    def test_power_target_forms_and_units(self, target, zone):
+        assert estimate_step_zone(WorkoutStepDTO(power=target), self.RIDE) == zone
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            WorkoutStepDTO(hr={"value": 100, "units": "%lthr"}),
+            WorkoutStepDTO(hr={"value": 95, "units": "%hr"}),
+            WorkoutStepDTO(hr={"value": 180, "units": "bpm"}),
+            WorkoutStepDTO(power={"value": 300, "units": "w"}),
+        ],
+    )
+    def test_no_threshold_no_zone(self, step):
+        assert estimate_step_zone(step, StepZoneContext(sport="Run")) is None
+
+    def test_pace_only_and_no_target_are_z2(self):
+        assert estimate_step_zone(WorkoutStepDTO(pace={"value": 120, "units": "%pace"}), self.RUN) == 2
+        assert estimate_step_zone(WorkoutStepDTO(text="Rest"), self.RUN) == 2
 
     def test_workout_max_zone(self):
         steps = parse_humango_description(BIKE_DESCRIPTION)
-        max_z = estimate_workout_max_zone(steps, ftp=233)
+        max_z = estimate_workout_max_zone(steps, self.RIDE)
         assert max_z >= 2  # warmup is Z2, intervals Z2-Z3
+
+    def test_context_from_settings(self):
+        row = SimpleNamespace(lthr=170, max_hr=190, ftp=250, hr_zones=HR_ZONES_7)
+        assert StepZoneContext.from_settings("Run", row) == StepZoneContext("Run", 170, 190, 250, HR_ZONES_7)
+        assert StepZoneContext.from_settings("Other", None) == StepZoneContext(sport="Other")
+
+
+class TestStepsForAdaptationCheck:
+    HARD = {"hr": {"units": "%lthr", "start": 95, "end": 99}}
+    EASY = {"hr": {"units": "%lthr", "start": 70, "end": 80}}
+
+    def test_workout_doc_without_humango_text(self):
+        steps = steps_for_adaptation_check(None, {"steps": [self.EASY, self.HARD]})
+        assert [s.hr for s in steps] == [self.EASY["hr"], self.HARD["hr"]]
+
+    def test_workout_doc_wins_over_the_text(self):
+        steps = steps_for_adaptation_check(BIKE_DESCRIPTION, {"steps": [self.EASY]})
+        assert [s.hr for s in steps] == [self.EASY["hr"]]
+
+    @pytest.mark.parametrize("workout_doc", [None, {}, {"steps": []}])
+    def test_humango_text_without_steps(self, workout_doc):
+        assert steps_for_adaptation_check(BIKE_DESCRIPTION, workout_doc) == parse_humango_description(BIKE_DESCRIPTION)
+
+    def test_nested_repeat_group_is_counted(self):
+        steps = steps_for_adaptation_check("", {"steps": [self.EASY, {"reps": 4, "steps": [self.HARD, self.EASY]}]})
+        assert estimate_workout_max_zone(steps, StepZoneContext(sport="Run", lthr=170)) == 4
+
+    def test_step_with_duration_and_distance(self):
+        steps = steps_for_adaptation_check("", {"steps": [{**self.HARD, "duration": 300, "distance": 1000}]})
+        assert steps[0].hr == self.HARD["hr"]
+
+    @pytest.mark.parametrize("raw", [["text"], [{"hr": "Z2"}], 5])
+    def test_invalid_steps_are_skipped(self, raw):
+        with patch("data.workout_adapter.logger.warning") as mock_warning:
+            assert steps_for_adaptation_check(BIKE_DESCRIPTION, {"steps": raw}) == []
+        mock_warning.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -439,17 +590,30 @@ class TestComputeConstraints:
 
 
 class TestNeedsAdaptation:
+    RIDE = StepZoneContext(sport="Ride", ftp=233)
+    RUN = StepZoneContext(sport="Run", lthr=170)
+
     def test_z3_workout_needs_adaptation_at_z2_cap(self):
         steps = [
             WorkoutStepDTO(text="Interval", duration=600, power={"low": 200, "high": 220, "units": "watts"}),
         ]
-        assert needs_adaptation(steps, max_zone=2, ftp=233)
+        assert needs_adaptation(steps, 2, self.RIDE)
 
     def test_z2_workout_ok_at_z2_cap(self):
         steps = [
             WorkoutStepDTO(text="Easy", duration=1800, power={"low": 116, "high": 151, "units": "watts"}),
         ]
-        assert not needs_adaptation(steps, max_zone=2, ftp=233)
+        assert not needs_adaptation(steps, 2, self.RIDE)
+
+    def test_limit_5_means_no_limit(self):
+        steps = [WorkoutStepDTO(hr={"value": 110, "units": "%lthr"})]
+        assert estimate_workout_max_zone(steps, self.RUN) == 7
+        assert not needs_adaptation(steps, 5, self.RUN)
+        assert needs_adaptation(steps, 3, self.RUN)
+
+    def test_no_threshold_no_warning(self):
+        steps = [WorkoutStepDTO(hr={"low": 136, "high": 150, "units": "bpm"})]
+        assert not needs_adaptation(steps, 2, StepZoneContext(sport="Other"))
 
 
 # ---------------------------------------------------------------------------

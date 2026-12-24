@@ -151,7 +151,15 @@ Ra < -5%:
 
 ### Алгоритм — LLM-driven через две стадии
 
-**Stage 1 — детектор (утренний отчёт)** в `tasks/actors/reports.py:_actor_send_user_morning_report`. Парсит текстовый `description` плановой тренировки (`parse_humango_description`), затем `compute_constraints(recovery, hrv_status, tsb)` → `max_zone` → `needs_adaptation(steps, max_zone)`. Если требуется — добавляет warning в утреннее сообщение и кнопку «Адаптировать: {Workout name}». Детектор НЕ строит адаптированную тренировку — лишь сигналит решение атлету.
+**Stage 1 — детектор (утренний отчёт)** в `tasks/actors/reports.py:_actor_send_user_morning_report`. `compute_constraints(recovery, hrv_status, tsb)` даёт `max_zone` на день. Шаги каждой плановой тренировки берутся из `workout_doc.steps`, а если их там нет — из текста HumanGo (`steps_for_adaptation_check`). Затем `needs_adaptation(steps, max_zone, ctx)`, где `ctx` — пороги и зоны атлета для спорта тренировки. Если требуется — добавляет warning в утреннее сообщение и кнопку «Адаптировать: {Workout name}». Детектор НЕ строит адаптированную тренировку — лишь сигналит решение атлету.
+
+Как определяется зона шага (#557):
+
+- Пульс: середина диапазона → синхронизированные зоны атлета, те же, что в `get_zones`. Если их нет, Run и Ride берут общие таблицы из `data/utils.py`.
+- Мощность: середина диапазона в % FTP по таблице 55/75/90/105. Синхронизированные зоны мощности не используются.
+- Шаг только с темпом или без цели считается Z2.
+- Если нет нужного порога или единица неизвестна, шаг не учитывается.
+- Лимиты 2 и 3 сравниваются с номером зоны атлета. Лимит 5 значит «без ограничений», поэтому Z6 и Z7 предупреждения не дают.
 
 **Stage 2 — Claude-генератор (по клику)** в `bot/main.py:handle_adapt_callback`. Передаёт промпт «адаптируй workout id={X}, оцени recovery, предложи через `suggest_workout(dry_run=True)`». Claude собирает контекст через MCP, формирует `steps` с понижёнными зонами, зовёт `suggest_workout`. Confirm-кнопка делает push без re-inference (`_PREVIEWABLE_TOOLS` паттерн), `suffix="adapted"`.
 

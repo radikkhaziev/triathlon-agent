@@ -32,7 +32,7 @@ _RAW_TO_CANONICAL: dict[str, str] = {
 }
 
 # Friel run zones as (name, low, high), fractions of LTHR. The only copy: `get_zones`, the chat
-# prompt and `athlete://profile` use it for an athlete without synced run zones.
+# prompt, `athlete://profile` and the adaptation check use it for an athlete without synced run zones.
 FRIEL_RUN_HR_ZONES: list[tuple[str, float, float]] = [
     ("Recovery", 0, 0.84),
     ("Aerobic", 0.85, 0.89),
@@ -41,6 +41,15 @@ FRIEL_RUN_HR_ZONES: list[tuple[str, float, float]] = [
     ("SuperThreshold", 1.00, 1.03),
     ("Aerobic Capacity", 1.03, 1.06),
     ("Anaerobic", 1.06, 1.20),
+]
+
+# Bike heart rate zones for an athlete without synced ride zones, same format.
+FALLBACK_BIKE_HR_ZONES: list[tuple[str, float, float]] = [
+    ("Recovery", 0, 0.68),
+    ("Endurance", 0.68, 0.83),
+    ("Tempo", 0.83, 0.94),
+    ("Threshold", 0.94, 1.05),
+    ("VO2max", 1.05, 1.20),
 ]
 
 HRV_ELIGIBLE_TYPES = frozenset({"Ride", "Run"})
