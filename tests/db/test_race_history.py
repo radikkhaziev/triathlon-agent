@@ -1,4 +1,4 @@
-"""Tests for ``Race.get_recent_for_user`` — race-plan context enrichment.
+"""Tests for ``Race.get_recent_for_user`` — race-plan context enrichment, and ``Race.fill_distance``.
 
 Spec RACE_PLAN_SPEC §4: race history is the single highest-ROI predictor of
 next-race pacing. Recency window ``≥ today − 18 months`` with cold-start
@@ -9,7 +9,7 @@ skip the activity-type filter (multi-sport activities don't reduce cleanly).
 
 from datetime import date, timedelta
 
-import pytest  # noqa: F401  — pytest-asyncio collects via marker auto-discovery
+import pytest
 
 from data.db import Activity, Race, get_session
 from data.intervals.dto import ActivityDTO
@@ -53,6 +53,26 @@ async def _seed_race(
             )
         )
         await session.commit()
+
+
+class TestFillDistance:
+    """Only an empty distance is filled (issue #579)."""
+
+    @pytest.mark.parametrize(
+        "stored, distance, moving_time, expected",
+        [
+            ((None, None), 21230.0, 5400, (21230.0, 254.4)),
+            ((None, None), 21230.0, None, (21230.0, None)),
+            ((None, None), None, 5400, (None, None)),
+            ((None, None), 0.0, 5400, (None, None)),
+            ((21097.0, 256.0), 21230.0, 5400, (21097.0, 256.0)),
+            ((21097.0, None), 21230.0, 5400, (21097.0, None)),
+        ],
+    )
+    def test_fill_distance(self, stored, distance, moving_time, expected):
+        race = Race(distance_m=stored[0], avg_pace_sec_km=stored[1])
+        assert race.fill_distance(distance, moving_time) is (expected != stored)
+        assert (race.distance_m, race.avg_pace_sec_km) == expected
 
 
 class TestGetRecentForUser:

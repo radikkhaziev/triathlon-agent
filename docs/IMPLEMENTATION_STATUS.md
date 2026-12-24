@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## A race record gets the distance that comes later (#579, 2026-12-24)
+
+- **Problem** — a race record created before the activity details stayed without a distance and an average pace. On production, 17 of 63 records had no distance, and the details of 13 of them have it: 10 from the bootstrap of new athletes, 3 from `tag_race` without `distance_m`.
+- **Now** — `actor_fill_training_log` also fills the records of the day that have no distance. It finds them by activity, because a record from `tag_race` has no link to a training log row. This also works for a day without a wellness row. Without `distance_m`, `tag_race` takes the distance from the activity details.
+- **Only an empty distance is filled** — `Race.fill_distance` holds this rule for the actor and the script. A distance from `tag_race` or `update_race` stays, also when it differs from the details.
+- **Not changed** — the pace still uses the moving time. `backfill-races` and `update_race` are the same. The race notification can still go out before the distance is there.
+- **After the deploy** — make a backup, then run `python -m scripts.fill_race_distance` (13 records are expected) and keep the report. Then run it with `--apply`. To undo it, clear `distance_m` and `avg_pace_sec_km` of the records in the report. Four records stay empty: 3 have no details, 1 has no distance in the details. To check the actor, use the bootstrap of a new athlete.
+- **Tests** — `tests/tasks/test_training_log_actors.py::TestRaceDistance`, `tests/mcp/test_races.py::TestTagRace`, `tests/db/test_race_history.py::TestFillDistance`, `tests/db/test_fill_race_distance.py`.
+
+---
+
 ## Recovery card shows the real weights (#563, 2026-12-24)
 
 - **API** — `/api/wellness-day` returns `recovery.weights`: whole percent, only for the components that the score uses. Without a score the field is `null`.

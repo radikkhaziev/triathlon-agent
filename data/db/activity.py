@@ -1006,6 +1006,18 @@ class Race(Base):
         onupdate=lambda: datetime.now(timezone.utc),
     )
 
+    def fill_distance(self, distance: float | None, moving_time: int | None) -> bool:
+        """Set the distance and the average pace if the record has no distance. True if it changed.
+
+        A distance that is already there can be from the athlete, so it stays (#579).
+        """
+        if self.distance_m is not None or not distance or distance <= 0:
+            return False
+        self.distance_m = distance
+        if moving_time:
+            self.avg_pace_sec_km = round(moving_time / (distance / 1000), 1)
+        return True
+
     @classmethod
     @dual
     def get_by_activity(cls, user_id: int, activity_id: str, *, session: Session) -> Race | None:
