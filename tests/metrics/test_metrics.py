@@ -3,6 +3,8 @@ import statistics
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from data.intervals.dto import RhrStatusDTO, RmssdStatusDTO, TrendResultDTO
 from data.metrics import (
     _classify_recovery,
@@ -12,6 +14,7 @@ from data.metrics import (
     calculate_ess,
     calculate_trend,
     combined_recovery_score,
+    recovery_score_weights,
     rhr_baseline,
     rmssd_flatt_esco,
 )
@@ -523,6 +526,24 @@ class TestCalculateBanisterForDate:
 # ---------------------------------------------------------------------------
 
 
+class TestRecoveryScoreWeights:
+    @pytest.mark.parametrize(
+        "banister, sleep, expected",
+        [
+            (70.0, 80, {"rmssd": 0.35, "banister": 0.25, "rhr": 0.20, "sleep": 0.20}),
+            (70.0, None, {"rmssd": 0.4375, "banister": 0.3125, "rhr": 0.25}),
+            (None, None, {"rmssd": 0.35 / 0.55, "rhr": 0.20 / 0.55}),
+            (None, 80, {"rmssd": 0.35 / 0.75, "rhr": 0.20 / 0.75, "sleep": 0.20 / 0.75}),
+            # Zero is a value, not a missing component.
+            (0.0, 0, {"rmssd": 0.35, "banister": 0.25, "rhr": 0.20, "sleep": 0.20}),
+        ],
+    )
+    def test_weights_of_used_components(self, banister, sleep, expected):
+        weights = recovery_score_weights(banister, sleep)
+        assert weights == pytest.approx(expected)
+        assert sum(weights.values()) == pytest.approx(1.0)
+
+
 class TestCombinedRecoveryScore:
     def _rmssd(self, status="green", cv=5.0) -> RmssdStatusDTO:
         return RmssdStatusDTO(
@@ -585,6 +606,24 @@ class TestCombinedRecoveryScore:
         )
         assert without_sleep.components["sleep"] is None
         assert with_sleep.components["sleep"] is not None
+
+    @pytest.mark.parametrize(
+        "banister, sleep, expected",
+        [
+            (70, 80, 81.5),  # 100*.35 + 70*.25 + 65*.20 + 80*.20
+            (70, None, 81.9),  # (100*.35 + 70*.25 + 65*.20) / .80
+            (None, None, 87.3),  # (100*.35 + 65*.20) / .55
+            (None, 80, 85.3),  # (100*.35 + 65*.20 + 80*.20) / .75
+        ],
+    )
+    def test_score_for_each_set_of_components(self, banister, sleep, expected):
+        result = combined_recovery_score(
+            self._rmssd("green"),
+            self._rhr("yellow"),
+            banister_recovery=banister,
+            sleep_score=sleep,
+        )
+        assert result.score == expected
 
     def test_high_cv_penalty(self):
         base = combined_recovery_score(

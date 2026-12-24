@@ -98,7 +98,7 @@ TSB zones (5-band, mirrors frontend `LoadDetail.tsx::TSB_ZONES`): `<−30 risk (
 
 **RHR** — Inverted vs HRV: elevated RHR = red. 3-day-smoothed RHR vs 30-day baseline (also shifted by the smoothing length), ±0.5 SD. DTO exposes `rhr_today_smoothed` alongside raw `rhr_today` so dashboards can show "smoothed 62 (raw 70)" when classifying.
 
-**Recovery Score (0-100)** — Weights: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20%.
+**Recovery Score (0-100)** — Weights: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20%. Without a Banister value or a sleep score, the other weights are renormalised (`data/metrics.py:recovery_score_weights`).
 Categories: excellent >85, good 70-85, moderate 40-70, low <40.
 Recommendations: zone2_ok / zone1_long / zone1_short / skip.
 
@@ -184,7 +184,7 @@ Stateless. Each message: `agent.chat(text, mcp_token=user.mcp_token)` → Claude
 - **Task queue** — Dramatiq + Redis. Scheduler dispatches groups per-user. Jobs endpoints dispatch directly. Actor time limits (30 min for FIT processing). `--force` flag for re-processing unchanged data
 - **ORM** — `@dual` decorator creates `DualMethod` descriptor: auto-dispatches sync/async by detecting event loop. One method name works in both contexts: `Activity.get_for_date()` (sync) and `await Activity.get_for_date()` (async)
 - **DTOs** — organized by domain: `data/dto.py` (metrics), `data/db/dto.py` (DB models), `data/intervals/dto.py` (API), `tasks/dto.py` (processing)
-- **Sentry** — single init via `sentry_config.py`, called from `tasks/broker.py` (workers), `api/server.py` (API), `bot/main.py` (polling). Empty `SENTRY_DSN` = disabled. Data scrubbing: request headers, `extra`, `contexts`, breadcrumbs. Request bodies, query strings, actor arguments and stackframe local vars are not sent. SQL parameters are hidden on the engines (`hide_parameters=True` in `data/db/common.py`); the Postgres `DETAIL`, the query fragment in `LINE N:` and the value in the asyncpg `invalid input for query argument` error are redacted. `@sentry_tool` decorator for MCP tools with spans. Intervals.icu client has spans + retry breadcrumbs
+- **Sentry** — single init via `sentry_config.py`, called from `tasks/broker.py` (workers), `api/server.py` (API), `bot/main.py` (polling). Empty `SENTRY_DSN` = disabled. Data scrubbing: request headers, `extra`, `contexts`, breadcrumbs. Request bodies, query strings, actor arguments and stackframe local vars are not sent. SQL parameters are hidden on the engines (`hide_parameters=True` in `data/db/common.py`); the Postgres `DETAIL`, the query fragment in `LINE N:` and the value in the asyncpg `invalid input for query argument` error are redacted. `@sentry_tool` decorator for MCP tools with spans. Intervals.icu client has spans + retry breadcrumbs. The container logs have their own filter, `log_redaction.py`: the lines about a failed webhook handler or actor hold no exception text, and `str(message)` of Dramatiq holds no actor arguments
 
 ### Telegram Bot — Webhook Lifecycle
 
@@ -198,6 +198,8 @@ Auth: `X-Telegram-Bot-Api-Secret-Token` header (SHA256 of bot token, first 32 he
 WELLNESS_UPDATED webhook → actor_user_wellness (per-user) → RHR/HRV group
   → completion callback _actor_update_recovery_score(dispatch_report=True)
   → today + night_data_ready (recovery_score + sleep_score; sleep_secs if no sleep_score in 14 days) + free slot
+  → no HRV / resting HR of today, but the user had it in the last 14 days (today_vitals_missing):
+    wait — the next webhook, or _actor_dispatch_morning_report_after_wait after 30 min
   → `__scheduled__` sentinel
   → actor_compose_user_morning_report.send_with_options(delay=10 min)
   → Dramatiq actor (sync) → MCPTool (sync HTTP to /mcp)

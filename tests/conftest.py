@@ -1,6 +1,8 @@
 """Shared test fixtures: create a dedicated test database if it doesn't exist."""
 
 import asyncio
+import io
+import logging
 from urllib.parse import urlparse, urlunparse
 
 import pytest
@@ -125,3 +127,28 @@ async def test_session(_test_db, monkeypatch, request):
 
     await engine.dispose()
     sync_engine.dispose()
+
+
+@pytest.fixture
+def log_output(monkeypatch):
+    """Return a function that gives the text a logger writes, formatted like in the containers.
+
+    ``caplog`` does not work here: ``fileConfig`` of alembic disables the existing loggers.
+    """
+    attached = []
+
+    def _attach(logger: logging.Logger) -> io.StringIO:
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(logging.Formatter("[%(levelname)s] %(name)s: %(message)s"))
+        monkeypatch.setattr(logger, "disabled", False)
+        monkeypatch.setattr(logger, "level", logging.INFO)
+        logger.manager._clear_cache()
+        logger.addHandler(handler)
+        attached.append((logger, handler))
+        return stream
+
+    yield _attach
+    for logger, handler in attached:
+        logger.removeHandler(handler)
+        logger.manager._clear_cache()

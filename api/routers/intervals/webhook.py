@@ -15,6 +15,7 @@ from api.dto import IntervalsWebhookEvent, IntervalsWebhookPayload
 from config import settings
 from data.db import Activity, ActivityAchievement, ActivityDetail, ActivityWeather, User, UserDTO, get_session
 from data.intervals.dto import ActivityDTO, SportSettingsDTO, WellnessDTO
+from log_redaction import RedactingFilter, describe_error, format_validation_errors
 from tasks.actors import (
     actor_delete_activity,
     actor_recalc_sport_load,
@@ -31,6 +32,7 @@ from tasks.actors import (
 from . import router
 
 logger = logging.getLogger(__name__)
+logger.addFilter(RedactingFilter())
 
 # Map each known event type to the DTO used to parse items in `records`.
 _EVENT_RECORD_MODELS: dict[str, type[BaseModel] | None] = {
@@ -61,16 +63,6 @@ _ACHIEVEMENT_PATCH_FIELDS: dict[str, str] = {
     "icu_ctl": "ctl_snapshot",
     "icu_atl": "atl_snapshot",
 }
-
-
-def _format_validation_errors(exc: ValidationError) -> list[str]:
-    """Turn a Pydantic ``ValidationError`` into PII-safe metadata strings."""
-    sanitized: list[str] = []
-    for err in exc.errors(include_input=False):
-        loc = ".".join(str(part) for part in err.get("loc", ())) or "<root>"
-        error_type = err.get("type", "unknown")
-        sanitized.append(f"{loc}:{error_type}")
-    return sanitized
 
 
 def _event_field_names(event: IntervalsWebhookEvent) -> str:
@@ -214,7 +206,7 @@ async def _dispatch_achievements(user: UserDTO, event: IntervalsWebhookEvent) ->
                     "ActivityAchievement.save_bulk failed for user_id=%d activity_id=%s: %s",
                     user.id,
                     activity_id,
-                    e,
+                    describe_error(e),
                 )
 
             # WEBHOOK_DATA_CAPTURE Phase 1: layer rolling power model + CTL/ATL
@@ -235,7 +227,7 @@ async def _dispatch_achievements(user: UserDTO, event: IntervalsWebhookEvent) ->
                 logger.warning(
                     "ActivityDetail.patch(rolling/snapshot) failed for activity_id=%s: %s",
                     activity_id,
-                    e,
+                    describe_error(e),
                 )
     actor_send_achievement_notification.send(user=user, activity=event.activity)
 
@@ -291,7 +283,7 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
             await ActivityWeather.upsert_from_dto(dto)
         except Exception as e:
             sentry_sdk.capture_exception(e)
-            logger.warning("ActivityWeather.upsert_from_dto failed for %s: %s", dto.id, e)
+            logger.warning("ActivityWeather.upsert_from_dto failed for %s: %s", dto.id, describe_error(e))
     # WEBHOOK_DATA_CAPTURE Phase 1 + 2: trimp (Phase 1) + warmup/cooldown/
     # polarization (Phase 2) all ride along on ACTIVITY_UPLOADED. Skip None
     # values so the _UNSET sentinel preserves whatever was already written
@@ -314,7 +306,7 @@ async def _dispatch_activity_uploaded(user: UserDTO, event: IntervalsWebhookEven
                 "ActivityDetail.patch(%s) failed for %s: %s",
                 ",".join(upload_patch.keys()),
                 dto.id,
-                e,
+                describe_error(e),
             )
 
     actor_update_activity_details.send(user=user, activity_id=dto.id)
@@ -404,7 +396,7 @@ async def _handle_webhook_event(event: IntervalsWebhookEvent) -> None:
                 model_cls.model_validate(record)
                 parsed_count += 1
             except ValidationError as e:
-                sanitized = _format_validation_errors(e)
+                sanitized = format_validation_errors(e)
                 parse_errors.append(f"record[{i}]: {','.join(sanitized)}")
 
     logger.info(
@@ -477,7 +469,7 @@ async def intervals_webhook(request: Request) -> dict:
     try:
         payload = IntervalsWebhookPayload.model_validate(raw_body)
     except ValidationError as e:
-        sanitized = _format_validation_errors(e)
+        sanitized = format_validation_errors(e)
         logger.warning(
             "Intervals webhook invalid payload error_count=%d fields=%s",
             len(sanitized),

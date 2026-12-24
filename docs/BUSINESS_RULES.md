@@ -58,6 +58,7 @@ Re-calibrate every 4-6 weeks via `scipy.optimize.minimize` against actual RMSSD.
 
 **Weights:**
 - RMSSD status 35% | Banister R(t) 25% | RHR status 20% | Sleep 20%
+- Without a Banister value or a sleep score, the other weights are renormalised (no sleep score: 44 / 31 / 25)
 
 **Status → score:** green=100, yellow=65, red=20, insufficient_data=50
 

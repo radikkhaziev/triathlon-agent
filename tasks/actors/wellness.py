@@ -15,13 +15,14 @@ from data.intervals.dto import RecoveryScoreDTO, RhrStatusDTO, RmssdStatusDTO, W
 from data.metrics import combined_recovery_score, rhr_baseline, rmssd_flatt_esco
 from tasks.dto import ORMDTO, DateDTO, local_today
 
-from ._constants import MORNING_REPORT_DELAY_SEC, SETTINGS_SYNC_MAX_AGE
+from ._constants import MORNING_REPORT_DELAY_SEC, SETTINGS_SYNC_MAX_AGE, VITALS_WAIT_SEC
 from .common import (
     CATEGORY_TO_READINESS,
     _actor_update_banister_ess,
     actor_after_activity_update,
     is_user_dormant,
     night_data_ready,
+    today_vitals_missing,
 )
 from .endurance import actor_snapshot_endurance_scores
 from .reports import actor_compose_user_morning_report
@@ -313,7 +314,7 @@ def actor_user_wellness(
     g.run()
 
 
-def _dispatch_morning_report_if_ready(user: UserDTO, dt: date) -> None:
+def _dispatch_morning_report_if_ready(user: UserDTO, dt: date, *, wait_for_vitals: bool = True) -> None:
     """Schedule today's morning report once the night data are in (``night_data_ready``).
 
     Intervals.icu sometimes recomputes yesterday's CTL/ATL shortly after
@@ -323,6 +324,13 @@ def _dispatch_morning_report_if_ready(user: UserDTO, dt: date) -> None:
     ai_recommendation = "__scheduled__:..." and `_is_free_for_morning_report`
     returns False → skip re-dispatch. The compose actor has a matching
     `__scheduled__` branch that lets the delayed run claim the slot.
+
+    If HRV or resting HR of today is still missing (``today_vitals_missing``), the
+    slot stays free and a delayed ``_actor_dispatch_morning_report_after_wait``
+    calls this function again with ``wait_for_vitals=False``. The webhook that
+    brings the values usually comes first and takes the slot. Each webhook without
+    them sends its own delayed message; the first one that finds the slot free
+    wins, the others do nothing.
 
     ``local_today()`` is read fresh on purpose: this runs in its own message,
     so a callback that drains after midnight must not schedule yesterday's row.
@@ -340,14 +348,44 @@ def _dispatch_morning_report_if_ready(user: UserDTO, dt: date) -> None:
             or not _is_free_for_morning_report(locked.ai_recommendation)
         ):
             return
-        # Sentinel stores SET-time (not eligibility) to keep the format
-        # symmetric with ``__generating__:{set_at}`` and avoid easy mix-ups
-        # in future fixes. Eligibility is derived in `_is_free_for_morning_report`.
-        locked.ai_recommendation = f"__scheduled__:{time.time():.0f}"
-        session.commit()
+        has_hrv, has_rhr = bool(locked.hrv), bool(locked.resting_hr)
+        wait = wait_for_vitals and today_vitals_missing(locked, session=session)
+        if not wait:
+            # Sentinel stores SET-time (not eligibility) to keep the format
+            # symmetric with ``__generating__:{set_at}`` and avoid easy mix-ups
+            # in future fixes. Eligibility is derived in `_is_free_for_morning_report`.
+            locked.ai_recommendation = f"__scheduled__:{time.time():.0f}"
+            session.commit()
+
+    if wait:
+        _actor_dispatch_morning_report_after_wait.send_with_options(
+            kwargs={"user": user, "dt": dt}, delay=VITALS_WAIT_SEC * 1000
+        )
+        logger.info(
+            "Morning report waits: user %d, date %s, has_hrv=%s, has_rhr=%s",
+            user.id,
+            dt,
+            has_hrv,
+            has_rhr,
+        )
+        return
 
     actor_compose_user_morning_report.send_with_options(kwargs={"user": user}, delay=MORNING_REPORT_DELAY_SEC * 1000)
-    logger.info("Morning report scheduled for user %d, date %s", user.id, dt)
+    logger.info(
+        "Morning report scheduled for user %d, date %s, has_hrv=%s, has_rhr=%s, after_wait=%s",
+        user.id,
+        dt,
+        has_hrv,
+        has_rhr,
+        not wait_for_vitals,
+    )
+
+
+@dramatiq.actor(queue_name="default")
+@validate_call
+def _actor_dispatch_morning_report_after_wait(user: UserDTO, dt: DateDTO) -> None:
+    """Schedule the report of ``dt`` without HRV or resting HR, if it is not scheduled yet."""
+    _dispatch_morning_report_if_ready(user, dt, wait_for_vitals=False)
 
 
 def _is_free_for_morning_report(ai_recommendation: str | None) -> bool:

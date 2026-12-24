@@ -14,10 +14,15 @@ from datetime import timedelta
 # the docstrings on ``_is_free_for_morning_report`` / ``_dispatch_morning_report_if_ready``.
 MORNING_REPORT_DELAY_SEC = 10 * 60
 
-# A user without a single sleep score in this many days has a watch that does not
-# send one (COROS). Only for such a user sleep duration alone means that the night
-# is over, see ``night_data_ready``.
-SLEEP_SCORE_LOOKBACK_DAYS = 14
+# A value that did not arrive in this many days is a value that the watch does not
+# send: the sleep score for COROS, HRV for some Huawei watches. The morning report
+# does not wait for it, see ``night_data_ready`` and ``today_vitals_missing``.
+NIGHT_DATA_LOOKBACK_DAYS = 14
+
+# Intervals.icu can send the sleep score before HRV and resting HR: 31 minutes
+# before in the one case with known times (#564). After this wait the morning
+# report is scheduled without them; the compose delay adds 10 more minutes.
+VITALS_WAIT_SEC = 30 * 60
 
 # ``actor_user_wellness`` re-fetches sport settings from the Intervals.icu API
 # only when the newest ``athlete_settings.synced_at`` is older than this.

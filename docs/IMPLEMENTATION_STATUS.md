@@ -11,6 +11,29 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Recovery card shows the real weights (#563, 2026-12-24)
+
+- **API** — `/api/wellness-day` returns `recovery.weights`: whole percent, only for the components that the score uses. Without a score the field is `null`.
+- **Source of the weights** — `data/metrics.py:recovery_score_weights`. `combined_recovery_score` uses the same function. The weights are not stored: the API derives them from the `wellness` row of the day.
+- **Card** — no sleep score: 44 / 31 / 25. No sleep score and no Banister value: 64 / 36. HRV and RHR are always in the list, also when the value is «—». Without a score the card has no list of weights.
+- **`breakdown_note`** — the text does not mention the «late sleep» modifier, because the backend no longer has it (removed on 2026-03-31, `dead5ff`).
+- **Known limit** — if the Banister value arrives after the score, the score is not calculated again, so the card can show a component that the score did not use (6 rows in 90 days).
+- **Tests** — `tests/metrics/test_metrics.py::TestRecoveryScoreWeights`, `tests/api/test_wellness_day.py::TestRecoveryWeights`.
+
+---
+
+## Error lines in the container logs hold no athlete data (#572, 2026-12-24)
+
+- **Problem** — a failed webhook handler (`api`) and a failed actor (`worker`) wrote the text of the exception, which can quote a value from the payload. Dramatiq also wrote all arguments of the actor.
+- **Exceptions** — `log_redaction.py:RedactingFilter` keeps the class of each exception in the chain and the stack. A `ValidationError` keeps the field paths and the error types, a database error keeps the SQLSTATE. The filter is on the loggers of the webhook, `dramatiq.worker.WorkerThread` and `dramatiq.broker.RedisBroker`. `ThreadCrashLog` does the same for a worker thread that stops: Python prints that traceback past the loggers.
+- **Actor messages** — `str(message)` of Dramatiq is now `actor [message_id] user_id=N`. The user comes from the `user` or `user_id` keyword argument, so send the user as a keyword. An actor without a user has no `user_id`.
+- **Line breaks** — the filter escapes control characters in the string arguments of a log line, so a payload value cannot start a new line.
+- **Sentry** — still gets the exception and the `user_id` tag: the filter does not change `exc_info` or the message object. The log message in the event of a failed actor now also names the user (`user_id=N`).
+- **Not changed** — an actor that catches an error and logs it itself still writes the exception text. The dead-letter queue in Redis still holds the arguments and the traceback.
+- **Tests** — `tests/test_log_redaction.py`, `tests/tasks/test_worker_error_log.py`, `tests/api/test_webhook_dispatch.py::TestWebhookErrorLog`, `tests/test_sentry_config.py::TestActorErrorEvent`.
+
+---
+
 ## The zone label of a training log row follows the zone times (#559, 2026-12-24)
 
 - **Problem** — a row created before the zone times of its activity kept an empty `actual_max_zone_time`. In the personal patterns it goes to the group `unknown`. This was mostly the bootstrap of new athletes: 34% of the rows created later than 2 days after the activity, and 0.6% of the others. Most of the empty labels in the daily flow came from the old algorithm, which #533 replaced.
@@ -86,7 +109,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Problem** — `intervals_webhook` wrote the full body of each request to the `api` log, before the check of the secret. The body holds the shared webhook secret and the wellness values of the athletes.
 - **Log now** — the `raw body` line is removed. The event summary line has a new part, `fields=`: the names of the top-level fields that have a value, with no values. A `;` separates the records, and the line shows the first 5. For `WELLNESS_UPDATED` the day of the record goes first: `fields=2026-04-15:hrv,id`. The line for an unknown event type has `fields=` too, and `event_fields=`: the names of the event keys that our model does not know.
 - **Why the names stay** — they show which fields came for which day (#564 needs this) and a change of the payload format.
-- **Not changed** — the traceback of a failed handler, the text of a database error in the webhook dispatchers and the `worker` log of a failed actor can still hold values from the payload. The secret is not there.
+- **Not changed** — the traceback of a failed handler, the text of a database error in the webhook dispatchers and the `worker` log of a failed actor can still hold values from the payload. The secret is not there. Fixed in #572.
 - **After the deploy** — stop the `api` container, change the webhook secret in Intervals.icu and `INTERVALS_WEBHOOK_SECRET` in `.env.triathlon`, then run the Deploy workflow again («Leaked keys» in `docs/OPERATIONS.md`). A plain start of the container keeps the old secret. Then rename an activity: the log must show the summary line, with no `secret mismatch` and no `INTERVALS_WEBHOOK_SECRET is not set`.
 - **Tests** — `tests/api/test_webhook_dispatch.py::TestWebhookEndpointLogging`, `::TestEventFieldNames`.
 
@@ -115,10 +138,23 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Morning report waits for the HRV and resting HR of today (#564, 2026-12-24)
+
+- **Problem** — Intervals.icu can send the sleep score before HRV and resting HR. The gate did not check them, and `recovery_score` exists without them, because it uses the history. On 2026-12-24 a report was sent 20 minutes before the HRV of that day arrived.
+- **Measured** — production, 2026-09-25 to 2026-12-24, 1570 reports of 22 athletes. In 27 reports the text says that the HRV of today is missing, but the final row has it: user 59 (Huawei) 18 of 85, user 80 (Garmin) 5 of 91, users 57, 78, 84 and 111 (Garmin) 1 each. This is a minimum, because a report does not always mention a missing HRV. The order of the webhooks is not known: each deploy removes the logs.
+- **Condition** — `tasks/actors/common.py:today_vitals_missing`: today has no HRV, but the athlete had one in the last 14 days (`NIGHT_DATA_LOOKBACK_DAYS`). The same rule applies to the resting HR, with its own history. A watch that sends no HRV does not delay the report.
+- **Wait** — the slot stays free. The webhook with the values schedules the report immediately. If they do not arrive in 30 minutes (`VITALS_WAIT_SEC`), `_actor_dispatch_morning_report_after_wait` schedules it without them. The compose delay of 10 minutes comes after that.
+- **Why a time limit** — user 59 gets HRV only on some days. Without a limit this athlete loses 3 to 28 of 85 reports, for each history rule that we checked.
+- **Known limits** — 30 minutes come from one case (31 minutes). The compose actor does not check HRV again. The text of a sent report does not change when HRV arrives later. If the first night data arrive after about 23:20 without HRV, the wait and the compose delay end after midnight and the day gets no report. The partial sleep duration of Huawei and Suunto is #580.
+- **After the deploy** — the worker log shows `has_hrv`, `has_rhr` and `after_wait` for each scheduled report. This is the state before the compose delay: values that arrive in those 10 minutes are in the report. After 2 weeks, repeat the measurement from the database (the text of the report against the final row), because the logs do not last.
+- **Tests** — `tests/tasks/test_night_data_ready.py`, `tests/tasks/test_morning_report_sentinel.py::TestDispatchAfterRecoveryScore`.
+
+---
+
 ## Morning report for athletes without a sleep score (#553, 2026-12-24)
 
 - **Problem** — the report started only when today's wellness row had a `sleep_score`. A COROS watch sends the sleep duration, HRV and resting HR, but no score, so the athlete never got a report.
-- **Condition** — `tasks/actors/common.py:night_data_ready`, the same for the dispatch gate and the compose actor: `recovery_score`, and a `sleep_score` or `sleep_secs > 0`. The duration counts only if the athlete has no sleep score in the last 14 days (`SLEEP_SCORE_LOOKBACK_DAYS`).
+- **Condition** — `tasks/actors/common.py:night_data_ready`, the same for the dispatch gate and the compose actor: `recovery_score`, and a `sleep_score` or `sleep_secs > 0`. The duration counts only if the athlete has no sleep score in the last 14 days (`NIGHT_DATA_LOOKBACK_DAYS`).
 - **Why not "score or duration" for all** — Garmin can send a partial duration in the night, before the score. On 2026-12-24 two athletes had 2.5 h and 1.5 h of sleep in the first record.
 - **Text of the report** — `get_recovery`, `get_wellness`, `get_wellness_range` and `get_training_log` leave out the sleep score when it is empty (also in the chat), and the morning prompt tells Claude to use `sleep_duration`.
 - **Not changed** — an athlete with no sleep data gets no report. Missed reports are not sent later.

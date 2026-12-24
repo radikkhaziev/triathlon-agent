@@ -22,11 +22,13 @@ import time
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from data.db import Wellness
 from data.db.user import UserDTO
 from data.intervals.dto import WellnessDTO
 from tasks.actors import wellness as wellness_mod
-from tasks.actors._constants import MORNING_REPORT_DELAY_SEC
+from tasks.actors._constants import MORNING_REPORT_DELAY_SEC, VITALS_WAIT_SEC
 from tasks.actors.wellness import _is_free_for_morning_report
 from tasks.dto import ORMDTO
 
@@ -127,19 +129,27 @@ class TestDispatchAfterRecoveryScore:
     the report and athletes with sparse webhooks got it in the evening.
     """
 
+    def setup_method(self):
+        self.send_after_wait = MagicMock()
+
     @staticmethod
     def _row(**fields) -> MagicMock:
-        return MagicMock(spec=Wellness, **{"user_id": 48, "date": _TODAY.isoformat(), "sleep_secs": 28000, **fields})
+        defaults = {"user_id": 48, "date": _TODAY.isoformat(), "sleep_secs": 28000, "hrv": 60.0, "resting_hr": 48}
+        return MagicMock(spec=Wellness, **{**defaults, **fields})
 
-    def _dispatch(self, row, dt: date = _TODAY, *, has_scores: bool = True) -> tuple[MagicMock, MagicMock]:
+    def _dispatch(self, row, dt: date = _TODAY, *, has_scores: bool = True, **kwargs) -> tuple[MagicMock, MagicMock]:
         session = _session_returning(row)
         with (
             patch.object(wellness_mod, "local_today", return_value=_TODAY),
             patch.object(wellness_mod, "get_sync_session", return_value=session),
             patch.object(Wellness, "has_sleep_score_since", return_value=has_scores),
+            patch.object(Wellness, "has_vitals_since", return_value=(True, True)),
+            patch.object(
+                wellness_mod._actor_dispatch_morning_report_after_wait, "send_with_options", self.send_after_wait
+            ),
             patch("tasks.actors.reports.actor_compose_user_morning_report.send_with_options") as send,
         ):
-            wellness_mod._dispatch_morning_report_if_ready(_user(), dt)
+            wellness_mod._dispatch_morning_report_if_ready(_user(), dt, **kwargs)
         return session, send
 
     def test_ready_row_claims_slot_and_schedules_delayed_compose(self):
@@ -149,6 +159,54 @@ class TestDispatchAfterRecoveryScore:
         assert row.ai_recommendation.startswith("__scheduled__:")
         session.commit.assert_called_once()
         send.assert_called_once_with(kwargs={"user": _user()}, delay=MORNING_REPORT_DELAY_SEC * 1000)
+        self.send_after_wait.assert_not_called()
+
+    @pytest.mark.parametrize("missing", ["hrv", "resting_hr"])
+    def test_waits_for_missing_vitals(self, missing):
+        """Garmin can send the sleep score before HRV and resting HR (#564)."""
+        row = self._row(sleep_score=81.0, recovery_score=68.6, ai_recommendation=None, **{missing: None})
+        session, send = self._dispatch(row)
+
+        assert row.ai_recommendation is None
+        session.commit.assert_not_called()
+        send.assert_not_called()
+        self.send_after_wait.assert_called_once_with(
+            kwargs={"user": _user(), "dt": _TODAY}, delay=VITALS_WAIT_SEC * 1000
+        )
+
+    def test_after_the_wait_schedules_without_vitals(self):
+        row = self._row(sleep_score=81.0, recovery_score=68.6, ai_recommendation=None, hrv=None, resting_hr=None)
+        session, send = self._dispatch(row, wait_for_vitals=False)
+
+        assert row.ai_recommendation.startswith("__scheduled__:")
+        session.commit.assert_called_once()
+        send.assert_called_once()
+        self.send_after_wait.assert_not_called()
+
+    def test_after_the_wait_skips_taken_slot(self):
+        """HRV arrived during the wait, and its webhook already scheduled the report."""
+        row = self._row(sleep_score=83.0, recovery_score=68.0, ai_recommendation="Real report text.")
+        session, send = self._dispatch(row, wait_for_vitals=False)
+
+        session.commit.assert_not_called()
+        send.assert_not_called()
+
+    def test_after_the_wait_skips_after_midnight(self):
+        row = self._row(sleep_score=81.0, recovery_score=68.6, ai_recommendation=None, hrv=None)
+        session, send = self._dispatch(row, dt=_TODAY - timedelta(days=1), wait_for_vitals=False)
+
+        session.execute.assert_not_called()
+        send.assert_not_called()
+
+    def test_no_wait_when_slot_already_taken(self):
+        row = self._row(sleep_score=81.0, recovery_score=68.6, ai_recommendation="Real report text.", hrv=None)
+        self._dispatch(row)
+        self.send_after_wait.assert_not_called()
+
+    def test_delayed_actor_does_not_wait_again(self):
+        with patch.object(wellness_mod, "_dispatch_morning_report_if_ready") as dispatch:
+            wellness_mod._actor_dispatch_morning_report_after_wait(user=_user(), dt=_TODAY.isoformat())
+        dispatch.assert_called_once_with(_user(), _TODAY, wait_for_vitals=False)
 
     def test_skips_without_recovery_score(self):
         row = self._row(sleep_score=68.0, recovery_score=None, ai_recommendation=None)

@@ -22,7 +22,7 @@ import {
   STATUS_EMOJI,
   type RmssdStatus,
 } from '../utils/recovery'
-import type { WellnessResponse, WellnessResponseData, RecoveryTrendSeries } from '../api/types'
+import type { RecoveryComponent, WellnessResponse, WellnessResponseData, RecoveryTrendSeries } from '../api/types'
 
 const fmtPct = (n: number) => (n >= 0 ? '+' : '') + num(n) + '%'
 const fmtDelta = (n: number) => (n >= 0 ? '+' : '') + num(n)
@@ -341,30 +341,33 @@ function RecoveryHero({
           ? 'var(--color-brand-light)'
           : '#dcfce7'
 
-  const breakdown: { k: string; emoji: string | null; val: string; wt: number }[] = [
+  // Only the components the backend used. "—" does not mean "not used": HRV and
+  // RHR always count toward the score.
+  const weights = data.recovery?.weights
+  const breakdown: { id: RecoveryComponent; k: string; emoji: string | null; val: string }[] = [
     {
+      id: 'rmssd',
       k: 'HRV',
       emoji: STATUS_EMOJI[(data.hrv?.status as RmssdStatus) ?? 'insufficient_data'],
       val: data.hrv?.delta_pct != null ? `${fmtPct(data.hrv.delta_pct)} ${t('wellness.vs_baseline')}` : '—',
-      wt: 35,
     },
     {
+      id: 'banister',
       k: 'Banister',
       emoji: null,
       val: data.stress?.banister_recovery != null ? `${num(data.stress.banister_recovery, 0)} / 100` : '—',
-      wt: 25,
     },
     {
+      id: 'rhr',
       k: 'RHR',
       emoji: STATUS_EMOJI[(data.rhr?.status as RmssdStatus) ?? 'insufficient_data'],
       val: data.rhr?.status ? t(`status.${data.rhr.status}`) : '—',
-      wt: 20,
     },
     {
+      id: 'sleep',
       k: 'Sleep',
       emoji: null,
       val: data.sleep?.score != null ? `${data.sleep.score} / 100` : '—',
-      wt: 20,
     },
   ]
 
@@ -457,41 +460,45 @@ function RecoveryHero({
             </div>
           )}
 
-          {/* stopPropagation — toggling the disclosure must not also fire the
-              card's navigate-to-trend click. */}
-          <button
-            type="button"
-            onClick={e => {
-              e.stopPropagation()
-              onToggle()
-            }}
-            aria-expanded={showBreakdown}
-            aria-controls="recovery-breakdown"
-            className="mt-0.5 flex w-full items-center justify-between rounded-chip border border-dashed border-halo-border px-3 py-2.5 text-[12px] font-semibold tracking-[0.2px] text-halo-ink-dim"
-          >
-            <span>{t('wellness.how_score')}</span>
-            <span aria-hidden="true" className={`transition-transform ${showBreakdown ? 'rotate-180' : ''}`}>⌄</span>
-          </button>
-          {showBreakdown && (
-            <div
-              id="recovery-breakdown"
-              onClick={e => e.stopPropagation()}
-              className="flex flex-col gap-0.5 px-1 pt-1"
-            >
-              {breakdown.map(b => (
-                <div key={b.k} className="grid grid-cols-[62px_18px_1fr_auto] items-center gap-2 px-2 py-2">
-                  <span className="text-[12px] font-bold text-halo-ink">{b.k}</span>
-                  <span className="text-center text-[12px] leading-none">{b.emoji || ''}</span>
-                  <span className="text-[12px] font-medium text-halo-ink-dim">{b.val}</span>
-                  <span className="min-w-[34px] rounded-pill bg-halo-brand-light px-1.5 py-0.5 text-center text-[10px] font-bold tracking-[0.4px] text-halo-brand-dark">
-                    {b.wt}%
-                  </span>
+          {weights && (
+            <>
+              {/* stopPropagation — toggling the disclosure must not also fire the
+                  card's navigate-to-trend click. */}
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation()
+                  onToggle()
+                }}
+                aria-expanded={showBreakdown}
+                aria-controls="recovery-breakdown"
+                className="mt-0.5 flex w-full items-center justify-between rounded-chip border border-dashed border-halo-border px-3 py-2.5 text-[12px] font-semibold tracking-[0.2px] text-halo-ink-dim"
+              >
+                <span>{t('wellness.how_score')}</span>
+                <span aria-hidden="true" className={`transition-transform ${showBreakdown ? 'rotate-180' : ''}`}>⌄</span>
+              </button>
+              {showBreakdown && (
+                <div
+                  id="recovery-breakdown"
+                  onClick={e => e.stopPropagation()}
+                  className="flex flex-col gap-0.5 px-1 pt-1"
+                >
+                  {breakdown.filter(b => weights[b.id] != null).map(b => (
+                    <div key={b.id} className="grid grid-cols-[62px_18px_1fr_auto] items-center gap-2 px-2 py-2">
+                      <span className="text-[12px] font-bold text-halo-ink">{b.k}</span>
+                      <span className="text-center text-[12px] leading-none">{b.emoji || ''}</span>
+                      <span className="text-[12px] font-medium text-halo-ink-dim">{b.val}</span>
+                      <span className="min-w-[34px] rounded-pill bg-halo-brand-light px-1.5 py-0.5 text-center text-[10px] font-bold tracking-[0.4px] text-halo-brand-dark">
+                        {weights[b.id]}%
+                      </span>
+                    </div>
+                  ))}
+                  <div className="mt-1.5 px-2 text-[10px] leading-relaxed text-halo-ink-dimmer">
+                    {t('wellness.breakdown_note')}
+                  </div>
                 </div>
-              ))}
-              <div className="mt-1.5 px-2 text-[10px] leading-relaxed text-halo-ink-dimmer">
-                {t('wellness.breakdown_note')}
-              </div>
-            </div>
+              )}
+            </>
           )}
         </div>
       </div>
