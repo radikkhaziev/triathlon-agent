@@ -11,13 +11,17 @@ from mcp_server.context import get_current_user_id
 
 @mcp.tool()
 async def get_workout_compliance(activity_id: str) -> dict:
-    """Compare completed activity against scheduled workout.
+    """Compare completed activity against its planned workout.
+
+    `planned` is the workout that Intervals.icu paired with the activity, else the plan
+    in its training log row, else the first scheduled workout of the same sport.
+    `training_log_compliance` is the log's own result and can refer to another plan: it is
+    "unplanned" for the second part of a split ride, and for an adapted workout it can
+    refer to the original when `planned` is the adaptation, or the reverse.
 
     Returns: duration / intensity compliance computed locally from step targets
     + a sanity-check value `intervals_compliance` (Intervals.icu's own % match,
-    0-100; null when no planned workout matched). Use both when reporting to
-    the athlete — large divergence between the two signals an edge case
-    (e.g. activity matched a different planned workout on Intervals' side).
+    0-100; null when no planned workout matched). Use both when reporting to the athlete.
     """
     user_id = get_current_user_id()
 
@@ -48,20 +52,25 @@ async def get_workout_compliance(activity_id: str) -> dict:
         det_hr_zone_times = detail.hr_zone_times if detail else None
         det_power_zone_times = detail.power_zone_times if detail else None
 
-    workouts = await ScheduledWorkout.get_for_date(user_id, act_date)
-    matched = next((w for w in workouts if w.type == act_type), None)
+        workout = None
+        if activity.paired_event_id is not None:
+            paired = await session.get(ScheduledWorkout, activity.paired_event_id)
+            if paired is not None and paired.user_id == user_id:
+                workout = paired
 
     log_entry = await TrainingLog.get_by_activity(user_id, activity_id)
 
-    planned = None
-    power_target = None
-    if matched:
-        power_target = _parse_power_target(matched.description)
-        planned = {
-            "name": matched.name,
-            "duration_min": matched.moving_time // 60 if matched.moving_time else None,
-            "power_target": power_target,
-        }
+    if workout is None and log_entry is None:
+        workouts = await ScheduledWorkout.get_for_date(user_id, act_date)
+        workout = min((w for w in workouts if w.type == act_type), key=lambda w: w.id, default=None)
+
+    if workout is not None:
+        planned = _build_planned(workout.name, workout.moving_time, workout.description)
+    elif log_entry is not None:
+        planned = _planned_from_log(log_entry)
+    else:
+        planned = None
+    power_target = planned["power_target"] if planned else None
 
     actual = {
         "sport": act_type,
@@ -84,6 +93,27 @@ async def get_workout_compliance(activity_id: str) -> dict:
         "intervals_compliance": act_intervals_compliance,  # Intervals.icu native % (0-100)
         "training_log_compliance": log_entry.compliance if log_entry else None,
     }
+
+
+def _build_planned(name: str | None, duration_sec: int | None, description: str | None) -> dict:
+    return {
+        "name": name,
+        "duration_min": duration_sec // 60 if duration_sec else None,
+        "power_target": _parse_power_target(description),
+    }
+
+
+def _planned_from_log(log_entry: TrainingLog) -> dict | None:
+    """The plan copy in the log row, in the variant that `log_entry.compliance` refers to."""
+    if log_entry.source == "none":
+        return None
+    if log_entry.source == "adapted" and log_entry.compliance != "followed_original":
+        return _build_planned(log_entry.adapted_name, log_entry.adapted_duration_sec, log_entry.adapted_description)
+
+    description = log_entry.original_description
+    if description and len(description) >= TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN:
+        description = None  # The text is cut: the steps that are left give a wrong power target.
+    return _build_planned(log_entry.original_name, log_entry.original_duration_sec, description)
 
 
 def _parse_power_target(description: str | None) -> dict | None:
@@ -122,7 +152,7 @@ def _compute_compliance(
     power_zone_times: list | None,
 ) -> dict:
     if not planned:
-        return {"overall": "unplanned", "note": "No scheduled workout found for this date/sport."}
+        return {"overall": "unplanned", "note": "No planned workout is matched with this activity."}
 
     result: dict = {}
     scores: list[str] = []

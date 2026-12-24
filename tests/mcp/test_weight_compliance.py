@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from mcp_server.tools.compliance import _compute_compliance
+from data.db import Activity, ScheduledWorkout, TrainingLog, get_session
+from mcp_server.tools.compliance import _compute_compliance, get_workout_compliance
 
 _MODULE_W = "mcp_server.tools.weight"
 _MODULE_C = "mcp_server.tools.compliance"
@@ -39,14 +40,15 @@ def _make_scalar_session_ctx(scalar_value):
     return mock_ctx
 
 
-def _make_two_scalar_session_ctx(first_scalar, second_scalar):
-    """Build an async context manager whose session.execute() returns two consecutive scalars."""
+def _make_two_scalar_session_ctx(first_scalar, second_scalar, paired=None):
+    """Session whose execute() returns two consecutive scalars and whose get() returns the paired workout."""
     first_result = MagicMock()
     first_result.scalar_one_or_none.return_value = first_scalar
     second_result = MagicMock()
     second_result.scalar_one_or_none.return_value = second_scalar
     mock_session = AsyncMock()
     mock_session.execute = AsyncMock(side_effect=[first_result, second_result])
+    mock_session.get = AsyncMock(return_value=paired)
     mock_ctx = MagicMock()
     mock_ctx.__aenter__ = AsyncMock(return_value=mock_session)
     mock_ctx.__aexit__ = AsyncMock(return_value=False)
@@ -73,6 +75,7 @@ def _make_activity(
     moving_time: int | None = 3600,
     average_hr: float | None = 140.0,
     icu_training_load: float | None = 65.0,
+    paired_event_id: int | None = None,
 ) -> MagicMock:
     a = MagicMock()
     a.id = activity_id
@@ -82,6 +85,7 @@ def _make_activity(
     a.moving_time = moving_time
     a.average_hr = average_hr
     a.icu_training_load = icu_training_load
+    a.paired_event_id = paired_event_id
     return a
 
 
@@ -97,8 +101,12 @@ def _make_workout(
     moving_time: int | None = 3600,
     activity_type: str = "Ride",
     description: str | None = "Easy aerobic",
+    workout_id: int = 1,
+    user_id: int = 1,
 ) -> MagicMock:
     w = MagicMock()
+    w.id = workout_id
+    w.user_id = user_id
     w.name = name
     w.moving_time = moving_time
     w.type = activity_type
@@ -106,12 +114,17 @@ def _make_workout(
     return w
 
 
-def _make_log_entry(activity_id: str = "A1", compliance: str = "complete") -> MagicMock:
-    entry = MagicMock()
-    entry.actual_activity_id = activity_id
-    entry.compliance = compliance
-    entry.actual_max_zone_time = {"z1": 1800, "z2": 1200}
-    return entry
+def _make_log_entry(activity_id: str = "A1", compliance: str = "complete", **plan) -> TrainingLog:
+    """A log row with a plan. `plan` overrides the plan columns: `source`, `original_*`, `adapted_*`."""
+    columns = dict(
+        source="humango",
+        original_name="Zone 2 Ride",
+        original_description="Easy aerobic",
+        original_duration_sec=3600,
+    )
+    return TrainingLog(
+        actual_activity_id=activity_id, compliance=compliance, actual_max_zone_time="Z2", **{**columns, **plan}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -593,6 +606,114 @@ class TestGetWorkoutComplianceTrainingLog:
 
 
 # ---------------------------------------------------------------------------
+# get_workout_compliance — which planned workout is compared (#547)
+# ---------------------------------------------------------------------------
+
+_POWER_TEXT = "power:\nlow: 100 W\nhigh: 140 W\n"
+_POWER_TARGET = {"low_w": 100, "high_w": 140}
+_CUT = TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN
+
+
+class TestGetWorkoutCompliancePlannedWorkout:
+    """The paired workout, then the plan in the log row, then the first workout of the sport."""
+
+    async def _run(self, *, paired_event_id=None, paired=None, log=None, workouts=()) -> dict:
+        activity = _make_activity(paired_event_id=paired_event_id)
+        ctx = _make_two_scalar_session_ctx(activity, _make_detail(), paired)
+        with (
+            patch(f"{_MODULE_C}.get_current_user_id", return_value=1),
+            patch(f"{_MODULE_C}.get_session", return_value=ctx),
+            patch(f"{_MODULE_C}.ScheduledWorkout.get_for_date", new=AsyncMock(return_value=list(workouts))),
+            patch(f"{_MODULE_C}.TrainingLog.get_by_activity", new=AsyncMock(return_value=log)),
+        ):
+            return await get_workout_compliance("A1")
+
+    async def test_paired_workout_wins_over_the_first_one(self):
+        """Uses the test database: a mocked session returns the workout for any ID."""
+        day = dict(user_id=1, start_date_local="2026-04-10", type="Ride")
+        async with get_session() as session:
+            session.add_all(
+                [
+                    ScheduledWorkout(id=1, name="Easy Ride", category="WORKOUT", moving_time=3600, **day),
+                    ScheduledWorkout(
+                        id=2, name="Tempo", category="WORKOUT", moving_time=7200, description=_POWER_TEXT, **day
+                    ),
+                    Activity(id="A1", moving_time=3600, paired_event_id=2, **day),
+                ]
+            )
+            await session.commit()
+        with patch(f"{_MODULE_C}.get_current_user_id", return_value=1):
+            result = await get_workout_compliance("A1")
+        assert result["planned"] == {"name": "Tempo", "duration_min": 120, "power_target": _POWER_TARGET}
+        assert result["compliance"]["duration_pct"] == 50
+
+    async def test_paired_workout_wins_over_an_unplanned_log_row(self):
+        """The second part of a ride: the first part holds the plan in the log."""
+        workout = _make_workout(name="Tempo", workout_id=2)
+        log = _make_log_entry(source="none", compliance="unplanned", original_name=None)
+        result = await self._run(paired_event_id=2, paired=workout, log=log, workouts=[workout])
+        assert result["planned"]["name"] == "Tempo"
+        assert result["training_log_compliance"] == "unplanned"
+
+    @pytest.mark.parametrize("paired", [None, _make_workout(name="Foreign", user_id=2)], ids=["not synced", "foreign"])
+    async def test_unusable_pairing_falls_back_to_the_log_row(self, paired):
+        log = _make_log_entry(original_name="Tempo")
+        result = await self._run(paired_event_id=2, paired=paired, log=log)
+        assert result["planned"]["name"] == "Tempo"
+
+    async def test_log_row_wins_over_the_first_workout(self):
+        log = _make_log_entry(original_name="Tempo", original_duration_sec=7200, original_description=_POWER_TEXT)
+        result = await self._run(log=log, workouts=[_make_workout(name="Easy Ride")])
+        assert result["planned"] == {"name": "Tempo", "duration_min": 120, "power_target": _POWER_TARGET}
+
+    async def test_log_row_without_a_plan(self):
+        log = _make_log_entry(source="none", compliance="unplanned", original_name=None)
+        result = await self._run(log=log, workouts=[_make_workout()])
+        assert result["planned"] is None
+        assert result["compliance"]["overall"] == "unplanned"
+
+    @pytest.mark.parametrize(
+        "compliance, expected",
+        [
+            ("followed_adapted", {"name": "Short", "duration_min": 40, "power_target": _POWER_TARGET}),
+            ("modified", {"name": "Short", "duration_min": 40, "power_target": _POWER_TARGET}),
+            ("followed_original", {"name": "Zone 2 Ride", "duration_min": 60, "power_target": None}),
+        ],
+    )
+    async def test_adapted_log_row(self, compliance, expected):
+        log = _make_log_entry(
+            source="adapted",
+            compliance=compliance,
+            adapted_name="Short",
+            # The adapted description is never cut, so its length does not matter.
+            adapted_description=_POWER_TEXT.ljust(_CUT + 100, "x"),
+            adapted_duration_sec=2400,
+        )
+        result = await self._run(log=log)
+        assert result["planned"] == expected
+
+    async def test_ai_log_row_without_a_description(self):
+        log = _make_log_entry(source="ai", original_name="AI Ride", original_description=None)
+        result = await self._run(log=log)
+        assert result["planned"] == {"name": "AI Ride", "duration_min": 60, "power_target": None}
+
+    @pytest.mark.parametrize("length, expected", [(_CUT - 1, _POWER_TARGET), (_CUT, None)])
+    async def test_no_power_target_from_a_cut_description(self, length, expected):
+        log = _make_log_entry(original_description=_POWER_TEXT.ljust(length, "x"))
+        result = await self._run(log=log)
+        assert result["planned"]["power_target"] == expected
+
+    async def test_no_log_row_takes_the_lowest_id_of_the_sport(self):
+        workouts = [
+            _make_workout(name="Second", workout_id=3),
+            _make_workout(name="First", workout_id=2),
+            _make_workout(name="Run", workout_id=1, activity_type="Run"),
+        ]
+        result = await self._run(workouts=workouts)
+        assert result["planned"]["name"] == "First"
+
+
+# ---------------------------------------------------------------------------
 # _compute_compliance — pure unit tests (no DB, no async)
 # ---------------------------------------------------------------------------
 
@@ -616,6 +737,7 @@ class TestComputeCompliance:
 
         result = _compute_compliance(None, {"duration_min": 60}, None, None, None)
         assert result["overall"] == "unplanned"
+        assert result["note"] == "No planned workout is matched with this activity."
 
     def test_both_durations_none_returns_unknown(self):
         result = self._run(60, None)

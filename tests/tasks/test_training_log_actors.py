@@ -120,6 +120,13 @@ class TestActorFillTrainingLog:
         _run()
         assert _logs()["a1"].date == "2026-04-04"
 
+    def test_long_description_is_cut(self):
+        workout = _event(1)
+        workout.description = "x" * (TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN + 1)
+        _add(_wellness(), workout, _activity("a1"))
+        _run()
+        assert len(_logs()["a1"].original_description) == TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN
+
     def test_day_is_locked_until_all_rows_are_written(self):
         """A commit between the rows would release the lock, and a parallel run would add its own rows."""
         locked = []
