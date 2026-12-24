@@ -2,7 +2,6 @@
 resolves tenant, dispatches actors for supported event types.
 """
 
-import hmac
 import inspect
 import logging
 from typing import Any
@@ -11,6 +10,7 @@ import sentry_sdk
 from fastapi import Request
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from api.auth import secrets_match
 from api.dto import IntervalsWebhookEvent, IntervalsWebhookPayload
 from config import settings
 from data.db import Activity, ActivityAchievement, ActivityDetail, ActivityWeather, User, UserDTO, get_session
@@ -99,7 +99,7 @@ def _verify_webhook_secret(payload: IntervalsWebhookPayload) -> bool:
         )
         return True
 
-    if not payload.secret or not hmac.compare_digest(payload.secret, expected):
+    if not payload.secret or not secrets_match(payload.secret, expected):
         logger.warning(
             "Intervals webhook secret mismatch, dropping payload events=%d",
             len(payload.events),

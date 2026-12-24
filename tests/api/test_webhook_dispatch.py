@@ -1210,6 +1210,16 @@ class TestWebhookEndpointLogging:
         assert "77.36" not in log
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("secret", ["sécret", "\ud800"], ids=["non-ascii", "lone-surrogate"])
+    async def test_non_ascii_secret_is_a_usual_mismatch(self, secret):
+        lines, mock_dispatch = await self._post(
+            {"secret": secret, "events": [WELLNESS_UPDATED_EVENT]}, "_dispatch_wellness"
+        )
+
+        mock_dispatch.assert_not_called()
+        assert lines == ["Intervals webhook secret mismatch, dropping payload events=1"]
+
+    @pytest.mark.asyncio
     async def test_invalid_payload_does_not_log_secret(self):
         lines, mock_dispatch = await self._post(
             {"secret": WEBHOOK_SECRET, "events": [{"type": "WELLNESS_UPDATED", "records": [{"weight": 77.36}]}]},
