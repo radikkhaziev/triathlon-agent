@@ -73,6 +73,21 @@ def _format_validation_errors(exc: ValidationError) -> list[str]:
     return sanitized
 
 
+def _event_field_names(event: IntervalsWebhookEvent) -> str:
+    """Names of the top-level fields that have a value, for the first 5 records (``;`` between records).
+
+    The values are health data and must not get into the log. The one exception is the ``id`` of a
+    WELLNESS_UPDATED record: it is the day of the record, and it goes before the names.
+    """
+    records = event.records or event.sport_settings or ([event.activity] if event.activity else [])
+    is_wellness = event.type.strip().upper() == "WELLNESS_UPDATED"
+    parts: list[str] = []
+    for record in records[:5]:
+        names = ",".join(sorted(k for k, v in record.items() if v is not None))
+        parts.append(f"{record.get('id')}:{names}" if is_wellness else names)
+    return ";".join(parts)
+
+
 def _verify_webhook_secret(payload: IntervalsWebhookPayload) -> bool:
     """Compare ``payload.secret`` against ``INTERVALS_WEBHOOK_SECRET`` in constant time."""
     expected = settings.INTERVALS_WEBHOOK_SECRET.get_secret_value()
@@ -370,10 +385,12 @@ async def _handle_webhook_event(event: IntervalsWebhookEvent) -> None:
 
     if normalized_type not in _KNOWN_EVENT_TYPES:
         logger.info(
-            "Intervals webhook unknown event type=%s normalized=%s user_id=%s",
+            "Intervals webhook unknown event type=%s normalized=%s user_id=%s fields=%s event_fields=%s",
             event.type,
             normalized_type,
             user.id,
+            _event_field_names(event),
+            ",".join(sorted(event.model_extra or {})),
         )
         return
 
@@ -392,7 +409,7 @@ async def _handle_webhook_event(event: IntervalsWebhookEvent) -> None:
 
     logger.info(
         "Intervals webhook event type=%s normalized=%s user_id=%s athlete_id=%s "
-        "records=%d parsed=%d errors=%d timestamp=%s",
+        "records=%d parsed=%d errors=%d fields=%s timestamp=%s",
         event.type,
         normalized_type,
         user.id,
@@ -400,6 +417,7 @@ async def _handle_webhook_event(event: IntervalsWebhookEvent) -> None:
         len(event.records),
         parsed_count,
         len(parse_errors),
+        _event_field_names(event),
         event.timestamp,
     )
     if parse_errors:
@@ -451,7 +469,6 @@ async def intervals_webhook(request: Request) -> dict:
 
     try:
         raw_body = await request.json()
-        logger.warning("Intervals webhook raw body body=%s", raw_body)
     except Exception:
         raw = await request.body()
         logger.warning("Intervals webhook non-JSON body size=%d", len(raw))
