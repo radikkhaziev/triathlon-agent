@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -766,10 +767,13 @@ class ActivityDetail(Base):
                 value = detail_json[api_key]
                 setattr(row, col_name, coerce(value) if coerce else value)
 
-        # icu_zone_times is ZoneTime[] ({id, secs}) — extract seconds array
+        # icu_zone_times is ZoneTime[] ({id, secs}) — extract seconds array. Only "Z<n>" items are
+        # zones: "SS" is the sweet spot, and its time is already counted in the zones (#556).
         raw_zt = detail_json.get("icu_zone_times")
         if raw_zt and isinstance(raw_zt, list):
-            row.power_zone_times = [z.get("secs", 0) for z in raw_zt if isinstance(z, dict)]
+            row.power_zone_times = [
+                z.get("secs", 0) for z in raw_zt if isinstance(z, dict) and re.fullmatch(r"Z\d+", str(z.get("id")))
+            ]
 
         if intervals_json is not None:
             row.intervals = intervals_json

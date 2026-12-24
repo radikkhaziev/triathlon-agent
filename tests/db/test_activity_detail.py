@@ -149,6 +149,24 @@ class TestRunEfficiencyFactor:
         assert not ActivityDetail.save("i916", data, activity_type="Run").is_changed
 
 
+class TestPowerZoneTimes:
+    """Only the zones are stored: Intervals.icu adds the sweet spot as the item "SS" (#556)."""
+
+    @pytest.mark.parametrize("secs", [[1619, 556, 1027, 92, 4, 1, 8], [600, 900, 300, 60, 10]])
+    def test_sweet_spot_is_not_stored(self, secs):
+        _seed_activity("i918", "Ride")
+        items = [{"id": f"Z{n}", "secs": s} for n, s in enumerate(secs, start=1)]
+        data = {"icu_zone_times": [*items, {"id": "SS", "secs": 211}]}
+        assert ActivityDetail.save("i918", data, activity_type="Ride").row.power_zone_times == secs
+        assert not ActivityDetail.save("i918", data, activity_type="Ride").is_changed
+
+    def test_filter_uses_the_id_and_not_the_position(self):
+        _seed_activity("i919", "Ride")
+        items = [{"id": "SS", "secs": 211}, {"id": "Z1", "secs": 100}, {"id": "Z2", "secs": 50}]
+        result = ActivityDetail.save("i919", {"icu_zone_times": items}, activity_type="Ride")
+        assert result.row.power_zone_times == [100, 50]
+
+
 class TestActivityDetailPatch:
     """``patch`` adds webhook-only fields (rolling FTP, CTL/ATL snapshots, carbs)
     onto an existing row WITHOUT disturbing the EF/zone fields written by save().

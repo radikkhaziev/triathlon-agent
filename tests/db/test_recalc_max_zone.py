@@ -16,7 +16,7 @@ ROWS = {
     "run-empty": ("Run", None, {"hr_zone_times": HR7}, "Z2"),
     "run-no-zones": ("Run", "Z3", {}, "Z3"),
     "run-no-detail": ("Run", "Z3", None, "Z3"),
-    "ride-sweet-spot": ("Ride", "Z5", {"power_zone_times": [10, 20, 300, 20, 0, 900], "hr_zone_times": HR7}, "Z3"),
+    "ride-power": ("Ride", "Z5", {"power_zone_times": [10, 20, 300, 20, 0], "hr_zone_times": HR7}, "Z3"),
     "no-type": (None, "Z1", {"hr_zone_times": HR7}, "Z2"),
     "swim-shifted": ("Swim", "Z1", {"pace_zone_times": HR7}, "Z2"),
 }

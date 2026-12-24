@@ -1111,7 +1111,7 @@ def dominant_zone(
     On a tie the lower zone wins. None if there are fewer than 5 zones or no time in them.
     """
     if sport == "Ride" and power_zone_times:
-        zones = power_zone_times[:-1]  # the last value is the sweet spot, not a zone
+        zones = power_zone_times
     elif sport == "Swim" and pace_zone_times:
         zones = pace_zone_times
     else:
