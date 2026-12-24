@@ -1,12 +1,12 @@
 """Telegram webhook router."""
 
 import hashlib
-import hmac
 import logging
 
 from fastapi import APIRouter, Request, Response
 from telegram import Update
 
+from api.auth import secrets_match
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ async def telegram_webhook(request: Request) -> Response:
     # Verify secret token set during set_webhook.
     secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     expected = hashlib.sha256(settings.TELEGRAM_BOT_TOKEN.get_secret_value().encode()).hexdigest()[:32]
-    if not hmac.compare_digest(secret, expected):
+    if not secrets_match(secret, expected):
         return Response(status_code=403, content="Forbidden")
 
     data = await request.json()

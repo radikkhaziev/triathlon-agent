@@ -11,6 +11,15 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## A non-ASCII secret no longer causes a 500 response (#573, 2026-12-24)
+
+- **Problem** — `hmac.compare_digest` raises `TypeError` for a string with non-ASCII characters. A request without a correct secret could cause a 500 response, a traceback in the log and an error in Sentry.
+- **Fix** — `api/auth.py:secrets_match` compares bytes. Three checks use it: the secret of the Intervals.icu webhook, the `hash` of the Telegram `initData` and the secret token of the Telegram webhook.
+- **Response now** — the same as for a usual wrong value: 200 and the `secret mismatch` line for the Intervals.icu webhook, an anonymous user for the `initData`, 403 for the Telegram webhook.
+- **Tests** — `tests/api/test_secrets_match.py`, `tests/api/test_deps_init_data.py`, `tests/api/test_telegram_webhook.py`, `tests/api/test_webhook_dispatch.py::TestWebhookEndpointLogging`.
+
+---
+
 ## Adaptation check uses the zones of the athlete (#557, 2026-12-24)
 
 - **Source of the steps** — the morning report reads `workout_doc.steps`. The HumanGo text is the fallback. Since June 2026 the check skipped all Run and Ride workouts, because the enrichment replaces the HumanGo text in `description`.
