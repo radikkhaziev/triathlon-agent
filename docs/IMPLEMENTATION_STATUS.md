@@ -127,10 +127,23 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Morning report waits for the HRV and resting HR of today (#564, 2026-12-24)
+
+- **Problem** — Intervals.icu can send the sleep score before HRV and resting HR. The gate did not check them, and `recovery_score` exists without them, because it uses the history. On 2026-12-24 a report was sent 20 minutes before the HRV of that day arrived.
+- **Measured** — production, 2026-09-25 to 2026-12-24, 1570 reports of 22 athletes. In 27 reports the text says that the HRV of today is missing, but the final row has it: user 59 (Huawei) 18 of 85, user 80 (Garmin) 5 of 91, users 57, 78, 84 and 111 (Garmin) 1 each. This is a minimum, because a report does not always mention a missing HRV. The order of the webhooks is not known: each deploy removes the logs.
+- **Condition** — `tasks/actors/common.py:today_vitals_missing`: today has no HRV, but the athlete had one in the last 14 days (`NIGHT_DATA_LOOKBACK_DAYS`). The same rule applies to the resting HR, with its own history. A watch that sends no HRV does not delay the report.
+- **Wait** — the slot stays free. The webhook with the values schedules the report immediately. If they do not arrive in 30 minutes (`VITALS_WAIT_SEC`), `_actor_dispatch_morning_report_after_wait` schedules it without them. The compose delay of 10 minutes comes after that.
+- **Why a time limit** — user 59 gets HRV only on some days. Without a limit this athlete loses 3 to 28 of 85 reports, for each history rule that we checked.
+- **Known limits** — 30 minutes come from one case (31 minutes). The compose actor does not check HRV again. The text of a sent report does not change when HRV arrives later. If the first night data arrive after about 23:20 without HRV, the wait and the compose delay end after midnight and the day gets no report. The partial sleep duration of Huawei and Suunto is #580.
+- **After the deploy** — the worker log shows `has_hrv`, `has_rhr` and `after_wait` for each scheduled report. This is the state before the compose delay: values that arrive in those 10 minutes are in the report. After 2 weeks, repeat the measurement from the database (the text of the report against the final row), because the logs do not last.
+- **Tests** — `tests/tasks/test_night_data_ready.py`, `tests/tasks/test_morning_report_sentinel.py::TestDispatchAfterRecoveryScore`.
+
+---
+
 ## Morning report for athletes without a sleep score (#553, 2026-12-24)
 
 - **Problem** — the report started only when today's wellness row had a `sleep_score`. A COROS watch sends the sleep duration, HRV and resting HR, but no score, so the athlete never got a report.
-- **Condition** — `tasks/actors/common.py:night_data_ready`, the same for the dispatch gate and the compose actor: `recovery_score`, and a `sleep_score` or `sleep_secs > 0`. The duration counts only if the athlete has no sleep score in the last 14 days (`SLEEP_SCORE_LOOKBACK_DAYS`).
+- **Condition** — `tasks/actors/common.py:night_data_ready`, the same for the dispatch gate and the compose actor: `recovery_score`, and a `sleep_score` or `sleep_secs > 0`. The duration counts only if the athlete has no sleep score in the last 14 days (`NIGHT_DATA_LOOKBACK_DAYS`).
 - **Why not "score or duration" for all** — Garmin can send a partial duration in the night, before the score. On 2026-12-24 two athletes had 2.5 h and 1.5 h of sleep in the first record.
 - **Text of the report** — `get_recovery`, `get_wellness`, `get_wellness_range` and `get_training_log` leave out the sleep score when it is empty (also in the chat), and the morning prompt tells Claude to use `sleep_duration`.
 - **Not changed** — an athlete with no sleep data gets no report. Missed reports are not sent later.

@@ -4,7 +4,7 @@ import datetime as _dt
 import logging
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, select
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -241,6 +241,17 @@ class Wellness(Base):
             .limit(1)
         )
         return row_id is not None
+
+    @classmethod
+    @with_sync_session
+    def has_vitals_since(cls, user_id: int, dt: DateDTO, *, session: Session) -> tuple[bool, bool]:
+        """``(has_hrv, has_resting_hr)``: True if any row of the user from ``dt`` on has a value above zero."""
+        max_hrv, max_rhr = session.execute(
+            select(func.max(cls.hrv), func.max(cls.resting_hr)).where(
+                cls.user_id == user_id, cls.date >= dt.isoformat()
+            )
+        ).one()
+        return bool(max_hrv), bool(max_rhr)
 
     @classmethod
     def _apply_intervals_fields(cls, row: "Wellness", wellness: WellnessDTO) -> None:

@@ -14,7 +14,7 @@ from data.db import Activity, AthleteSettings, AthleteThresholdsDTO, User, UserD
 from data.metrics import calculate_banister_for_date, calculate_sport_load_series
 from tasks.dto import DateDTO, local_today
 
-from ._constants import SLEEP_SCORE_LOOKBACK_DAYS
+from ._constants import NIGHT_DATA_LOOKBACK_DAYS
 from .training_log import actor_fill_training_log, actor_fill_training_log_post
 
 logger = logging.getLogger(__name__)
@@ -80,8 +80,22 @@ def night_data_ready(row: Wellness, *, session: Session) -> bool:
         return True
     if not row.sleep_secs:
         return False
-    from_dt = date.fromisoformat(row.date) - timedelta(days=SLEEP_SCORE_LOOKBACK_DAYS)
+    from_dt = date.fromisoformat(row.date) - timedelta(days=NIGHT_DATA_LOOKBACK_DAYS)
     return not Wellness.has_sleep_score_since(row.user_id, from_dt, session=session)
+
+
+def today_vitals_missing(row: Wellness, *, session: Session) -> bool:
+    """True if ``row`` has no HRV or no resting HR, but the watch of the user sends them.
+
+    ``recovery_score`` does not show this: it uses the history, so it exists
+    without the values of today. Not a part of ``night_data_ready``, because the
+    compose actor must accept a report that is sent after ``VITALS_WAIT_SEC``.
+    """
+    if row.hrv and row.resting_hr:
+        return False
+    from_dt = date.fromisoformat(row.date) - timedelta(days=NIGHT_DATA_LOOKBACK_DAYS)
+    sends_hrv, sends_rhr = Wellness.has_vitals_since(row.user_id, from_dt, session=session)
+    return (sends_hrv and not row.hrv) or (sends_rhr and not row.resting_hr)
 
 
 @dramatiq.actor(queue_name="default")
