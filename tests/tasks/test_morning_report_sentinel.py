@@ -129,13 +129,14 @@ class TestDispatchAfterRecoveryScore:
 
     @staticmethod
     def _row(**fields) -> MagicMock:
-        return MagicMock(spec=Wellness, **fields)
+        return MagicMock(spec=Wellness, **{"user_id": 48, "date": _TODAY.isoformat(), "sleep_secs": 28000, **fields})
 
-    def _dispatch(self, row, dt: date = _TODAY) -> tuple[MagicMock, MagicMock]:
+    def _dispatch(self, row, dt: date = _TODAY, *, has_scores: bool = True) -> tuple[MagicMock, MagicMock]:
         session = _session_returning(row)
         with (
             patch.object(wellness_mod, "local_today", return_value=_TODAY),
             patch.object(wellness_mod, "get_sync_session", return_value=session),
+            patch.object(Wellness, "has_sleep_score_since", return_value=has_scores),
             patch("tasks.actors.reports.actor_compose_user_morning_report.send_with_options") as send,
         ):
             wellness_mod._dispatch_morning_report_if_ready(_user(), dt)
@@ -157,9 +158,27 @@ class TestDispatchAfterRecoveryScore:
         session.commit.assert_not_called()
         send.assert_not_called()
 
-    def test_skips_without_sleep_score(self):
+    def test_skips_duration_only_for_user_with_scores(self):
+        """Garmin can send a partial duration in the night, before the score."""
         row = self._row(sleep_score=None, recovery_score=57.0, ai_recommendation=None)
-        _, send = self._dispatch(row)
+        session, send = self._dispatch(row)
+
+        assert row.ai_recommendation is None
+        session.commit.assert_not_called()
+        send.assert_not_called()
+
+    def test_schedules_duration_only_for_user_without_scores(self):
+        """COROS sends no sleep score at all (#553)."""
+        row = self._row(sleep_score=None, recovery_score=57.0, ai_recommendation=None)
+        session, send = self._dispatch(row, has_scores=False)
+
+        assert row.ai_recommendation.startswith("__scheduled__:")
+        session.commit.assert_called_once()
+        send.assert_called_once()
+
+    def test_skips_without_any_sleep_data(self):
+        row = self._row(sleep_score=None, sleep_secs=None, recovery_score=57.0, ai_recommendation=None)
+        _, send = self._dispatch(row, has_scores=False)
         send.assert_not_called()
 
     def test_skips_when_slot_already_taken(self):

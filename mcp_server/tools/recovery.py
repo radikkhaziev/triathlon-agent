@@ -23,16 +23,19 @@ async def get_recovery(date: str) -> dict:
         h, m = divmod(row.sleep_secs // 60, 60)
         sleep_duration = f"{h}h {m}m" if h else f"{m}m"
 
-    return {
+    out = {
         "date": date,
         "score": row.recovery_score,
         "category": row.recovery_category,
         "recommendation": row.recovery_recommendation,
         "readiness_score": row.readiness_score,
         "readiness_level": row.readiness_level,
-        "sleep_score": row.sleep_score,
         "sleep_duration": sleep_duration,
         "ess_today": row.ess_today,
         "banister_recovery": row.banister_recovery,
         "ai_recommendation": row.ai_recommendation,
     }
+    # Some watches (COROS) send no sleep score. With a null here Claude writes "no sleep score" in the report.
+    if row.sleep_score is not None:
+        out["sleep_score"] = row.sleep_score
+    return out

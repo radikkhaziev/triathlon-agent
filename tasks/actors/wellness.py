@@ -16,7 +16,13 @@ from data.metrics import combined_recovery_score, rhr_baseline, rmssd_flatt_esco
 from tasks.dto import ORMDTO, DateDTO, local_today
 
 from ._constants import MORNING_REPORT_DELAY_SEC, SETTINGS_SYNC_MAX_AGE
-from .common import CATEGORY_TO_READINESS, _actor_update_banister_ess, actor_after_activity_update, is_user_dormant
+from .common import (
+    CATEGORY_TO_READINESS,
+    _actor_update_banister_ess,
+    actor_after_activity_update,
+    is_user_dormant,
+    night_data_ready,
+)
 from .endurance import actor_snapshot_endurance_scores
 from .reports import actor_compose_user_morning_report
 
@@ -308,7 +314,7 @@ def actor_user_wellness(
 
 
 def _dispatch_morning_report_if_ready(user: UserDTO, dt: date) -> None:
-    """Schedule today's morning report once sleep + recovery score are in.
+    """Schedule today's morning report once the night data are in (``night_data_ready``).
 
     Intervals.icu sometimes recomputes yesterday's CTL/ATL shortly after
     wake-up (late activities, late HRV). `recompute_today_loads` uses
@@ -330,8 +336,7 @@ def _dispatch_morning_report_if_ready(user: UserDTO, dt: date) -> None:
         ).scalar_one_or_none()
         if (
             not locked
-            or locked.sleep_score is None
-            or locked.recovery_score is None
+            or not night_data_ready(locked, session=session)
             or not _is_free_for_morning_report(locked.ai_recommendation)
         ):
             return

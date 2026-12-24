@@ -14,6 +14,11 @@ from datetime import timedelta
 # the docstrings on ``_is_free_for_morning_report`` / ``_dispatch_morning_report_if_ready``.
 MORNING_REPORT_DELAY_SEC = 10 * 60
 
+# A user without a single sleep score in this many days has a watch that does not
+# send one (COROS). Only for such a user sleep duration alone means that the night
+# is over, see ``night_data_ready``.
+SLEEP_SCORE_LOOKBACK_DAYS = 14
+
 # ``actor_user_wellness`` re-fetches sport settings from the Intervals.icu API
 # only when the newest ``athlete_settings.synced_at`` is older than this.
 # Changes normally arrive via the SPORT_SETTINGS_UPDATED webhook (full payload

@@ -25,7 +25,7 @@ Athlete profile:
 - Sports: {sports}
 {goals_block}
 - LTHR Run: {lthr_run}, LTHR Bike: {lthr_bike}, FTP: {ftp}W, CSS: {css}s/100m
-- Data source: Intervals.icu (Garmin wearable sync)
+- Data source: Intervals.icu (wearable sync)
 
 Important context on training load data:
 - CTL, ATL, TSB, and ramp rate come directly from Intervals.icu (impulse-response model,
@@ -37,7 +37,8 @@ Important context on training load data:
 
 Используй доступные tools чтобы собрать данные о состоянии атлета.
 Рекомендуемая последовательность:
-1. get_recovery(date='{today}') — текущий recovery score и категория
+1. get_recovery(date='{today}') — текущий recovery score и категория.
+   Нет sleep_score в ответе → не упоминай оценку сна, говори о sleep_duration.
 2. get_hrv_analysis(date='{today}') — HRV статус (Flatt & Esco baseline)
 3. get_rhr_analysis(date='{today}') — пульс покоя
 4. get_training_load(date='{today}') — CTL/ATL/TSB/ramp_rate + per-sport CTL + блок strain

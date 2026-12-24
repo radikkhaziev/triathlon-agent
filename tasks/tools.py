@@ -32,7 +32,8 @@ MORNING_TOOLS = [
         "name": "get_recovery",
         "description": (
             "Get composite recovery score and training recommendation for a date. "
-            "Recovery score (0-100) combines: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20%. "
+            "Recovery score (0-100) combines: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20% "
+            "(weights renormalize when a component is missing). "
             "Categories: excellent >85, good 70-85, moderate 40-70, low <40."
         ),
         "input_schema": {

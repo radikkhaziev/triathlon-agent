@@ -76,6 +76,12 @@ class TestRenderGoalsBlock:
         assert "RACE_A" not in out
 
 
+class TestMorningPromptSleepRule:
+    def test_missing_sleep_score_is_not_mentioned(self) -> None:
+        """AC of #553: `get_recovery` leaves out an empty sleep score, and the report must not write about it."""
+        assert "Нет sleep_score в ответе → не упоминай оценку сна" in SYSTEM_PROMPT_V2
+
+
 class TestMorningPromptGoalRule:
     def test_states_which_goal_to_report(self) -> None:
         """AC of #537: several goals in `get_goal_progress` → one named goal in the report."""

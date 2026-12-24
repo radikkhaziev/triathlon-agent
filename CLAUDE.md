@@ -196,7 +196,8 @@ Auth: `X-Telegram-Bot-Api-Secret-Token` header (SHA256 of bot token, first 32 he
 ```
 WELLNESS_UPDATED webhook → actor_user_wellness (per-user) → RHR/HRV group
   → completion callback _actor_update_recovery_score(dispatch_report=True)
-  → today + sleep_score + recovery_score + free slot → `__scheduled__` sentinel
+  → today + night_data_ready (recovery_score + sleep_score; sleep_secs if no sleep_score in 14 days) + free slot
+  → `__scheduled__` sentinel
   → actor_compose_user_morning_report.send_with_options(delay=10 min)
   → Dramatiq actor (sync) → MCPTool (sync HTTP to /mcp)
   → MCPAuthMiddleware → User.get_by_mcp_token → set_current_user_id
