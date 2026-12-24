@@ -98,7 +98,7 @@ TSB zones (5-band, mirrors frontend `LoadDetail.tsx::TSB_ZONES`): `<−30 risk (
 
 **RHR** — Inverted vs HRV: elevated RHR = red. 3-day-smoothed RHR vs 30-day baseline (also shifted by the smoothing length), ±0.5 SD. DTO exposes `rhr_today_smoothed` alongside raw `rhr_today` so dashboards can show "smoothed 62 (raw 70)" when classifying.
 
-**Recovery Score (0-100)** — Weights: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20%.
+**Recovery Score (0-100)** — Weights: RMSSD 35%, Banister 25%, RHR 20%, Sleep 20%. Without a Banister value or a sleep score, the other weights are renormalised (`data/metrics.py:recovery_score_weights`).
 Categories: excellent >85, good 70-85, moderate 40-70, low <40.
 Recommendations: zone2_ok / zone1_long / zone1_short / skip.
 

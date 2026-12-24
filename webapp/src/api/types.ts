@@ -93,8 +93,12 @@ export interface AuthMeResponse {
 }
 
 // Recovery
+export type RecoveryComponent = 'rmssd' | 'banister' | 'rhr' | 'sleep'
+
 export interface RecoveryData {
   score: number | null
+  // Whole percent, only the components the backend used. null = no score.
+  weights: Partial<Record<RecoveryComponent, number>> | null
 }
 
 // HRV

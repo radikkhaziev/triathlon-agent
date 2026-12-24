@@ -60,6 +60,9 @@ async def _seed_wellness(
     recovery_category: str | None = "moderate",
     banister_recovery: float | None = None,
     ai_recommendation: str | None = None,
+    recovery_score: float | None = 72.0,
+    sleep_score: int | None = None,
+    hrv: float | None = 52.0,
 ) -> None:
     """Insert a wellness row directly (mirrors test_dashboard._seed_wellness —
     `recovery_*` is computed locally, not via the Intervals DTO)."""
@@ -70,13 +73,14 @@ async def _seed_wellness(
                 date=_SEED_DATE,
                 ctl=60.0,
                 atl=50.0,
-                recovery_score=72.0,
+                recovery_score=recovery_score,
                 recovery_category=recovery_category,
                 readiness_score=62,
                 readiness_level=readiness_level,
                 banister_recovery=banister_recovery,
                 ai_recommendation=ai_recommendation,
-                hrv=52.0,
+                hrv=hrv,
+                sleep_score=sleep_score,
                 updated=datetime.now(timezone.utc),
             )
         )
@@ -236,6 +240,41 @@ class TestBanisterScale:
         b = data["stress"]["banister_recovery"]
         assert 0.0 <= b <= 100.0
         assert b == 80.6
+
+
+class TestRecoveryWeights:
+    """`recovery.weights` holds only the components of the score, in whole percent (#563)."""
+
+    @pytest.mark.parametrize(
+        "banister, sleep, expected",
+        [
+            (68.0, 80, {"rmssd": 35, "banister": 25, "rhr": 20, "sleep": 20}),
+            (68.0, None, {"rmssd": 44, "banister": 31, "rhr": 25}),
+            (None, None, {"rmssd": 64, "rhr": 36}),
+            # Ordinary rounding, so the sum is 101. Equal weights stay equal.
+            (None, 80, {"rmssd": 47, "rhr": 27, "sleep": 27}),
+        ],
+    )
+    async def test_weights_follow_used_components(self, client, banister, sleep, expected):
+        await _seed_wellness(banister_recovery=banister, sleep_score=sleep)
+        data = await _get(client)
+
+        assert data["recovery"] == {"score": 72.0, "weights": expected}
+
+    async def test_no_score_means_no_weights(self, client):
+        await _seed_wellness(recovery_score=None, banister_recovery=68.0, sleep_score=80)
+        data = await _get(client)
+
+        assert data["recovery"] == {"score": None, "weights": None}
+
+    async def test_hrv_counts_without_measurement_today(self, client):
+        """The card shows «—» for HRV here, but the score still used its status."""
+        await _seed_wellness(hrv=None, banister_recovery=68.0, sleep_score=80)
+        await _seed_analysis(hrv_status="green", rhr_status="green", rmssd_60d=45.0)
+        data = await _get(client)
+
+        assert data["hrv"]["delta_pct"] is None
+        assert data["recovery"]["weights"]["rmssd"] == 35
 
 
 class TestMeaningTemplates:
