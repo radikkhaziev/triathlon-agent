@@ -1,18 +1,7 @@
 from datetime import date
 
-from data.db import (
-    ActivityDetail,
-    AiWorkout,
-    AthleteGoal,
-    AthleteSettings,
-    ThresholdFreshnessDTO,
-    User,
-    UserDTO,
-    WellnessPostDTO,
-    get_sync_session,
-)
+from data.db import AiWorkout, AthleteGoal, AthleteSettings, ThresholdFreshnessDTO, User, UserDTO, WellnessPostDTO
 from data.intervals.dto import PlannedWorkoutDTO
-from data.metrics import dominant_zone
 from data.ramp_tests import create_ramp_test
 from data.sport_map import LOWER_TO_INTERVALS, RAMP_PRIORITY, RAMP_SUPPORTED_INTERVALS
 from tasks.dto import local_today
@@ -237,12 +226,3 @@ def detect_compliance(log, activity) -> str:
             return "followed_original"
 
     return "modified"
-
-
-def compute_max_zone_sync(activity_id: int | str, sport: str | None = None) -> str | None:
-    """Sync version: determine the zone where the athlete spent the most time."""
-    with get_sync_session() as session:
-        detail = session.get(ActivityDetail, activity_id)
-    if not detail:
-        return None
-    return dominant_zone(sport, detail.hr_zone_times, detail.power_zone_times, detail.pace_zone_times)
