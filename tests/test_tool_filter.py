@@ -1,72 +1,40 @@
 """Tests for bot/tool_filter.py — tool group selection and filtering."""
 
+import re
+
 import pytest
 
+from bot import tool_filter
+from bot.prompts import get_static_system_prompt
 from bot.tool_filter import ALWAYS_INCLUDE, TOOL_GROUPS, filter_tools, select_tool_groups
 
 
 class TestSelectToolGroups:
-    def test_core_always_included(self):
-        groups = select_tool_groups("привет")
-        assert "core" in groups
-        assert "tracking" in groups
-
     def test_plain_message_only_always_included(self):
         groups = select_tool_groups("как дела?")
         assert groups == ALWAYS_INCLUDE
 
-    def test_workout_keywords(self):
-        groups = select_tool_groups("создай тренировку на велосипед")
-        assert "workouts" in groups
+    def test_empty_message(self):
+        groups = select_tool_groups("")
+        assert groups == ALWAYS_INCLUDE
 
-    def test_workout_plan(self):
-        assert "workouts" in select_tool_groups("план на завтра")
+    def test_analysis_always_included(self):
+        assert "analysis" in select_tool_groups("привет")
 
-    def test_workout_exercise(self):
-        assert "workouts" in select_tool_groups("упражнения для ягодиц")
-
-    def test_analysis_trend(self):
-        assert "analysis" in select_tool_groups("покажи тренд эффективности")
-
-    def test_analysis_zone(self):
-        assert "analysis" in select_tool_groups("какие у меня зоны?")
-
-    def test_analysis_weight(self):
-        assert "analysis" in select_tool_groups("как мой вес?")
-
-    def test_analysis_dfa(self):
-        assert "analysis" in select_tool_groups("dfa alpha1 results")
-
-    def test_analysis_threshold(self):
-        assert "analysis" in select_tool_groups("мои пороги устарели?")
+    def test_admin_not_included_without_keywords(self):
+        assert "admin" not in select_tool_groups("создай интервальную тренировку на завтра")
 
     def test_admin_issue(self):
         assert "admin" in select_tool_groups("создай issue про баг")
 
-    def test_admin_github(self):
-        assert "admin" in select_tool_groups("github issues")
+    def test_admin_github_case_insensitive(self):
+        assert "admin" in select_tool_groups("GitHub issues")
 
     def test_admin_ramp(self):
         assert "admin" in select_tool_groups("нужен ramp тест")
 
-    def test_tracking_mood(self):
-        assert "tracking" in select_tool_groups("как мой mood?")
-
-    def test_tracking_iqos(self):
-        assert "tracking" in select_tool_groups("сколько стиков сегодня?")
-
-    def test_multiple_groups(self):
-        # Two non-always groups in one message: `тренд` → analysis, `issue` → admin.
-        groups = select_tool_groups("создай issue про серую зону и покажи тренд")
-        assert "analysis" in groups
-        assert "admin" in groups
-
-    def test_case_insensitive(self):
-        assert "analysis" in select_tool_groups("Покажи DECOUPLING данные")
-
-    def test_empty_message(self):
-        groups = select_tool_groups("")
-        assert groups == ALWAYS_INCLUDE
+    def test_admin_update_zones(self):
+        assert "admin" in select_tool_groups("обнови зоны")
 
     @pytest.mark.parametrize(
         "message",
@@ -81,6 +49,27 @@ class TestSelectToolGroups:
         tools = [{"name": "get_activities"}, {"name": "get_activity_details"}, {"name": "get_efficiency_trend"}]
         names = {t["name"] for t in filter_tools(tools, select_tool_groups(message))}
         assert {"get_activities", "get_activity_details"} <= names
+
+    @pytest.mark.parametrize(
+        "message, required_tool",
+        [
+            # The three messages of #549.
+            ("создай интервальную тренировку на завтра", "get_efficiency_trend"),
+            ("финишировал сегодня, 3 место", "tag_race"),
+            ("удали старт в мае", "delete_race_goal"),
+            # Other wordings without any old `analysis` keyword.
+            ("сделай темповую на завтра", "get_efficiency_trend"),
+            ("добавь старт 15 мая, категория A", "suggest_race"),
+            ("как я выступил в прошлом году?", "get_races"),
+            # The answer to a question of the bot has no keyword at all.
+            ("да", "delete_race_goal"),
+        ],
+    )
+    def test_prompt_tools_available_without_keywords(self, message, required_tool):
+        """#549: the tool that the chat prompt requires passes the filter, whatever the wording."""
+        tools = [{"name": name} for names in TOOL_GROUPS.values() for name in names]
+        names = {t["name"] for t in filter_tools(tools, select_tool_groups(message))}
+        assert required_tool in names
 
 
 class TestFilterTools:
@@ -139,3 +128,44 @@ class TestToolGroupIntegrity:
         assert "get_hrv_analysis" in core
         assert "get_scheduled_workouts" in core
         assert "get_activity_details" in core
+
+    def test_keywords_point_to_keyword_gated_groups(self):
+        """A keyword for a group that is always included, or that does not exist, is dead code."""
+        gated = set(TOOL_GROUPS) - tool_filter.ALWAYS_INCLUDE
+        for keyword, groups in tool_filter.KEYWORD_TO_GROUPS.items():
+            assert set(groups) <= gated, f"keyword {keyword!r} points to {groups}, only {sorted(gated)} need keywords"
+
+
+async def _registered_tool_names() -> set[str]:
+    import mcp_server.server  # noqa: F401  (registers the tools)
+    from mcp_server.app import mcp
+
+    return {t.name for t in await mcp.list_tools()}
+
+
+def _prompt_tools_behind_keywords(prompt: str, registered: set[str]) -> set[str]:
+    """Registered MCP tools that ``prompt`` names and that the filter does not always send."""
+    always = {name for group in tool_filter.ALWAYS_INCLUDE for name in TOOL_GROUPS[group]}
+    mentioned = {name for name in registered if re.search(rf"\b{re.escape(name)}\b", prompt)}
+    return mentioned - always
+
+
+class TestChatPromptTools:
+    """Guard against drift between ``_STATIC_PROMPT_CHAT`` and the tool filter (#549).
+
+    If the chat prompt tells the model to call a tool, the filter must send that tool
+    with each message. A tool behind keywords is not there when the wording has no keyword.
+    """
+
+    async def test_chat_prompt_tools_are_always_included(self):
+        hidden = _prompt_tools_behind_keywords(get_static_system_prompt(), await _registered_tool_names())
+        assert not hidden, (
+            f"_STATIC_PROMPT_CHAT names tools that the filter does not always send: {sorted(hidden)}. "
+            "Move them to a group of ALWAYS_INCLUDE or remove them from the prompt."
+        )
+
+    async def test_guard_reports_keyword_gated_tool(self):
+        """The guard reports a tool behind keywords and passes a tool that is always sent."""
+        registered = await _registered_tool_names()
+        prompt = "Call `create_github_issue`, then get_wellness(). Not a tool: get_wellness_extra."
+        assert _prompt_tools_behind_keywords(prompt, registered) == {"create_github_issue"}
