@@ -291,11 +291,12 @@ def _power_pct_to_zone(pct: float) -> int:
 
 
 def _target_mid(target: dict) -> float | None:
-    """Middle of a step target: `{low, high}` (HumanGo text), `{start, end}`, `{start}` or `{value}`."""
-    low = target.get("low", target.get("start"))
+    """Middle of a step target: `{low, high}` (HumanGo text), `{start, end}`, `{start}` or `{value}`.
+
+    Our workouts from before 2026-05-12 have the range as `{value, end}`: `value` is the low limit.
+    """
+    low = target.get("low", target.get("start", target.get("value")))
     high = target.get("high", target.get("end"))
-    if low is None and high is None:
-        low = target.get("value")
     low = high if low is None else low
     high = low if high is None else high
     if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):

@@ -455,6 +455,7 @@ class TestZoneEstimation:
             ({"start": 85, "end": 89, "units": "%lthr"}, 2),
             ({"start": 92, "units": "%lthr"}, 3),
             ({"value": 92, "units": "%lthr"}, 3),
+            ({"value": 85, "end": 93, "units": "%lthr"}, 2),  # old range, the end alone is Z3
             ({"target": "hr", "value": 92, "units": "%lthr"}, 3),
             ({"start": 75, "end": 80, "units": "%hr"}, 2),  # 147 bpm
             ({"value": 4, "units": "hr_zone"}, 4),
@@ -471,6 +472,7 @@ class TestZoneEstimation:
         [
             ({"start": 65, "end": 78, "units": "%ftp"}, 2),
             ({"value": 95, "units": "%ftp"}, 4),
+            ({"value": 70, "end": 78, "units": "%ftp"}, 2),  # old range, the end alone is Z3
             ({"value": 200, "units": "w"}, 3),
             ({"start": 120, "end": 190, "units": "w"}, 2),
             ({"value": 3, "units": "power_zone"}, 3),
