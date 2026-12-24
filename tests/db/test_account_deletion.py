@@ -1,11 +1,17 @@
 """Data deletion on request: what goes, what stays, whose data is touched."""
 
+import threading
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from sqlalchemy import event
 
 import data.account_deletion as account_deletion
+import data.db.common as db_common
 from data.account_deletion import ERASED_BY_ACTIVITY, ERASED_BY_USER, KEPT, erase_user_data
 from data.db import (
     Activity,
@@ -22,6 +28,7 @@ from data.db import (
     StarTransaction,
     TrainingLog,
     User,
+    UserFact,
     Wellness,
     WorkoutCard,
     get_sync_session,
@@ -172,6 +179,77 @@ def test_workout_pages_go_unless_another_athlete_shares_them(avatar_dir, monkeyp
 
     assert not own.exists()
     assert shared.exists()
+
+
+class TestParallelFactSave:
+    """``save_with_cap`` and ``erase_user_data`` lock ``users`` first, so they cannot deadlock (#548)."""
+
+    @pytest.fixture(autouse=True)
+    def _user_with_a_fact(self, avatar_dir):
+        """Without an active fact in the topic the save locks no row of ``user_facts``."""
+
+        def set_timeout(connection):
+            """A hang must fail the test, not stop the test run."""
+            connection.exec_driver_sql("SET LOCAL lock_timeout = '10s'")
+
+        event.listen(db_common._sync_engine, "begin", set_timeout)
+        _add(User(id=2, chat_id="222", role="athlete"))
+        self._save("old fact")
+
+    @staticmethod
+    def _save(fact: str = "new fact") -> None:
+        UserFact.save_with_cap(2, "job", fact)
+
+    @staticmethod
+    @contextmanager
+    def _paused_before(statement: str) -> Iterator[tuple[threading.Event, Callable[[], None]]]:
+        """Stop the first query that starts with ``statement`` until ``release`` is called."""
+        reached, released = threading.Event(), threading.Event()
+
+        def pause(conn, cursor, sql, *_):
+            if sql.startswith(statement) and not reached.is_set():
+                reached.set()
+                released.wait(10)
+
+        event.listen(db_common._sync_engine, "before_cursor_execute", pause)
+        try:
+            yield reached, released.set
+        finally:
+            released.set()
+
+    @staticmethod
+    def _is_request_open() -> bool:
+        with get_sync_session() as session:
+            return session.get(User, 2).data_erasure_requested_at is not None
+
+    def test_erasure_starts_during_a_save(self):
+        with ThreadPoolExecutor(2) as pool, self._paused_before("INSERT INTO user_facts") as (reached, release):
+            save = pool.submit(self._save)
+            assert reached.wait(5)
+            _request_erasure(2)
+            erasure = pool.submit(erase_user_data, 2)
+            wait([erasure], timeout=0.5)  # time to reach the lock
+            release()
+            save.result(timeout=15)
+            assert erasure.result(timeout=15) is True
+
+        assert _count(UserFact, 2) == 0
+        assert not self._is_request_open()
+
+    def test_save_starts_during_an_erasure(self):
+        User.erase_personal_data(2)
+        with ThreadPoolExecutor(2) as pool, self._paused_before("DELETE FROM user_facts") as (reached, release):
+            erasure = pool.submit(erase_user_data, 2)
+            assert reached.wait(5)
+            save = pool.submit(self._save)
+            wait([save], timeout=0.5)  # time to reach the lock
+            release()
+            assert erasure.result(timeout=15) is True
+            with pytest.raises(ValueError, match="user is not active"):
+                save.result(timeout=15)
+
+        assert _count(UserFact, 2) == 0
+        assert not self._is_request_open()
 
 
 async def test_only_old_open_requests_are_overdue():
