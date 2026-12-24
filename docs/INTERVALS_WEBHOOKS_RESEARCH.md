@@ -142,7 +142,14 @@ Sample: A.8. DTO: `SportSettingsDTO`. Приходят настройки все
 
 ## Как получить новый sample
 
-`docker compose logs -f api | grep "Intervals webhook"`: строка `raw body` содержит полный payload. В ней есть `secret` и данные о здоровье, перед публикацией их надо убрать.
+Полного payload в логе нет (#562): в нём `secret` и данные о здоровье. Форму события показывает `docker compose logs -f api | grep "Intervals webhook"`:
+
+- `fields=` в итоговой строке события — имена полей верхнего уровня, у которых есть значение. Записи разделены `;`, показаны первые 5. У `WELLNESS_UPDATED` перед именами стоит день записи: `2026-04-15:hrv,id`;
+- строка `DTO parse errors` — путь и тип ошибки для элементов `records[]`, которые не прошли DTO. `activity` и `sportSettings[]` она не проверяет.
+
+Для `APP_SCOPE_CHANGED` поле `fields=` пустое: данные лежат в полях самого события. Для неизвестного типа события пишется строка `unknown event type`: в ней тот же `fields=` и `event_fields=` — имена ключей события, которых нет в `IntervalsWebhookEvent`.
+
+Полный образец из прода не получить, а локальный запуск вебхуков не видит: Intervals.icu шлёт их на адрес из Manage App. Для образца нужно отдельное приложение Intervals.icu, у которого адрес вебхука ведёт через туннель на локальный запуск (способ не проверен). Перед публикацией уберите `secret` и данные о здоровье.
 
 Провоцирование: переименовать активность → `ACTIVITY_UPDATED`; re-analyze или правка TSS → `ACTIVITY_ANALYZED`; добавить тренировку в календарь → `CALENDAR_UPDATED`; изменить FTP → `SPORT_SETTINGS_UPDATED`; изменить права в Connected Apps → `APP_SCOPE_CHANGED`.
 
