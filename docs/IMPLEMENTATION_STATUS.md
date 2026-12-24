@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## The zone label of a training log row follows the zone times (#559, 2026-12-24)
+
+- **Problem** — a row created before the zone times of its activity kept an empty `actual_max_zone_time`. In the personal patterns it goes to the group `unknown`. This was mostly the bootstrap of new athletes: 34% of the rows created later than 2 days after the activity, and 0.6% of the others. Most of the empty labels in the daily flow came from the old algorithm, which #533 replaced.
+- **Now** — `actor_fill_training_log` also updates the label of the rows that exist. Each change of the activity details already started this actor. The runs for one day go one after another, so the last run sees both the row and the zone times.
+- **Not changed** — the plan, the compliance and the PRE and POST fields of the row. Without usable zone times the row keeps its label, as in `scripts/recalc_max_zone.py`.
+- **Known limit** — `ACTIVITY_UPDATED` and `ACTIVITY_ANALYZED` do not load the details again. Changed zone times come only with a repeated `ACTIVITY_UPLOADED`, `sync-activities --force` or the bootstrap.
+- **After the deploy** — make a backup, then run `python -m scripts.recalc_max_zone`. If it reports changes, run it with `--apply`. To check the fix, use the bootstrap of a new athlete: the daily flow shows almost no empty labels without the fix too.
+- **Tests** — `tests/tasks/test_training_log_actors.py::TestZoneLabel`.
+
+---
+
 ## Adaptation check uses the zones of the athlete (#557, 2026-12-24)
 
 - **Source of the steps** — the morning report reads `workout_doc.steps`. The HumanGo text is the fallback. Since June 2026 the check skipped all Run and Ride workouts, because the enrichment replaces the HumanGo text in `description`.

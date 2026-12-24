@@ -479,15 +479,6 @@ class TrainingLog(Base):
 
     @classmethod
     @dual
-    def get_logged_activity_ids(cls, user_id: int, activity_ids: list[str], *, session: Session) -> set[str]:
-        """Which of these activities have a row, on any date."""
-        result = session.execute(
-            select(cls.actual_activity_id).where(cls.user_id == user_id, cls.actual_activity_id.in_(activity_ids))
-        )
-        return set(result.scalars().all())
-
-    @classmethod
-    @dual
     def get_range(
         cls,
         user_id: int,
