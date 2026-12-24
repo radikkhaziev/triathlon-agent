@@ -416,8 +416,9 @@ class TestMCPToolGenerateMorningReport:
         # Request shape (Sonnet 5 migration): migrated model, doubled budget,
         # adaptive thinking left on for the tool loop (no explicit ``thinking``).
         kwargs = mock_client.messages.create.call_args.kwargs
-        assert kwargs["model"] == "claude-sonnet-5-5"
+        assert kwargs["model"] == "claude-sonnet-5-6"
         assert kwargs["max_tokens"] == 8192
+        assert kwargs["output_config"] == {"effort": "medium"}
         assert "thinking" not in kwargs
 
     def test_report_loop_caches_prefix_and_tail(self):
@@ -519,8 +520,9 @@ class TestMCPToolGenerateMorningReport:
 
         assert result == "Weekly report."
         kwargs = mock_client.messages.create.call_args.kwargs
-        assert kwargs["model"] == MCPTool.WEEKLY_MODEL == "claude-sonnet-5-5"
+        assert kwargs["model"] == MCPTool.WEEKLY_MODEL == "claude-sonnet-5-6"
         assert kwargs["max_tokens"] == 8192
+        assert kwargs["output_config"] == {"effort": "medium"}
         assert kwargs["cache_control"] == {"type": "ephemeral"}
         assert "thinking" not in kwargs
 

@@ -57,7 +57,7 @@ GET  /api/sleep-trend?days=90           — sleep duration + score trend (1-365 
 GET  /api/body-trend?days=90            — weight / body fat / VO2max / steps trend (1-365 days)
 GET  /api/race-plan?goal_id=            — latest race execution plan of the goal, 404 if none. See `docs/RACE_PLAN_SPEC.md`
 GET  /api/race-plan/inheritable-conditions?goal_id= — up to 5 past races of the same sport to pre-fill the conditions form
-POST /api/race-plan/generate            — generate a race plan, synchronous Claude call (5-15 s). `require_athlete`
+POST /api/race-plan/generate            — generate a race plan, synchronous Claude call (20-25 s, twice that with a retry). `require_athlete`
 GET  /api/weekly-reports?limit=20&before= — weekly report archive, newest first, cursor `next_before`. `require_athlete`
 GET  /api/weekly-reports/{week_start}   — full markdown of one week (Monday date) or 404. `require_athlete`
 POST /api/jobs/refresh-wellness         — re-sync today's wellness (Dramatiq, fire-and-forget). 60 s per-user cooldown → 429. `require_athlete`

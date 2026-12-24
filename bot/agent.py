@@ -17,7 +17,7 @@ import sentry_sdk
 from bot.prompts import get_static_system_prompt, render_athlete_block
 from bot.tool_filter import filter_tools, select_tool_groups
 from bot.tools import MCPClient
-from config import CLAUDE_MODEL, settings
+from config import CLAUDE_EFFORT_AGENT, CLAUDE_MODEL, settings
 from data.db import ApiUsageDaily, ChatTurn
 
 logger = logging.getLogger(__name__)
@@ -94,6 +94,7 @@ class ClaudeAgent:
         response = await self.client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
+            output_config={"effort": CLAUDE_EFFORT_AGENT},
             system=cached_system,
             messages=messages,
             tools=tools,
@@ -141,6 +142,7 @@ class ClaudeAgent:
             response = await self.client.messages.create(
                 model=self.model,
                 max_tokens=max_tokens,
+                output_config={"effort": CLAUDE_EFFORT_AGENT},
                 system=cached_system,
                 messages=messages,
                 tools=tools,

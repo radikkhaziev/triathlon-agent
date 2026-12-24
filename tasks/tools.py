@@ -15,7 +15,7 @@ import anthropic
 import httpx
 
 from bot.prompts import get_system_prompt_v2
-from config import CLAUDE_MODEL, settings
+from config import CLAUDE_EFFORT_AGENT, CLAUDE_MODEL, settings
 from data.db import ApiUsageDaily, User
 from tasks.dto import DateDTO
 
@@ -773,6 +773,7 @@ class MCPTool:
                 response = client.messages.create(
                     model=model,
                     max_tokens=8192,
+                    output_config={"effort": CLAUDE_EFFORT_AGENT},
                     system=cached_system,
                     messages=messages,
                     tools=tools,

@@ -629,7 +629,7 @@ class TestWeeklyIdempotency:
 
 class TestCallClaude:
     def test_request_shape_and_text_extraction(self, monkeypatch):
-        """No sampling params (400 on Sonnet 5.5), thinking off via ``between_tools``,
+        """No sampling params (400 since Sonnet 5), adaptive thinking at low effort,
         text taken from the first ``text`` block even when a thinking block leads."""
         monkeypatch.setattr(cl.settings, "ANTHROPIC_API_KEY", SecretStr("sk-ant-test"))
         captured: dict[str, Any] = {}
@@ -637,17 +637,32 @@ class TestCallClaude:
         def fake_create(**kwargs):
             captured.update(kwargs)
             return SimpleNamespace(
+                stop_reason="end_turn",
                 content=[
                     SimpleNamespace(type="thinking", thinking=""),
                     SimpleNamespace(type="text", text="  ## 🎯 Цели\n- Теперь можно X \n"),
-                ]
+                ],
             )
 
         fake_client = SimpleNamespace(messages=SimpleNamespace(create=fake_create))
         monkeypatch.setattr(cl, "anthropic", SimpleNamespace(Anthropic=lambda **_: fake_client))
 
         assert cl.call_claude("prompt") == "## 🎯 Цели\n- Теперь можно X"
-        assert captured["model"] == cl.CLAUDE_MODEL == "claude-sonnet-5-5"
-        assert captured["max_tokens"] == cl.CLAUDE_MAX_TOKENS
-        assert captured["thinking"] == {"type": "between_tools"}
+        assert captured["model"] == cl.CLAUDE_MODEL == "claude-sonnet-5-6"
+        assert captured["max_tokens"] == cl.CLAUDE_MAX_TOKENS == 4096
+        assert "thinking" not in captured
+        assert captured["output_config"] == {"effort": "low"}
         assert "temperature" not in captured
+
+    @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
+    def test_incomplete_reply_raises_with_the_stop_reason(self, monkeypatch, stop_reason):
+        """Partial text must not reach the public Discussion."""
+        monkeypatch.setattr(cl.settings, "ANTHROPIC_API_KEY", SecretStr("sk-ant-test"))
+        resp = SimpleNamespace(
+            stop_reason=stop_reason, content=[SimpleNamespace(type="text", text="## 🎯 Цели\n- Теперь мож")]
+        )
+        fake_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **_: resp))
+        monkeypatch.setattr(cl, "anthropic", SimpleNamespace(Anthropic=lambda **_: fake_client))
+
+        with pytest.raises(RuntimeError, match=stop_reason):
+            cl.call_claude("prompt")

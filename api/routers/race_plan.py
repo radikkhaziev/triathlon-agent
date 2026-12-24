@@ -157,7 +157,7 @@ async def generate_race_plan_endpoint(
     req: GenerateRequest,
     user: User = Depends(require_athlete),
 ) -> dict:
-    """Synchronously generate a plan (Claude call: 5-15s).
+    """Synchronously generate a plan (Claude call: 20-25s, twice that with a retry).
 
     Request body fields are forwarded to ``build_race_plan(user_id=...)``;
     ``user_id`` comes from auth, NEVER from the body — same multi-tenant
@@ -166,7 +166,7 @@ async def generate_race_plan_endpoint(
     Service returns either ``{"error": ...}`` (mapped to HTTP via
     ``_ERROR_STATUS_MAP``) or a ``{id, dry_run, confidence_tier, ...}`` dict
     that we pass through unchanged. POST is intentionally synchronous — the
-    UI's loading spinner spans the whole 5-15s; queueing this would only buy
+    UI's loading spinner spans the whole call; queueing this would only buy
     complexity without UX benefit at owner-scale.
     """
     uid = get_data_user_id(user)
