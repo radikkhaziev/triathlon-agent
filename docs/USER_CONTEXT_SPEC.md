@@ -103,10 +103,11 @@ Partial index `ix_user_facts_active(user_id, topic, created_at DESC) WHERE deact
 
 То же с global hard cap, но на **разных** topic: оба видят 201 активный, оба выбирают одну и ту же самую старую строку — остаётся 201 вместо 200, а `evicted_ids` у обоих одинаковый (#241).
 
-Фикс: весь append-with-cap делается в одной транзакции с двумя блокировками:
+Фикс: весь append-with-cap делается в одной транзакции с тремя блокировками:
 
 1. `pg_advisory_xact_lock(<namespace>, user_id)` первым запросом — все `save_fact` одного пользователя идут по очереди. Снимается сама на commit/rollback. Ключи advisory-блокировок общие на всю базу, поэтому первый ключ — namespace (`_FACTS_LOCK_NAMESPACE`); другой блокировке по пользователю нужен свой.
-2. `SELECT … FOR UPDATE` активных строк `(user_id, topic)` перед INSERT — защищает их от параллельного `deactivate_fact`, который advisory-блокировку не берёт.
+2. `SELECT is_active … FOR KEY SHARE` строки `users` — тот же порядок `users` → `user_facts`, что у `erase_user_data`, поэтому сохранение и удаление данных не блокируют друг друга взаимно (#548). Если пользователь неактивен или строки нет, сохранение отклоняется: запрос на удаление ставит `is_active=False`, а факт, вставленный после завершения `erase_user_data`, никто бы не удалил. Не закрыт один случай: `/start` или команда бота между запросом и удалением возвращает `is_active=True`, и ожидавшее сохранение вставит факт. Для этого `save_fact` должен пройти проверку токена до запроса и дойти до базы больше чем через 60 секунд.
+3. `SELECT … FOR UPDATE` активных строк `(user_id, topic)` перед INSERT — защищает их от параллельного `deactivate_fact`, который advisory-блокировку не берёт.
 
 До #241 был только `FOR UPDATE` по topic, и его не хватало в обоих случаях (воспроизведено). В одном topic дождавшийся `SELECT` не видит строку, которую вставил первый writer: 4 активных при лимите 3. На разных topic блокируются разные строки, writer'ы друг друга не ждут: на один факт больше hard cap. `FOR UPDATE` на все строки пользователя исправил бы только второй случай.
 
@@ -121,7 +122,7 @@ Claude сам решает, что сохранить, вызывая tool во 
 **Семантика** — append-with-cap (см. §3), всё в одной транзакции под блокировкой по пользователю:
 
 1. Валидация: `len(fact) <= 300`, `topic` не пустой. Иначе — tool error (Claude увидит, перепишет).
-2. `pg_advisory_xact_lock` по пользователю, затем lock активных фактов `(user_id, topic)` через `SELECT … FOR UPDATE`.
+2. `pg_advisory_xact_lock` по пользователю, затем `FOR KEY SHARE` на строку `users` (неактивный пользователь — tool error `user is not active`), затем lock активных фактов `(user_id, topic)` через `SELECT … FOR UPDATE`.
 3. Insert новый факт → `source='tool'`, `fact_language=user.language`.
 4. Если после вставки у `(user_id, topic)` активных `>TOPIC_CAPS[topic]` — деактивировать самые старые по `created_at` с `reason='topic_cap'`. Вернуть их ids как `evicted_ids` (plural — теоретически >1 при extractor batch write'е).
 5. Global hard cap: если total active всё ещё `>200` — деактивировать глобально самые старые до 200, `reason='hard_cap'`.
