@@ -388,6 +388,9 @@ class TrainingLog(Base):
         ),
     )
 
+    # A longer `original_description` is cut when the row is created.
+    ORIGINAL_DESCRIPTION_MAX_LEN = 500
+
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     date: Mapped[str] = mapped_column(String, nullable=False, index=True)  # "YYYY-MM-DD"

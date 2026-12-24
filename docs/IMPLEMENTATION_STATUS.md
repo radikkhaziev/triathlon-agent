@@ -11,6 +11,18 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## `get_workout_compliance` compares the activity with its own planned workout (#547, 2026-12-24)
+
+- **Problem** — the tool took the first scheduled workout of the sport on that day, in no defined order. On a day with two workouts of one sport, `planned` and `training_log_compliance` could describe different workouts.
+- **Order now** — the workout that Intervals.icu paired with the activity (`activities.paired_event_id`), then the plan copy in the `training_log` row, then, only without a log row, the workout of the sport with the lowest ID.
+- **The pairing always wins** — also when the log row has `source = 'none'` or another workout. The webapp and `intervals_compliance` already use the paired workout. So `training_log_compliance` can be `unplanned` next to a `planned` workout, for example for the second part of a ride.
+- **Adapted workouts** — the original and its adaptation are two events, and the log row covers both. If the activity is paired with one of them and its duration fits the other, `planned` and `training_log_compliance` refer to different variants: a 1 h ride paired with the 2 h original has `overall = partial` and `followed_adapted`. The docstring says so.
+- **Log row** — `source = 'none'` gives `planned = null`, also when the day has a workout of the sport. For `source = 'adapted'` the tool takes the adaptation, or the original if `compliance = 'followed_original'`.
+- **No power target from a cut description** — the log keeps the first 500 characters of `original_description` (`TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN`). A cut text gives a wrong range, so `power_target` is null.
+- **Tests** — `tests/mcp/test_weight_compliance.py::TestGetWorkoutCompliancePlannedWorkout`, `tests/tasks/test_training_log_actors.py`.
+
+---
+
 ## Morning report for athletes without a sleep score (#553, 2026-12-24)
 
 - **Problem** — the report started only when today's wellness row had a `sleep_score`. A COROS watch sends the sleep duration, HRV and resting HR, but no score, so the athlete never got a report.
@@ -105,7 +117,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Гонка** — запуски по одному дню идут по очереди: актор блокирует строку `wellness` (`FOR UPDATE`) и пишет все строки дня одной транзакцией. Второе соединение для записи нельзя: взаимную блокировку с `erase_user_data` Postgres тогда не видит. `delete_for_user` ждёт конца запуска (`FOR KEY SHARE` на активностях).
 - **Миграция `f3a4b5c6d7e8`** — удаляет повторы одной активности (остаётся плановая строка, затем строка с POST, с меньшим id; ссылка на гонку и POST того же дня переходят к ней) и создаёт partial unique index `uq_training_log_user_activity`. `downgrade` строки не возвращает.
 - **Старые строки с общим планом** не исправляются: лишняя строка с планом видна в `get_training_log` и меняет доли compliance в `get_personal_patterns`. Из окон по умолчанию (14 и 90 дней) они выходят сами, при большем `days_back` остаются. Новым строкам они не мешают.
-- **Вне рамок:** сумма частей одной поездки; такое же сопоставление «первый воркаут того же спорта» в `get_workout_compliance`.
+- **Вне рамок:** сумма частей одной поездки; такое же сопоставление «первый воркаут того же спорта» в `get_workout_compliance` (исправлено в #547).
 - **Tests:** `tests/tasks/test_training_log_actors.py`, `tests/db/test_training_log.py`.
 
 ---
