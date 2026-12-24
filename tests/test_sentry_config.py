@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -17,6 +18,7 @@ from sentry_sdk.integrations.mcp import _set_span_input_data
 from sentry_sdk.transport import Transport
 
 from bot.agent import ClaudeAgent
+from log_redaction import RedactingFilter
 from sentry_config import _before_send, _before_send_transaction, _scrub_dict, _scrub_text, _traces_sampler, init_sentry
 
 
@@ -460,7 +462,7 @@ class TestActorErrorEvent:
         ],
     )
     def test_worker_log_keeps_only_actor_name_and_ids(self, kwargs, tags):
-        """Dramatiq's worker logs a failed message as ``actor(args, kwargs)``."""
+        """Dramatiq's worker logs a failed message with the message object in the record."""
         message = Message("default", "actor_x", ("ARG-MARK",), kwargs, {"traceback": "OPTION-MARK"})
         record = logging.makeLogRecord(
             {
@@ -471,7 +473,7 @@ class TestActorErrorEvent:
                 "args": (MessageProxy(message),),
             }
         )
-        assert "ARG-MARK" in record.getMessage()
+        assert "ARG-MARK" in repr(record.args)
 
         with _recorded_events() as events:
             EventHandler().handle(record)
@@ -479,12 +481,40 @@ class TestActorErrorEvent:
         (event,) = events
         assert "MARK" not in json.dumps(event, default=str)
         assert event.get("tags") == tags
-        name = f"actor_x [{message.message_id}]"
+        name = f"actor_x [{message.message_id}]" + (" user_id=7" if tags else "")
         assert event["logentry"] == {
             "message": "Failed to process message %s with unhandled exception.",
             "formatted": f"Failed to process message {name} with unhandled exception.",
             "params": [name],
         }
+
+    def test_event_survives_the_log_filter(self):
+        """Issue #572: the filter cleans the container log, and Sentry still gets the exception and the user."""
+        message = Message("default", "actor_x", (), {"user_id": 7}, {})
+        try:
+            raise RuntimeError("actor failed")
+        except RuntimeError:
+            exc_info = sys.exc_info()
+        record = logging.makeLogRecord(
+            {
+                "name": "dramatiq.worker.WorkerThread",
+                "levelno": logging.ERROR,
+                "levelname": "ERROR",
+                "msg": "Failed to process message %s with unhandled exception.",
+                "args": (MessageProxy(message),),
+                "exc_info": exc_info,
+            }
+        )
+        assert RedactingFilter().filter(record)
+
+        with _recorded_events() as events:
+            EventHandler().handle(record)
+
+        (event,) = events
+        (exception,) = event["exception"]["values"]
+        assert (exception["type"], exception["value"]) == ("RuntimeError", "actor failed")
+        assert exception["stacktrace"]["frames"]
+        assert event["tags"] == {"user_id": 7}
 
     def test_other_logs_are_unchanged(self):
         record = logging.makeLogRecord(

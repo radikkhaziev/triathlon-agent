@@ -1,11 +1,14 @@
 """Tests for Intervals.icu webhook dispatch — one test per event type with real JSON fixtures."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from pydantic import SecretStr
+from sqlalchemy.exc import IntegrityError
 
 from api.dto import IntervalsWebhookEvent
+from api.routers.intervals import webhook
 from api.routers.intervals.webhook import (
     _dispatch_achievements,
     _dispatch_activity_updated,
@@ -1282,3 +1285,135 @@ class TestWebhookEndpointLogging:
         )
 
         assert "fields=2026-04-14:id,sleepSecs;2026-04-15:hrv,id timestamp=" in self._summary(lines)
+
+
+class TestWebhookErrorLog:
+    """Issue #572: the lines about a failure hold no values from the payload. The tests use the real ``logger``."""
+
+    MODULE = "api.routers.intervals.webhook"
+
+    @staticmethod
+    def _db_error(mark: str) -> IntegrityError:
+        orig = Exception(f'null value in column "x"\nDETAIL:  Failing row contains ({mark}).')
+        orig.sqlstate = "23502"
+        return IntegrityError("INSERT INTO t", {}, orig)
+
+    async def _post(self, event: dict) -> MagicMock:
+        """Send one event to the endpoint, return the mock of ``capture_exception``."""
+        body = {"secret": WEBHOOK_SECRET, "events": [event]}
+        with (
+            patch(f"{self.MODULE}.settings") as mock_settings,
+            patch(f"{self.MODULE}.User") as mock_user_cls,
+            patch(f"{self.MODULE}.sentry_sdk.capture_exception") as mock_capture,
+        ):
+            mock_settings.INTERVALS_WEBHOOK_SECRET = SecretStr(WEBHOOK_SECRET)
+            mock_user_cls.get_by_athlete_id = AsyncMock(return_value=_make_orm_user_mock())
+            assert await intervals_webhook(MagicMock(json=AsyncMock(return_value=body))) == {"status": "ok"}
+        return mock_capture
+
+    async def test_validation_error_in_handler(self, log_output):
+        mark = uuid4().hex
+        output = log_output(webhook.logger)
+        record = {**WELLNESS_UPDATED_EVENT["records"][0], "hrv": mark}
+
+        mock_capture = await self._post({**WELLNESS_UPDATED_EVENT, "records": [record]})
+
+        log = output.getvalue()
+        assert "handler failed for event type=WELLNESS_UPDATED athlete_id=i317960" in log
+        assert "in _dispatch_wellness" in log
+        assert "ValidationError(0.hrv:float_parsing)" in log
+        assert mark not in log
+        mock_capture.assert_called_once()
+
+    async def test_database_error_in_handler(self, log_output):
+        mark = uuid4().hex
+        output = log_output(webhook.logger)
+
+        with (
+            patch(f"{self.MODULE}.Activity.get_load_key", new=AsyncMock(return_value=None)),
+            patch(f"{self.MODULE}.Activity.save_bulk", new=AsyncMock(side_effect=self._db_error(mark))),
+        ):
+            mock_capture = await self._post({**ACTIVITY_UPLOADED_EVENT, "type": "ACTIVITY_UPDATED"})
+
+        log = output.getvalue()
+        assert "in _dispatch_activity_updated" in log
+        assert "IntegrityError(Exception, SQLSTATE 23502)" in log
+        assert mark not in log
+        mock_capture.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("event", "failing", "line"),
+        [
+            (ACTIVITY_ACHIEVEMENTS_EVENT, "ActivityAchievement.save_bulk", "ActivityAchievement.save_bulk failed"),
+            (ACTIVITY_ACHIEVEMENTS_EVENT, "ActivityDetail.patch", "ActivityDetail.patch(rolling/snapshot) failed"),
+            (
+                ACTIVITY_UPLOADED_WITH_WEATHER_EVENT,
+                "ActivityWeather.upsert_from_dto",
+                "ActivityWeather.upsert_from_dto failed",
+            ),
+            (ACTIVITY_UPLOADED_WITH_WEATHER_EVENT, "ActivityDetail.patch", "ActivityDetail.patch(trimp"),
+        ],
+    )
+    async def test_database_error_in_warning(self, log_output, event, failing, line):
+        mark = uuid4().hex
+        output = log_output(webhook.logger)
+        writes = {
+            "Activity.exists_for_user": AsyncMock(return_value=True),
+            "Activity.get_earliest_date": AsyncMock(return_value=None),
+            "Activity.save_bulk": AsyncMock(),
+            "ActivityAchievement.save_bulk": AsyncMock(return_value=0),
+            "ActivityDetail.patch": AsyncMock(),
+            "ActivityWeather.upsert_from_dto": AsyncMock(),
+        } | {failing: AsyncMock(side_effect=self._db_error(mark))}
+
+        patches = [patch(f"{self.MODULE}.{name}", new=mock) for name, mock in writes.items()]
+        patches += [
+            patch(f"{self.MODULE}.actor_send_achievement_notification"),
+            patch(f"{self.MODULE}.actor_update_activity_details"),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            mock_capture = await self._post(event)
+        finally:
+            for item in patches:
+                item.stop()
+
+        (warning,) = [text for text in output.getvalue().splitlines() if text.startswith("[WARNING]")]
+        assert line in warning
+        assert warning.endswith(": IntegrityError(Exception, SQLSTATE 23502)")
+        assert mark not in output.getvalue()
+        mock_capture.assert_called_once()
+
+    @pytest.mark.parametrize("event_type", ["WELLNESS_UPDATED", "NEW_TYPE\nFORGED"])
+    async def test_line_break_does_not_start_a_line(self, log_output, event_type):
+        """The names of the fields, the type, the athlete and the time all come from the payload."""
+        output = log_output(webhook.logger)
+
+        with patch(f"{self.MODULE}._dispatch_wellness"):
+            await self._post(
+                {
+                    "type": event_type,
+                    "athlete_id": "i1\nFORGED",
+                    "timestamp": "now\u2028FORGED",
+                    "records": [{"id": "2026-04-15\r\nFORGED", "hrv\nFORGED": 1}],
+                    "extra\nFORGED": 1,
+                }
+            )
+
+        (line,) = output.getvalue().splitlines()
+        assert "FORGED" in line
+
+    async def test_line_break_in_scope(self, log_output):
+        output = log_output(webhook.logger)
+        session = AsyncMock()
+
+        with patch(f"{self.MODULE}.get_session") as mock_get_session:
+            mock_get_session.return_value.__aenter__ = AsyncMock(return_value=session)
+            mock_get_session.return_value.__aexit__ = AsyncMock(return_value=False)
+            await _dispatch_scope_changed(
+                _make_orm_user_mock(), _make_event({**APP_SCOPE_CHANGED_EVENT, "scope": "A\nB"})
+            )
+
+        (line,) = output.getvalue().splitlines()
+        assert line.endswith(r"A\nB")

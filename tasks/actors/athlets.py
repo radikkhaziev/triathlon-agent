@@ -264,4 +264,4 @@ def actor_update_zones(user: UserDTO):
         logger.info("Skipping zone update for user %d: %s", user.id, e)
         return
 
-    _actor_send_zones_notification.send(user, updated)
+    _actor_send_zones_notification.send(user=user, updated=updated)

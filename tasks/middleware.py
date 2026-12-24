@@ -1,15 +1,18 @@
-"""Custom Dramatiq helpers — Pydantic auto-serialization + quota-aware retries."""
+"""Custom Dramatiq helpers — Pydantic auto-serialization + quota-aware retries + worker logs without actor arguments."""
 
 import json
+import logging
 import random
+import threading
 from datetime import date, datetime
 
 import dramatiq
 from dramatiq.encoder import JSONEncoder
-from dramatiq.middleware import Retries
+from dramatiq.middleware import Middleware, Retries
 from pydantic import BaseModel
 
 from data.intervals.client import QUOTA_DEFER_JITTER_SEC, IntervalsRateLimitError  # noqa: F401 — re-exported for tests
+from log_redaction import RedactingFilter, actor_message_label
 
 # --- 1. Patch message_with_options: auto-dump Pydantic in kwargs ---
 
@@ -107,3 +110,35 @@ class QuotaAwareRetries(Retries):
             delay_sec,
         )
         broker.enqueue(message, delay=delay_sec * 1000)
+
+
+# --- 4. Worker logs: no actor arguments and no exception text (#572) ---
+
+# Dramatiq puts ``str(message)`` into the log lines of its worker and consumer threads. The stock version
+# prints all arguments.
+dramatiq.Message.__str__ = actor_message_label
+
+# These two loggers write the traceback of a failed actor. The broker does it when a middleware fails while it
+# handles that error, e.g. Redis is down and the retry cannot be enqueued: the actor error is then its context.
+_worker_logger = logging.getLogger("dramatiq.worker.WorkerThread")
+for _logger in (_worker_logger, logging.getLogger("dramatiq.broker.RedisBroker")):
+    _logger.addFilter(RedactingFilter())
+
+
+def _log_thread_crash(args: threading.ExceptHookArgs) -> None:
+    """Replace ``threading.excepthook``, which prints the exception text to stderr past the loggers."""
+    if args.exc_value is None or isinstance(args.exc_value, SystemExit):
+        return
+    name = args.thread.name if args.thread else "<unknown>"
+    _worker_logger.critical("Thread %s stopped.", name, exc_info=args.exc_value)
+
+
+class ThreadCrashLog(Middleware):
+    """Log a dead worker thread without the exception text.
+
+    ``TimeLimitExceeded`` is a ``BaseException``. If it arrives while the worker handles a failed actor, it stops
+    the thread, and the actor error is its context. The hook is set at worker boot, so ``api`` keeps the stock one.
+    """
+
+    def before_worker_boot(self, broker, worker):
+        threading.excepthook = _log_thread_crash

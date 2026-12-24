@@ -10,6 +10,7 @@ from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
 from config import settings
+from log_redaction import actor_message_label, actor_user_id
 
 SENSITIVE_KEYS = {
     "api_key",
@@ -189,9 +190,9 @@ def _drop_request_content(event) -> None:
 def _drop_actor_arguments(event, hint) -> None:
     """Remove Dramatiq actor arguments: user DTOs, wellness data, report text (#538).
 
-    A failed actor reaches Sentry through the worker's own ERROR log, which formats
-    the whole message with its arguments. Only the actor name, the message id and the
-    ``user_id`` tag stay.
+    A failed actor reaches Sentry through the worker's own ERROR log. The record holds the
+    message object, and its ``repr`` in ``logentry.params`` has all the arguments. Only the
+    actor name, the message id and the user ID stay.
     """
     event.get("contexts", {}).get("dramatiq", {}).pop("data", None)
 
@@ -201,14 +202,13 @@ def _drop_actor_arguments(event, hint) -> None:
     message = next((arg for arg in record.args if isinstance(arg, MessageProxy)), None)
     if message is None:
         return
-    params = [f"{a.actor_name} [{a.message_id}]" if isinstance(a, MessageProxy) else a for a in record.args]
+    params = [actor_message_label(a) if isinstance(a, MessageProxy) else a for a in record.args]
     event["logentry"] = {
         "message": record.msg,
         "formatted": record.msg % tuple(params),
         "params": [str(param) for param in params],
     }
-    user = message.kwargs.get("user")
-    user_id = user.get("id") if isinstance(user, dict) else message.kwargs.get("user_id")
+    user_id = actor_user_id(message)
     if user_id is not None:
         event.setdefault("tags", {})["user_id"] = user_id
 
