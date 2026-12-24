@@ -131,11 +131,18 @@ class TestCardPayload:
         assert [d["tss"] for d in payload["daily_load_7d"]] == [0.0, 0.0, 0.0, 0.0, 30.0, 0.0, 70.0]
         assert payload["daily_load_7d"][-1]["date"] == TODAY.isoformat()
         assert len(payload["trend"]) == 30
-        assert set(payload["trend"][0]) == {"date", "strain", "monotony", "weekly_load"}
+        assert set(payload["trend"][0]) == {"date", "strain", "monotony", "weekly_load", "zone"}
 
     def test_acwr_status_uses_the_unrounded_ratio(self):
         current = to_card_payload(_snapshot({0: 70.0}, ctl=100.0, atl=130.4))["current"]
         assert (current["acwr"], current["acwr_status"]) == (1.3, "caution")
+
+    def test_trend_zone_uses_the_unrounded_monotony(self):
+        """Monotony is 1.997: shown as 2.00, but below the overload threshold."""
+        payload = to_card_payload(_snapshot({6: 30.0, 5: 70.0, 4: 80.0, 3: 80.0, 2: 60.0, 1: 60.0}))
+        last = payload["trend"][-1]
+        assert (last["monotony"], last["zone"]) == (2.0, "building")
+        assert last["zone"] == payload["current"]["zone"]
 
 
 class TestCompactBlock:

@@ -72,11 +72,11 @@ STRAIN_HISTORY_DAYS = 365
 # Zone ids ("calm" | "building" | "overload") are returned as bare strings by
 # `classify_strain` — the labels + colors live only on the frontend (no Python
 # consumer needs them). SoT note: the zone ids, the monotony fallback
-# thresholds (MONOTONY_CAUTION/DANGER), and the percentile cutoffs are mirrored
-# in `webapp/src/components/halo/TrainingStrain.tsx` (colors + gauge bands) and
-# `webapp/src/pages/StrainDetail.tsx` (`strainZoneAt`, a branch-for-branch copy
-# of `classify_strain`). The FE can't import this module; if you retune any
-# threshold here, sweep those two files too.
+# thresholds (MONOTONY_CAUTION/DANGER) and MONOTONY_CAP are mirrored in
+# `webapp/src/components/halo/TrainingStrain.tsx` (colors + gauge bands). The FE
+# can't import this module; if you retune any of them here, sweep that file and
+# the `load.strain.tip.monotony` text in `webapp/src/i18n/*.json` too.
+# The FE never classifies: the API sends the zone of today and of each trend point.
 
 
 # ─── Core formulas ──────────────────────────────────────────────────
