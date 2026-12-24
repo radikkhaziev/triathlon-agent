@@ -911,7 +911,7 @@ End-to-end cleanup of `athlete_goals` after the table accumulated a mix of orpha
 
 ## Webhook dispatchers — 10/10 implemented
 
-`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED path; since #486 both recalculate the per-sport load when it changed), `ACTIVITY_DELETED` (2026-12-18, #519: our copy is deleted).
+`WELLNESS`, `CALENDAR`, `SPORT_SETTINGS`, `FITNESS`, `APP_SCOPE`, `ACHIEVEMENTS`, `ACTIVITY_UPLOADED`, `ACTIVITY_UPDATED`, `ACTIVITY_ANALYZED` (2026-11-25: manual TSS edit fires it — routed to the UPDATED path; since #486 both recalculate the per-sport load when it changed), `ACTIVITY_DELETED` (2026-12-18, #519: our copy is deleted; 2026-12-24, #554: also when Intervals.icu answers 200 with a hidden record — decision 25 in `PER_SPORT_LOAD_SPEC.md`).
 
 ### Strava signature (`actor_rename_activity`)
 

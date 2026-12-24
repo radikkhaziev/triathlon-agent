@@ -726,21 +726,45 @@ def actor_update_activity_details(
     actor_after_activity_update.send(user=user, dt=activity.start_date_local)
 
 
+def _is_hidden_in_intervals(client: IntervalsSyncClient, activity_id: str, remote: dict) -> bool:
+    """True if Intervals.icu keeps only an empty record of the activity (issue #554).
+
+    Intervals.icu can answer 200 for an activity that it no longer shows to the
+    athlete, a second import of the same file for example. Such a record has no
+    training load and no sync date, and it is not in the activity list of its
+    day. All three must hold. The list proves it only with an activity we can
+    read: an empty day or one with only Strava activities proves nothing.
+    """
+    # A missing key is not a null: a renamed field must not look like a hidden record.
+    if remote.get("icu_training_load", 0) is not None or remote.get("icu_sync_date", 0) is not None:
+        return False
+    try:
+        dt = date.fromisoformat((remote.get("start_date_local") or "")[:10])
+    except ValueError:
+        return False
+    listed = client.get_activities(oldest=dt, newest=dt)
+    if any(a.id == activity_id for a in listed):
+        return False
+    return any((a.source or "").upper() != "STRAVA" for a in listed)
+
+
 @dramatiq.actor(queue_name="default")
 @validate_call
 def actor_delete_activity(user: UserDTO, activity_id: str) -> None:
-    """Drop an activity the athlete deleted in Intervals.icu and recompute its day (issue #519).
+    """Drop an activity that is gone from Intervals.icu and recompute its day (issues #519, #554).
 
-    Deletes only after Intervals.icu confirms with a 404: a forged webhook or an
-    incomplete activity list must not cost the athlete data.
+    Deletes only after Intervals.icu confirms it, with a 404 or with a hidden
+    record (see ``_is_hidden_in_intervals``): a forged webhook or an incomplete
+    activity list must not cost the athlete data.
     """
     try:
         with IntervalsSyncClient.for_user(user) as client:
             remote = client.get_activity_detail(activity_id)
+            gone = remote is None or _is_hidden_in_intervals(client, activity_id, remote)
     except IntervalsAccessError as e:
         logger.info("Skipping deletion of activity %s for user %d: %s", activity_id, user.id, e)
         return
-    if remote is not None:
+    if not gone:
         logger.warning("Activity %s of user %d still exists in Intervals.icu, not deleted", activity_id, user.id)
         return
 
