@@ -14,8 +14,8 @@ import { useApi } from '../../hooks/useApi'
 import type { AcwrStatus, StrainZoneId, TrainingStrainResponse } from '../../api/types'
 
 // Zone colors — green → amber → red. Single source of truth on the FE; the
-// zone *ids* + selection logic live on the backend (data/training_strain.py
-// STRAIN_ZONES + classify_strain). Keep ids in sync; colors are FE-only.
+// zone *ids* + selection logic live on the backend (`classify_strain` in
+// data/training_strain.py). Keep ids in sync; colors are FE-only.
 export const STRAIN_ZONE_COLOR: Record<StrainZoneId, string> = {
   calm: '#22c55e',
   building: '#eab308',

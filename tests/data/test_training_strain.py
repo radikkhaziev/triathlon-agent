@@ -140,7 +140,7 @@ class TestStrainBands:
         # Enough history but all identical → p60 == p85: the building band
         # collapses to zero width. Classification must stay consistent — a
         # value at/above the (shared) threshold is overload, below is calm,
-        # and building is unreachable. Mirrors the FE strainZoneAt branch.
+        # and building is unreachable.
         bands = strain_bands([700.0] * (STRAIN_HISTORY_MIN_DAYS + 5))
         assert bands.source == "percentile"
         assert bands.calm_max == bands.hard_min == 700.0

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 /**
  * Measures the rendered CSS width of an element via ResizeObserver.
@@ -10,6 +10,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * deps runs once with `ref.current === null` and never reattaches when data
  * arrives later. The callback ref fires whenever the DOM node attaches or
  * detaches, so the observer follows the element through re-renders.
+ *
+ * React calls the ref with `null` on unmount, so no effect cleanup is needed.
+ * Do not add one: in dev, StrictMode runs it right after mount and does not call
+ * the ref again (React 18), so the observer stays disconnected and the width no
+ * longer updates.
  *
  * Used by inline-SVG charts to set a viewBox-W that matches DOM width 1:1,
  * removing the non-uniform stretch that comes from a fixed viewBox + 100%-
@@ -35,6 +40,5 @@ export function useMeasuredWidth<T extends HTMLElement = HTMLDivElement>(
     observerRef.current = ro
   }, [])
 
-  useEffect(() => () => observerRef.current?.disconnect(), [])
   return [ref, w]
 }
