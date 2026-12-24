@@ -236,6 +236,8 @@ def actor_fill_training_log(user: UserDTO, dt: DateDTO):
     Runs for one day go one after another: each run locks the wellness row of the day. The activity
     that got the planned workout first keeps it. In an existing row only the zone label changes: the
     zone times can come after the row, and each change of the activity details starts a new run (#559).
+    For the same reason a race record without a distance gets it from the details (#579). A day
+    without a wellness row gets no new rows.
 
     All writes use the session that holds the locks: Postgres cannot detect a deadlock that
     goes through a second connection. The user row is locked first, as in ``erase_user_data``.
@@ -245,16 +247,17 @@ def actor_fill_training_log(user: UserDTO, dt: DateDTO):
         wellness_row = session.execute(
             select(Wellness).where(Wellness.user_id == user.id, Wellness.date == dt.isoformat()).with_for_update()
         ).scalar_one_or_none()
-        if not wellness_row:
-            return
         count = _fill_training_log(user, dt, wellness_row, session)
         session.commit()
     if count:
         logger.info("Training log PRE+ACTUAL for user %d on %s: %d entries", user.id, dt, count)
 
 
-def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, session: Session) -> int:
-    """Add the missing rows of the day and update the zone labels. Returns the number of new rows."""
+def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness | None, session: Session) -> int:
+    """Add the missing rows of the day, update the zone labels and fill the empty race distances.
+
+    Returns the number of new rows.
+    """
     # The key share lock makes `Activity.delete_for_user` wait, so it also deletes the new row.
     activities = list(
         session.scalars(
@@ -286,7 +289,8 @@ def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, sessi
         label = _zone_label(activity, details.get(activity.id))
         if label:  # without usable zone times the row keeps its label
             log.actual_max_zone_time = label
-    if not new_activities:
+    _fill_race_distances(user, activities, details, session)
+    if not new_activities or not wellness_row:
         return 0
 
     pre_kwargs = _build_pre_kwargs(user.id, dt, wellness_row)
@@ -320,17 +324,32 @@ def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, sessi
     return len(new_activities)
 
 
+def _fill_race_distances(
+    user: UserDTO, activities: list[Activity], details: dict[str, ActivityDetail], session: Session
+) -> None:
+    """Fill the race records of the day that have no distance.
+
+    By activity, not by the log row: a record from `tag_race` has no link to the row. The lock
+    keeps a distance that the athlete sets at the same time.
+    """
+    by_id = {a.id: a for a in activities}
+    races = session.scalars(
+        select(Race)
+        .where(Race.user_id == user.id, Race.activity_id.in_(by_id), Race.distance_m.is_(None))
+        .order_by(Race.id)  # the lock order of `scripts/fill_race_distance.py`
+        .with_for_update()
+    )
+    for race in races:
+        detail = details.get(race.activity_id)
+        if detail:
+            race.fill_distance(detail.distance, by_id[race.activity_id].moving_time)
+
+
 def _ensure_race_record(user: UserDTO, activity: Activity, wellness_row: Wellness, session: Session) -> int:
     """Create Race record if not exists for a race activity. Returns race id."""
     existing = Race.get_by_activity(user.id, activity.id, session=session)
     if existing:
         return existing.id
-
-    detail = session.get(ActivityDetail, activity.id)
-    distance = detail.distance if detail else None
-    avg_pace = None
-    if distance and activity.moving_time and distance > 0:
-        avg_pace = round(activity.moving_time / (distance / 1000), 1)
 
     tsb = None
     if wellness_row and wellness_row.ctl is not None and wellness_row.atl is not None:
@@ -341,15 +360,16 @@ def _ensure_race_record(user: UserDTO, activity: Activity, wellness_row: Wellnes
         activity_id=activity.id,
         name=activity.type or "Race",
         race_type="C",
-        distance_m=distance,
         finish_time_sec=activity.moving_time,
-        avg_pace_sec_km=avg_pace,
         race_day_ctl=wellness_row.ctl if wellness_row else None,
         race_day_atl=wellness_row.atl if wellness_row else None,
         race_day_tsb=tsb,
         race_day_recovery_score=wellness_row.recovery_score if wellness_row else None,
         race_day_weight=wellness_row.weight if wellness_row else None,
     )
+    detail = session.get(ActivityDetail, activity.id)
+    if detail:
+        race.fill_distance(detail.distance, activity.moving_time)
     session.add(race)
     session.flush()
 

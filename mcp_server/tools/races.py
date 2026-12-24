@@ -11,7 +11,7 @@ from typing import Literal
 import httpx
 from sqlalchemy import select
 
-from data.db import Activity, AthleteGoal, Race, Wellness, get_session
+from data.db import Activity, ActivityDetail, AthleteGoal, Race, Wellness, get_session
 from data.intervals.client import IntervalsAsyncClient
 from data.intervals.dto import EventExDTO
 from data.race_plan_service import build_race_plan
@@ -147,6 +147,16 @@ async def tag_race(
             )
         ).scalar_one_or_none()
 
+        # Check existing race. The lock keeps a distance that `update_race` sets at the same time.
+        existing = (
+            await session.execute(select(Race).where(Race.activity_id == activity_id).with_for_update())
+        ).scalar_one_or_none()
+
+        # Without a distance from the athlete, use the activity details (#579)
+        if distance_m is None and (existing is None or existing.distance_m is None):
+            detail = await session.get(ActivityDetail, activity_id)
+            distance_m = (detail.distance or None) if detail else None
+
         # Calculate pace
         avg_pace = None
         if distance_m and activity.moving_time and distance_m > 0:
@@ -154,9 +164,6 @@ async def tag_race(
 
         if not finish_time_sec and activity.moving_time:
             finish_time_sec = activity.moving_time
-
-        # Check existing race
-        existing = (await session.execute(select(Race).where(Race.activity_id == activity_id))).scalar_one_or_none()
 
         race_data = {
             "user_id": user_id,

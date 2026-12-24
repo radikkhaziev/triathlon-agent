@@ -266,6 +266,96 @@ class TestZoneLabel:
         assert self._row()["actual_max_zone_time"] == "Z2"
 
 
+class TestRaceDistance:
+    """A race record gets the distance from details that come after it (issue #579)."""
+
+    @staticmethod
+    def _set_distance(distance: float | None) -> None:
+        with get_sync_session() as session:
+            session.merge(ActivityDetail(activity_id="a1", distance=distance))
+            session.commit()
+
+    @staticmethod
+    def _race() -> Race:
+        with get_sync_session() as session:
+            return session.query(Race).one()
+
+    def _values(self) -> tuple[float | None, float | None]:
+        race = self._race()
+        return race.distance_m, race.avg_pace_sec_km
+
+    def test_details_before_the_record(self):
+        _add(_wellness(), _activity("a1", moving_time=5400, is_race=True))
+        self._set_distance(21230.0)
+        _run()
+        assert self._values() == (21230.0, 254.4)
+
+    def test_details_after_the_record(self):
+        _add(_wellness(), _activity("a1", moving_time=5400, is_race=True))
+        _run()
+        assert self._values() == (None, None)
+        self._set_distance(21230.0)
+        _run()
+        assert self._values() == (21230.0, 254.4)
+
+    def test_distance_of_the_athlete_stays(self):
+        _add(_wellness(), _activity("a1", moving_time=5400, is_race=True))
+        _add(Race(user_id=1, activity_id="a1", name="Half", distance_m=21097.0, avg_pace_sec_km=256.0))
+        self._set_distance(21230.0)
+        _run()
+        _run()
+        assert self._values() == (21097.0, 256.0)
+
+    @pytest.mark.parametrize("distance", [None, 0.0])
+    def test_details_without_a_distance(self, distance):
+        _add(_wellness(), _activity("a1", is_race=True))
+        _run()
+        self._set_distance(distance)
+        _run()
+        assert self._values() == (None, None)
+
+    def test_record_without_a_link_to_the_row(self):
+        """`tag_race` creates the record after the row and does not link them."""
+        _add(_wellness(), _activity("a1", moving_time=5400))
+        _run()
+        _add(Race(user_id=1, activity_id="a1", name="Half"))
+        self._set_distance(21230.0)
+        _run()
+        assert _logs()["a1"].race_id is None
+        assert self._values() == (21230.0, 254.4)
+
+    def test_record_before_the_row(self):
+        _add(_wellness(), _activity("a1", moving_time=5400, is_race=True))
+        _add(Race(user_id=1, activity_id="a1", name="Half"))
+        self._set_distance(21230.0)
+        _run()
+        assert _logs()["a1"].race_id == self._race().id
+        assert self._values() == (21230.0, 254.4)
+
+    def test_day_without_wellness(self):
+        _add(_activity("a1", moving_time=5400, is_race=True))
+        _add(Race(user_id=1, activity_id="a1", name="Half"))
+        self._set_distance(21230.0)
+        _run()
+        assert _logs() == {}
+        assert self._values() == (21230.0, 254.4)
+
+    def test_distance_that_the_athlete_sets_during_the_run_stays(self):
+        _add(_wellness(), _activity("a1", moving_time=5400, is_race=True))
+        _add(Race(user_id=1, activity_id="a1", name="Half"))
+        self._set_distance(21230.0)
+        with ThreadPoolExecutor(1) as pool, get_sync_session() as session:
+            race = session.query(Race).one()
+            race.distance_m, race.avg_pace_sec_km = 21097.0, 256.0
+            session.flush()
+            run = pool.submit(_run)
+            time.sleep(0.5)  # time to reach the lock
+            assert not run.done()
+            session.commit()
+            run.result(timeout=10)
+        assert self._values() == (21097.0, 256.0)
+
+
 class TestParallelDeletion:
     """The other operation starts in the middle of a run and must wait for its end."""
 
