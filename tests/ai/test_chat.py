@@ -27,7 +27,7 @@ class TestClaudeAgentChat:
         from bot.agent import ClaudeAgent
 
         agent = ClaudeAgent.__new__(ClaudeAgent)
-        agent.model = "claude-sonnet-5-5"
+        agent.model = "claude-sonnet-5-6"
         agent.client = MagicMock()
 
         text_response = _make_text_response("Z2 — это аэробная зона, 72-82% от LTHR.")
@@ -63,8 +63,10 @@ class TestClaudeAgentChat:
             await agent.chat("Вопрос")
 
         call_kwargs = agent.client.messages.create.call_args.kwargs
-        assert call_kwargs["model"] == "claude-sonnet-5-5"
+        assert call_kwargs["model"] == "claude-sonnet-5-6"
         assert call_kwargs["max_tokens"] == 4096
+        assert call_kwargs["output_config"] == {"effort": "medium"}
+        assert "thinking" not in call_kwargs
 
     @pytest.mark.asyncio
     async def test_chat_empty_response(self):
@@ -72,7 +74,7 @@ class TestClaudeAgentChat:
         from bot.agent import ClaudeAgent
 
         agent = ClaudeAgent.__new__(ClaudeAgent)
-        agent.model = "claude-sonnet-5-5"
+        agent.model = "claude-sonnet-5-6"
         agent.client = MagicMock()
 
         # Response with no text blocks
@@ -100,7 +102,7 @@ def _make_agent(*responses):
     from bot.agent import ClaudeAgent
 
     agent = ClaudeAgent.__new__(ClaudeAgent)
-    agent.model = "claude-sonnet-5-5"
+    agent.model = "claude-sonnet-5-6"
     agent.client = MagicMock()
     agent.client.messages.create = AsyncMock(side_effect=list(responses))
     return agent
@@ -129,7 +131,7 @@ class TestChatTurnLog:
         assert (turn.user_id, turn.source, turn.user_text, turn.bot_text) == (1, "photo", "Как бегать?", "Бегай в Z2.")
         assert turn.has_image is True
         assert (turn.input_tokens, turn.output_tokens, turn.stop_reason) == (100, 50, "end_turn")
-        assert (turn.model, turn.tool_calls, turn.error) == ("claude-sonnet-5-5", [], None)
+        assert (turn.model, turn.tool_calls, turn.error) == ("claude-sonnet-5-6", [], None)
         assert len(turn.prompt_hash) == 12 and isinstance(turn.tool_groups, list)
 
     async def test_tool_calls_are_stored_past_the_caller_filter(self):
@@ -146,6 +148,9 @@ class TestChatTurnLog:
         assert result.tool_calls == []
         assert turn.tool_calls == [{"name": "get_wellness", "input": {"target_date": "2026-12-22"}}]
         assert (turn.input_tokens, turn.bot_text) == (200, "HRV в норме.")
+        # Same effort on every iteration: a change inside the loop resets the messages cache.
+        calls = agent.client.messages.create.call_args_list
+        assert [c.kwargs["output_config"] for c in calls] == [{"effort": "medium"}] * 2
 
     async def test_failed_call_is_stored_with_the_error(self):
         agent = _make_agent(RuntimeError("overloaded"))
@@ -317,7 +322,7 @@ class TestClaudeAgentMCPWiring:
         from bot.agent import ClaudeAgent
 
         agent = ClaudeAgent.__new__(ClaudeAgent)
-        agent.model = "claude-sonnet-5-5"
+        agent.model = "claude-sonnet-5-6"
         agent.client = MagicMock()
 
         text_resp = _make_text_response("Ответ")
@@ -338,7 +343,7 @@ class TestClaudeAgentMCPWiring:
         from bot.agent import ClaudeAgent
 
         agent = ClaudeAgent.__new__(ClaudeAgent)
-        agent.model = "claude-sonnet-5-5"
+        agent.model = "claude-sonnet-5-6"
         agent.client = MagicMock()
 
         text_resp = _make_text_response("Ответ")
@@ -358,7 +363,7 @@ class TestClaudeAgentMCPWiring:
         from bot.agent import ClaudeAgent
 
         agent = ClaudeAgent.__new__(ClaudeAgent)
-        agent.model = "claude-sonnet-5-5"
+        agent.model = "claude-sonnet-5-6"
         agent.client = MagicMock()
 
         text_resp = _make_text_response("Вижу скриншот")

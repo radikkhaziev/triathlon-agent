@@ -61,7 +61,7 @@ Schema: `migrations/versions/c3c3d4e5f6a7_add_race_plans.py`. Ключевые �
 - **`goal_id` nullable**, `ondelete='SET NULL'` + inline race-block в `payload.race` (§11.3) — plan остаётся читаемым после удаления goal'а.
 - **Partial unique index** `(goal_id, UTC-day) WHERE goal_id IS NOT NULL` — идемпотентность same-day generation.
 - **`payload` JSONB** — schema-flexible, индексируем по конкретным полям позже без миграции; enforcement в коде (validator + JSON schema).
-- **`model_version`** провенанс. Bump при изменении промпта / JSON schema / Claude модели (текущая `claude-sonnet-5-5`).
+- **`model_version`** провенанс. Bump при изменении промпта / JSON schema / Claude модели (текущая `claude-sonnet-5-6`).
 
 ### Payload shape
 
@@ -108,7 +108,7 @@ Bounds (strict-режим tool не поддерживает `minimum`/`maximum`
 3. **Refusal gates** (§5).
 4. **Build context** — `sport_role` from `_resolve_coach_role(goal.sport_type)`, `response_language` from `user.language`, `event_name[:100]` (prompt-injection clamp), `_summarize_activities` (per-sport aggregates + 8 long efforts), `_summarize_zones`, `race_day_projection` from `FitnessProjection.get_projection`, latest `Wellness` as today-anchor.
    - **PR4 enrichment (planned)**: personal race history (`Race.get_recent_for_user(sport_type=goal.sport_type, since=today-18m, limit=5)`), long-term user facts (`list_facts` whitelist topics: `injury, gi, nutrition, equipment, pacing, heat_response, race_history, recovery_pattern`), wellness 10-14d trend, training calibration (race-rehearsal flag, FTP trajectory).
-5. **Claude call** — `config.CLAUDE_MODEL` (`claude-sonnet-5-5`), `max_tokens=4096`, `thinking=config.CLAUDE_NO_THINKING` (`between_tools`), `tool_choice` не передаём (auto): Sonnet 5.5 отвечает 400 и на `thinking: disabled`, и на forced `tool_choice`. Tool `submit_race_plan` объявлен со `strict: true` — без него 5.5 присылала невалидный input (`legs` строкой). `_RACE_PLAN_SCHEMA` поэтому держится в strict-подмножестве: `additionalProperties: false` на каждом объекте, без `minimum`/`maximum`/`maxLength`/`minItems>1`/`maxItems` (границы — в `description`). Вызов `submit_race_plan` требует правило 10 system prompt; если модель ответила прозой или текст плана пришёл в mojibake (`_has_mojibake`) — один повтор запроса; на `stop_reason=refusal` / `max_tokens` не повторяем (обрезанный tool input не читаем — он не обязан соответствовать schema даже под `strict`), затем generic error. `ApiUsageDaily.increment` после каждого ответа (включая повтор и validator-reject — токены уже потрачены).
+5. **Claude call** — `config.CLAUDE_MODEL` (`claude-sonnet-5-6`), `max_tokens=8192`, effort `low` (`config.CLAUDE_EFFORT_SINGLE_SHOT`), `thinking` и `tool_choice` не передаём: Sonnet 5.6 отвечает 400 и на попытку выключить размышление, и на forced `tool_choice`. Размышление входит в `max_tokens`. Tool `submit_race_plan` объявлен со `strict: true` — без него 5.5 присылала невалидный input (`legs` строкой). `_RACE_PLAN_SCHEMA` поэтому держится в strict-подмножестве: `additionalProperties: false` на каждом объекте, без `minimum`/`maximum`/`maxLength`/`minItems>1`/`maxItems` (границы — в `description`). Вызов `submit_race_plan` требует правило 10 system prompt; если модель ответила прозой или текст плана пришёл в mojibake (`_has_mojibake`) — один повтор запроса; tool input читаем только при `stop_reason=tool_use` — в остальных случаях он может быть обрезан и не обязан соответствовать schema даже под `strict`. `schema_enforcement_failed` — тоже один повтор, `refusal` / `max_tokens` не повторяем, затем generic error. `ApiUsageDaily.increment` после каждого ответа (включая повтор и validator-reject — токены уже потрачены).
 6. **Validate** (§6) — errors → generic error → юзер, детали → логи. **Не персистим.**
 7. **Tag `preliminary = days_to_race > 14`.**
 8. **Persist** (skip if dry_run) — INSERT (first-of-day) OR UPDATE in-place (force_regen). `IntegrityError` на INSERT → fallback на `get_today_for_goal`.
@@ -235,11 +235,11 @@ ROI-ranked hard structural checks:
 
 ## 12. Schema versioning policy
 
-Bump `RACE_PLAN_MODEL_VERSION` (`data/race_plan_service.py:54`, сейчас `v3-2026-10-02`) при:
+Bump `RACE_PLAN_MODEL_VERSION` (`data/race_plan_service.py:55`, сейчас `v4-2026-12-24`) при:
 
 - Изменении JSON schema (`_RACE_PLAN_SCHEMA`).
 - Изменении system prompt (`_RACE_PLAN_SYSTEM_PROMPT_TEMPLATE`).
-- Смене Claude модели (текущая `claude-sonnet-5-5`).
+- Смене Claude модели (текущая `claude-sonnet-5-6`).
 
 Старые rows остаются read-only с прежним `model_version`. При breaking change — миграционный actor `regenerate plans WHERE model_version != latest AND goal.event_date >= today` (Phase 3 TODO).
 
@@ -323,3 +323,4 @@ Resolved findings из 6 review rounds (architect ×2 + code-review ×4) on PR1-
 | 2026-10-02 | §12 | Миграция на `claude-sonnet-5-5`, `RACE_PLAN_MODEL_VERSION` → `v3-2026-10-02`; forced `tool_choice` убран, `thinking` → `between_tools`, один повтор при ответе без tool-call | Sonnet 5.5 отвечает 400 на forced `tool_choice` и `thinking: disabled`; без forced tool-call вызов гарантирует только промпт → проверка + один retry; `strict: true` на tool отложен до аудита `_RACE_PLAN_SCHEMA` (`additionalProperties`/`required`) |
 | 2026-10-02 | §6, §12 | `strict: true` на `submit_race_plan` + schema в strict-подмножестве; валидатор отклоняет битую структуру и mojibake (версия остаётся `v3-2026-10-02`) | Прод-инцидент в день миграции: без forced tool-call 5.5 делала два вызова подряд, первый с `legs`-строкой → `AttributeError` → 500 (4 из 4); пятая генерация прошла, но весь текст пришёл как UTF-8, прочитанный в Latin-1 (plan id 27). Live-проверка со `strict`: 3/3 один валидный вызов. Structured outputs (`output_config.format`) не взяли — `strict` даёт ту же гарантию без смены формы ответа |
 | 2026-10-02 | §4, §6 | Обрезанный (`max_tokens`) ответ не читается; mojibake → «нет плана» + один retry (детектор per-string, порог 5 пар); validator: required-секции, непустые `legs`/`contingencies`, диапазоны HR/carbs | Ревью `777440bb`: под `strict` несоответствие schema возможно только при обрезке, и такой план сохранялся бы пустым; общий порог 20 пар пропускал одно испорченное короткое поле; mojibake — разовый сбой сэмплинга, повтор дешевле, чем сожжённый dry-run слот. Счётчики `notes ≤200` и `contingencies 3-5` в validator не переносили — косметика, не повод отклонять оплаченную генерацию |
+| 2026-12-24 | §4, §12 | Миграция на `claude-sonnet-5-6`, `RACE_PLAN_MODEL_VERSION` → `v4-2026-12-24`; `thinking` не передаём, effort `low`, `max_tokens` 4096 → 8192; tool input читаем только при `stop_reason=tool_use`; один повтор на `schema_enforcement_failed` | Sonnet 5.6 отвечает 400 на `between_tools`, размышление всегда включено и входит в `max_tokens`; под `strict` появился новый stop reason с частичным input, повтор может пройти |

@@ -8,6 +8,7 @@ Covers the pure helpers used by actor_rename_activity:
 - _render_comparison_markers, _generate_signature_prompt
 """
 
+import sys
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -253,7 +254,7 @@ class TestActorRenameActivityClaudePath:
     _AI_JSON = '{"title": "Утренний темп", "description": "Ровный бег в Z2."}'
 
     @staticmethod
-    def _run(monkeypatch, content: list) -> tuple[MagicMock, MagicMock]:
+    def _run(monkeypatch, content: list, stop_reason: str = "end_turn") -> tuple[MagicMock, MagicMock]:
         """Run the actor with every integration mocked. Returns (create_mock, intervals_client)."""
         monkeypatch.setattr(act.settings, "STRAVA_SIGNATURE_ENABLED", True)
         monkeypatch.setattr(act.settings, "ANTHROPIC_API_KEY", SecretStr("sk-ant-test"))
@@ -276,7 +277,7 @@ class TestActorRenameActivityClaudePath:
         intervals.__enter__.return_value = intervals
         intervals.get_activity_detail.return_value = {"name": "Morning Run", "description": ""}
 
-        create = MagicMock(return_value=SimpleNamespace(content=content))
+        create = MagicMock(return_value=SimpleNamespace(content=content, stop_reason=stop_reason))
         fake_anthropic = MagicMock()
         fake_anthropic.Anthropic.return_value.messages.create = create
 
@@ -301,9 +302,25 @@ class TestActorRenameActivityClaudePath:
         assert "Ровный бег в Z2." in payload["description"]
 
         kwargs = create.call_args.kwargs
-        assert kwargs["model"] == "claude-sonnet-5-5"
-        assert kwargs["thinking"] == {"type": "between_tools"}
+        assert kwargs["model"] == "claude-sonnet-5-6"
+        assert "thinking" not in kwargs
+        assert kwargs["output_config"] == {"effort": "low"}
+        assert kwargs["max_tokens"] == 2000  # thinking counts toward it
         assert "temperature" not in kwargs
+
+    def test_incomplete_reply_falls_back_and_logs_the_stop_reason(self, monkeypatch):
+        """The warning is the only signal of a broken signature route, so it must name the cause."""
+        content = [SimpleNamespace(type="thinking", thinking="")]
+        causes: list[str] = []
+
+        def record(*_args, exc_info=False):
+            causes.append(str(sys.exc_info()[1]) if exc_info else "no traceback")
+
+        with patch("tasks.actors.activities.logger.warning", side_effect=record):
+            _, intervals = self._run(monkeypatch, content, stop_reason="max_tokens")
+
+        assert causes == ["Claude stopped with stop_reason=max_tokens"]
+        assert "Утренний темп" not in intervals.update_activity.call_args.args[1]["name"]
 
     def test_no_text_block_falls_back_to_template(self, monkeypatch):
         content = [SimpleNamespace(type="thinking", thinking="")]

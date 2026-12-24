@@ -24,7 +24,7 @@ import anthropic
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from config import CLAUDE_MODEL, CLAUDE_NO_THINKING, settings
+from config import CLAUDE_EFFORT_SINGLE_SHOT, CLAUDE_MODEL, settings
 from data.db import (
     Activity,
     AthleteGoal,
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # Tag the model + prompt revision that produced a payload so we can reason
 # about plan provenance later (and decide when to regenerate stale rows).
 # Bump on prompt, schema or Claude model changes (spec §model_version).
-RACE_PLAN_MODEL_VERSION = "v3-2026-10-02"
+RACE_PLAN_MODEL_VERSION = "v4-2026-12-24"
 
 
 # Whitelist of user_facts topics that meaningfully shape a race plan. Spec §4
@@ -976,7 +976,7 @@ async def build_race_plan(
         sport_role=sport_role,
         response_language=response_language,
     )
-    # Sonnet 5.5 rejects forced `tool_choice`, so the tool call is only
+    # Sonnet 5.6 rejects forced `tool_choice`, so the tool call is only
     # prompt-enforced — retry once if the model answers in prose instead, or
     # if the plan text comes back mis-encoded (a one-off sampling glitch).
     plan_input: dict[str, Any] | None = None
@@ -984,14 +984,14 @@ async def build_race_plan(
         try:
             resp = await client.messages.create(
                 model=CLAUDE_MODEL,
-                max_tokens=4096,
-                thinking=CLAUDE_NO_THINKING,
+                max_tokens=8192,
+                output_config={"effort": CLAUDE_EFFORT_SINGLE_SHOT},
                 system=system_prompt,
                 tools=[
                     {
                         "name": "submit_race_plan",
                         "description": "Submit the structured race execution plan.",
-                        # tool_choice can't be forced on Sonnet 5.5; strict keeps the input schema-valid.
+                        # tool_choice can't be forced on Sonnet 5.6; strict keeps the input schema-valid.
                         "strict": True,
                         "input_schema": _RACE_PLAN_SCHEMA,
                     }
@@ -1017,10 +1017,10 @@ async def build_race_plan(
         except Exception:
             logger.warning("build_race_plan: failed to track token usage for user %d", user_id, exc_info=True)
 
-        # A response cut off by max_tokens isn't schema-valid even under strict — don't read it.
-        problem = "truncated"
-        if resp.stop_reason != "max_tokens":
-            problem = "no submit_race_plan call"
+        # Even under strict, the input is schema-valid only when stop_reason is "tool_use":
+        # max_tokens, refusal and schema_enforcement_failed can all leave a partial call.
+        problem = "no complete submit_race_plan call"
+        if resp.stop_reason == "tool_use":
             for block in resp.content:
                 if getattr(block, "type", None) == "tool_use" and block.name == "submit_race_plan":
                     plan_input = dict(block.input) if block.input else None
@@ -1037,6 +1037,7 @@ async def build_race_plan(
             resp.stop_reason,
         )
         # Same request would refuse / truncate again — don't pay for it twice.
+        # schema_enforcement_failed is worth the retry: a resend can succeed.
         if resp.stop_reason in ("refusal", "max_tokens"):
             break
 

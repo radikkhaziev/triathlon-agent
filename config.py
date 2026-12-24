@@ -117,11 +117,15 @@ class Settings(BaseSettings):
 
 
 # Single Claude model for every API call site (chat, reports, signatures,
-# race plans, changelog). Sonnet 5.5 rejects `thinking: disabled` (use
-# `between_tools`) and forced `tool_choice` — keep call sites in line.
-CLAUDE_MODEL = "claude-sonnet-5-5"
-# No-thinking mode for single-shot calls. Model-specific: only Sonnet 5.5
-# accepts `between_tools` (other models 400) — change together with CLAUDE_MODEL.
-CLAUDE_NO_THINKING = {"type": "between_tools"}
+# race plans, changelog). Sonnet 5.6 can't turn thinking off (any such
+# `thinking` value is a 400) and rejects forced `tool_choice` — keep call
+# sites in line and control the depth with the effort constants below.
+CLAUDE_MODEL = "claude-sonnet-5-6"
+# Effort is set explicitly because the API default differs between models.
+# Tool loops (chat, morning and weekly reports): raise to "high" if report quality drops.
+CLAUDE_EFFORT_AGENT = "medium"
+# Single-shot calls (signature, changelog, race plan). Thinking stays on and
+# counts toward `max_tokens`, so leave room for it there.
+CLAUDE_EFFORT_SINGLE_SHOT = "low"
 
 settings = Settings()

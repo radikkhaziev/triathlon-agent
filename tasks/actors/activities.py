@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from bot.i18n import _, set_language
-from config import CLAUDE_MODEL, CLAUDE_NO_THINKING, settings
+from config import CLAUDE_EFFORT_SINGLE_SHOT, CLAUDE_MODEL, settings
 from data.db import (
     Activity,
     ActivityAchievement,
@@ -1134,10 +1134,12 @@ def actor_rename_activity(user: UserDTO, activity_id: str) -> None:
         client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY.get_secret_value())
         resp = client.messages.create(
             model=CLAUDE_MODEL,
-            max_tokens=220,
-            thinking=CLAUDE_NO_THINKING,
+            max_tokens=2000,  # mostly room for thinking; the prompt sets the length of the text
+            output_config={"effort": CLAUDE_EFFORT_SINGLE_SHOT},
             messages=[{"role": "user", "content": prompt}],
         )
+        if resp.stop_reason != "end_turn":
+            raise RuntimeError(f"Claude stopped with stop_reason={resp.stop_reason}")
         text = next(b.text for b in resp.content if b.type == "text")
         parsed = _parse_signature_json(text)
         descriptor = (parsed.get("title") or descriptor)[:40]
@@ -1145,7 +1147,7 @@ def actor_rename_activity(user: UserDTO, activity_id: str) -> None:
         if ai_desc:
             description = _compose_description([ai_desc.strip()])
     except Exception:
-        logger.warning("Claude signature generation failed for %s, using template", activity_id)
+        logger.warning("Claude signature generation failed for %s, using template", activity_id, exc_info=True)
 
     title = f"{_sport_emoji(activity.type)} {descriptor}".strip()[:60]
 
