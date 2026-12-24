@@ -122,7 +122,7 @@ def _build_slots(workouts: list[ScheduledWorkout], ai_workouts: list[AiWorkout])
             plan_kwargs=dict(
                 source="adapted" if adapted else "humango",
                 original_name=w.name,
-                original_description=(w.description or "")[:500],
+                original_description=(w.description or "")[: TrainingLog.ORIGINAL_DESCRIPTION_MAX_LEN],
                 original_duration_sec=w.moving_time,
                 adapted_name=adapted.name if adapted else None,
                 adapted_description=adapted.description if adapted else None,
