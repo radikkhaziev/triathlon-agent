@@ -190,7 +190,7 @@ function DetailBody({
             return (
               <div
                 key={zid}
-                className="grid grid-cols-[14px_1fr_auto] items-center gap-3 rounded-chip px-3 py-2.5 md:grid-cols-[14px_160px_110px_1fr] md:gap-5"
+                className="grid grid-cols-[14px_1fr_auto] items-center gap-3 rounded-chip px-3 py-2.5 md:grid-cols-[14px_110px_100px_1fr] lg:grid-cols-[14px_160px_110px_1fr] lg:gap-5"
                 style={{ background: isCurrent ? `${color}14` : 'transparent', border: `1px solid ${isCurrent ? `${color}40` : 'transparent'}` }}
               >
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
