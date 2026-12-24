@@ -10,7 +10,18 @@ from sqlalchemy import event, select
 
 import data.db.common as db_common
 from data.account_deletion import erase_user_data
-from data.db import Activity, AiWorkout, Race, ScheduledWorkout, TrainingLog, User, UserDTO, Wellness, get_sync_session
+from data.db import (
+    Activity,
+    ActivityDetail,
+    AiWorkout,
+    Race,
+    ScheduledWorkout,
+    TrainingLog,
+    User,
+    UserDTO,
+    Wellness,
+    get_sync_session,
+)
 from tasks.actors.training_log import actor_fill_training_log, actor_fill_training_log_post
 
 _DT = date(2026, 4, 5)
@@ -137,14 +148,14 @@ class TestActorFillTrainingLog:
             locked.append(free_row is None)
 
         _add(_wellness(), _activity("a1"), _activity("a2"))
-        with patch(f"{_MODULE}.compute_max_zone_sync", side_effect=check_lock):
+        with patch(f"{_MODULE}._zone_label", side_effect=check_lock):
             _run()
         assert locked == [True, True]
 
     def test_fills_pre_and_actual(self):
         _add(_wellness(), _event(1, type="Ride", name="Z2", moving_time=5400))
         _add(_activity("a1", type="Ride", moving_time=5000, average_hr=145.0, icu_training_load=80.0))
-        with patch(f"{_MODULE}.compute_max_zone_sync", return_value="Z2"):
+        with patch(f"{_MODULE}._zone_label", return_value="Z2"):
             _run()
 
         row = _logs()["a1"]
@@ -167,6 +178,92 @@ class TestActorFillTrainingLog:
             race = session.query(Race).one()
         assert race.activity_id == "a1"
         assert _logs()["a1"].race_id == race.id
+
+
+class TestZoneLabel:
+    """`actual_max_zone_time` follows the zone times that come after the row (issue #559)."""
+
+    Z2 = [60, 1800, 600, 120, 30]
+    Z4 = [60, 300, 600, 1800, 30]
+
+    @staticmethod
+    def _set_zone_times(zone_times: list | None) -> None:
+        with get_sync_session() as session:
+            session.merge(ActivityDetail(activity_id="a1", hr_zone_times=zone_times))
+            session.commit()
+
+    @staticmethod
+    def _row() -> dict:
+        log = _logs()["a1"]
+        return {c.key: getattr(log, c.key) for c in TrainingLog.__mapper__.column_attrs}
+
+    def test_new_row_gets_the_label(self):
+        _add(_wellness(), _activity("a1"))
+        self._set_zone_times(self.Z2)
+        _run()
+        assert self._row()["actual_max_zone_time"] == "Z2"
+
+    @pytest.mark.parametrize("sport, column", [("Ride", "power_zone_times"), ("Swim", "pace_zone_times")])
+    def test_label_uses_the_zones_of_the_sport(self, sport, column):
+        _add(_wellness(), _activity("a1", type=sport))
+        _add(ActivityDetail(activity_id="a1", hr_zone_times=self.Z2, **{column: self.Z4}))
+        _run()
+        assert self._row()["actual_max_zone_time"] == "Z4"
+
+    def test_only_the_label_changes_when_the_zone_times_come_later(self):
+        _add(_wellness(), _event(1), _activity("a1", average_hr=145.0, icu_training_load=80.0))
+        _run()
+        with get_sync_session() as session:
+            log = session.query(TrainingLog).one()
+            log.post_recovery_score, log.recovery_delta = 80.0, 5.0
+            # A new run for these values would give another plan, compliance and PRE.
+            session.get(ScheduledWorkout, 1).name = "Renamed"
+            session.get(Activity, "a1").moving_time = 600
+            session.query(Wellness).one().recovery_score = 10.0
+            session.commit()
+        before = self._row()
+        assert before["actual_max_zone_time"] is None
+        assert (before["source"], before["compliance"]) == ("humango", "followed_original")
+
+        self._set_zone_times(self.Z2)
+        _run()
+
+        after = self._row()
+        assert {key for key in after if after[key] != before[key]} - {"updated_at"} == {"actual_max_zone_time"}
+        assert after["actual_max_zone_time"] == "Z2"
+
+    def test_label_follows_changed_zone_times(self):
+        _add(_wellness(), _activity("a1"))
+        self._set_zone_times(self.Z2)
+        _run()
+        self._set_zone_times(self.Z4)
+        _run()
+        assert self._row()["actual_max_zone_time"] == "Z4"
+
+    def test_label_is_updated_in_a_run_that_adds_a_row(self):
+        _add(_wellness(), _activity("a1"))
+        _run()
+        self._set_zone_times(self.Z2)
+        _add(_activity("a2"))
+        _run()
+        assert {aid: log.actual_max_zone_time for aid, log in _logs().items()} == {"a1": "Z2", "a2": None}
+
+    @pytest.mark.parametrize("zone_times", [None, [], [0] * 5])
+    def test_no_usable_zone_times(self, zone_times):
+        _add(_wellness(), _activity("a1"))
+        _run()
+        self._set_zone_times(zone_times)
+        _run()
+        assert self._row()["actual_max_zone_time"] is None
+
+    @pytest.mark.parametrize("zone_times", [None, [], [0] * 5])
+    def test_label_stays_when_the_zone_times_disappear(self, zone_times):
+        _add(_wellness(), _activity("a1"))
+        self._set_zone_times(self.Z2)
+        _run()
+        self._set_zone_times(zone_times)
+        _run()
+        assert self._row()["actual_max_zone_time"] == "Z2"
 
 
 class TestParallelDeletion:
@@ -192,7 +289,7 @@ class TestParallelDeletion:
                     started.append(pool.submit(other))
                     time.sleep(0.5)  # time to reach the lock
 
-            with patch(f"{_MODULE}.compute_max_zone_sync", side_effect=start_other):
+            with patch(f"{_MODULE}._zone_label", side_effect=start_other):
                 _run()
             started[0].result(timeout=10)
 

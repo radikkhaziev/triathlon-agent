@@ -24,8 +24,9 @@ from data.db import (
     Wellness,
     get_sync_session,
 )
+from data.metrics import dominant_zone
 from tasks.dto import DateDTO
-from tasks.utils import compute_max_zone_sync, detect_compliance
+from tasks.utils import detect_compliance
 
 logger = logging.getLogger(__name__)
 
@@ -220,13 +221,21 @@ def _assign_slots(
     return assigned
 
 
+def _zone_label(activity: Activity, detail: ActivityDetail | None) -> str | None:
+    """Zone where the athlete spent the most time. None if there are no usable zone times (yet)."""
+    if not detail:
+        return None
+    return dominant_zone(activity.type, detail.hr_zone_times, detail.power_zone_times, detail.pace_zone_times)
+
+
 @dramatiq.actor(queue_name="default")
 @validate_call
 def actor_fill_training_log(user: UserDTO, dt: DateDTO):
     """Create a row with PRE + ACTUAL for each activity of the day that has no row yet.
 
-    Runs for one day go one after another: each run locks the wellness row of the day. Existing
-    rows do not change: the activity that got the planned workout first keeps it.
+    Runs for one day go one after another: each run locks the wellness row of the day. The activity
+    that got the planned workout first keeps it. In an existing row only the zone label changes: the
+    zone times can come after the row, and each change of the activity details starts a new run (#559).
 
     All writes use the session that holds the locks: Postgres cannot detect a deadlock that
     goes through a second connection. The user row is locked first, as in ``erase_user_data``.
@@ -245,7 +254,7 @@ def actor_fill_training_log(user: UserDTO, dt: DateDTO):
 
 
 def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, session: Session) -> int:
-    """Add the missing rows of the day to the session. Returns their number."""
+    """Add the missing rows of the day and update the zone labels. Returns the number of new rows."""
     # The key share lock makes `Activity.delete_for_user` wait, so it also deletes the new row.
     activities = list(
         session.scalars(
@@ -255,8 +264,28 @@ def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, sessi
             .with_for_update(read=True, key_share=True)
         )
     )
-    logged_ids = TrainingLog.get_logged_activity_ids(user.id, [a.id for a in activities], session=session)
-    new_activities = [a for a in activities if a.id not in logged_ids]
+    activity_ids = [a.id for a in activities]
+    details = {
+        d.activity_id: d
+        for d in session.scalars(select(ActivityDetail).where(ActivityDetail.activity_id.in_(activity_ids)))
+    }
+    # On any date: a row keeps the old date of a moved activity.
+    logs = {
+        log.actual_activity_id: log
+        for log in session.scalars(
+            select(TrainingLog).where(TrainingLog.user_id == user.id, TrainingLog.actual_activity_id.in_(activity_ids))
+        )
+    }
+
+    new_activities = []
+    for activity in activities:
+        log = logs.get(activity.id)
+        if log is None:
+            new_activities.append(activity)
+            continue
+        label = _zone_label(activity, details.get(activity.id))
+        if label:  # without usable zone times the row keeps its label
+            log.actual_max_zone_time = label
     if not new_activities:
         return 0
 
@@ -282,7 +311,7 @@ def _fill_training_log(user: UserDTO, dt: DateDTO, wellness_row: Wellness, sessi
             actual_duration_sec=activity.moving_time,
             actual_avg_hr=activity.average_hr,
             actual_tss=activity.icu_training_load,
-            actual_max_zone_time=compute_max_zone_sync(activity.id, activity.type),
+            actual_max_zone_time=_zone_label(activity, details.get(activity.id)),
             **plan_kwargs,
             **pre_kwargs,
         )
