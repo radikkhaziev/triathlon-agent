@@ -25,6 +25,15 @@ _PENDING_CODES: dict[str, dict] = {}
 CODE_TTL_SECONDS = 300  # 5 minutes
 
 
+def secrets_match(received: str, expected: str) -> bool:
+    """Compare two strings in constant time.
+
+    ``hmac.compare_digest`` raises ``TypeError`` for a non-ASCII ``str``, so the function compares bytes.
+    ``surrogatepass`` is necessary because a JSON string can contain a lone surrogate.
+    """
+    return hmac.compare_digest(received.encode("utf-8", "surrogatepass"), expected.encode("utf-8", "surrogatepass"))
+
+
 def _get_jwt_secret() -> bytes:
     """Get JWT signing secret — JWT_SECRET if set, else TELEGRAM_BOT_TOKEN."""
     secret = settings.JWT_SECRET.get_secret_value()

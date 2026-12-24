@@ -381,9 +381,6 @@ export interface ActivityDetails {
   power_hr: number | null
   decoupling: number | null
   trimp: number | null
-  hr_zones: number[] | null
-  power_zones: number[] | null
-  pace_zones: number[] | null
   hr_zone_times: number[] | null
   power_zone_times: number[] | null
   pace_zone_times: number[] | null

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 import sentry_sdk
 from fastapi import Depends, Header, HTTPException
 
-from api.auth import verify_jwt
+from api.auth import secrets_match, verify_jwt
 from config import settings
 from data.db import User
 
@@ -124,7 +124,7 @@ def _verify_and_parse_init_data(init_data: str, bot_token: str) -> dict | None:
     data_check_string = "\n".join(f"{k}={v[0]}" for k, v in sorted(parsed.items()))
     secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
     computed_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(computed_hash, received_hash):
+    if not secrets_match(received_hash, computed_hash):
         return None
 
     # Reject stale initData (>15 min) to prevent replay attacks

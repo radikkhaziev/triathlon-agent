@@ -67,9 +67,9 @@ export default function Activity() {
   const isBike = data.type === 'Ride'
   const isRun = data.type === 'Run'
   const isSwim = data.type === 'Swim'
-  const hrZones = d?.hr_zone_times ?? d?.hr_zones
-  const powerZones = d?.power_zone_times ?? d?.power_zones
-  const paceZones = d?.pace_zone_times ?? d?.pace_zones
+  const hrZones = d?.hr_zone_times
+  const powerZones = d?.power_zone_times
+  const paceZones = d?.pace_zone_times
 
   // Pace derivation (issue #44):
   //

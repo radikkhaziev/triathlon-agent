@@ -181,10 +181,12 @@ async def get_weekly_summary(week_start_date: str = "") -> dict:
         "hrv_max": max(hrvs) if hrvs else None,
         "hrv_cv": hrv_cv,
         "rhr_avg": round(sum(rhrs) / len(rhrs), 1) if rhrs else None,
-        "sleep_avg_score": round(sum(sleep_scores) / len(sleep_scores), 1) if sleep_scores else None,
         "sleep_avg_hours": round(sum(sleep_secs) / len(sleep_secs) / 3600, 1) if sleep_secs else None,
         "sleep_7h_days": sum(1 for s in sleep_secs if s >= 25200) if sleep_secs else 0,
     }
+    # No key instead of a null: see `get_recovery`.
+    if sleep_scores:
+        wellness["sleep_avg_score"] = round(sum(sleep_scores) / len(sleep_scores), 1)
 
     # --- Recovery ---
     recovery: dict = {}
