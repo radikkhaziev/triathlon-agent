@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Recovery card shows the real weights (#563, 2026-12-24)
+
+- **API** — `/api/wellness-day` returns `recovery.weights`: whole percent, only for the components that the score uses. Without a score the field is `null`.
+- **Source of the weights** — `data/metrics.py:recovery_score_weights`. `combined_recovery_score` uses the same function. The weights are not stored: the API derives them from the `wellness` row of the day.
+- **Card** — no sleep score: 44 / 31 / 25. No sleep score and no Banister value: 64 / 36. HRV and RHR are always in the list, also when the value is «—». Without a score the card has no list of weights.
+- **`breakdown_note`** — the text does not mention the «late sleep» modifier, because the backend no longer has it (removed on 2026-03-31, `dead5ff`).
+- **Known limit** — if the Banister value arrives after the score, the score is not calculated again, so the card can show a component that the score did not use (6 rows in 90 days).
+- **Tests** — `tests/metrics/test_metrics.py::TestRecoveryScoreWeights`, `tests/api/test_wellness_day.py::TestRecoveryWeights`.
+
+---
+
 ## Adaptation check uses the zones of the athlete (#557, 2026-12-24)
 
 - **Source of the steps** — the morning report reads `workout_doc.steps`. The HumanGo text is the fallback. Since June 2026 the check skipped all Run and Ride workouts, because the enrichment replaces the HumanGo text in `description`.

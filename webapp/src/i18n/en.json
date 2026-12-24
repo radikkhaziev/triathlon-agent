@@ -186,7 +186,7 @@
     "synced": "Synced",
     "refresh": "Refresh",
     "vo2max": "VO₂max",
-    "breakdown_note": "4 weighted inputs combined. Modifiers: HRV CV > 15% → −5pts. Late sleep (after 23:00) → −10pts.",
+    "breakdown_note": "Weighted sum of the inputs. If the sleep score or the Banister value is missing, the other inputs share its weight. Modifier: HRV CV > 15% → −5pts.",
     "hrv_override_title": "HRV override",
     "vs_baseline": "vs baseline",
     "waiting_sync": "Waiting for sync from Intervals.icu",

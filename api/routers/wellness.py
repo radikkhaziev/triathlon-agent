@@ -9,7 +9,7 @@ from api.deps import get_data_user_id, is_demo, require_viewer
 from bot.formatter import STATUS_EMOJI
 from config import settings
 from data.db import HrvAnalysis, RhrAnalysis, User, Wellness, get_session
-from data.metrics import recompute_today_loads, recompute_today_ramp
+from data.metrics import recompute_today_loads, recompute_today_ramp, recovery_score_weights
 from data.utils import extract_sport_ctl
 
 router = APIRouter()
@@ -323,6 +323,14 @@ def _rhr_block(rhr_row, streak_below_30d: int, language: str = "ru") -> dict:
     }
 
 
+def _recovery_weights_pct(row: Wellness) -> dict[str, int] | None:
+    """Weights behind the recovery score of the day, in whole percent. None when there is no score."""
+    if row.recovery_score is None:
+        return None
+    weights = recovery_score_weights(row.banister_recovery, row.sleep_score)
+    return {name: round(weight * 100) for name, weight in weights.items()}
+
+
 async def _build_wellness_response(row, target_date: date, user_id: int, language: str = "ru") -> dict:
     target_str = str(target_date)
 
@@ -348,6 +356,9 @@ async def _build_wellness_response(row, target_date: date, user_id: int, languag
         "has_data": True,
         "recovery": {
             "score": row.recovery_score,
+            # A component without a key was not used. The client cannot tell this from
+            # empty values: HRV counts even when today has no measurement.
+            "weights": _recovery_weights_pct(row),
         },
         "hrv": _hrv_block(hrv_flatt, hrv_today, hrv_streak, language),
         "rhr": _rhr_block(rhr_row, rhr_streak, language),

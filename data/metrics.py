@@ -789,6 +789,22 @@ def project_ctl_target(
 
 _STATUS_TO_SCORE = {"green": 100, "yellow": 65, "red": 20, "insufficient_data": 50}
 
+RECOVERY_WEIGHTS = {"rmssd": 0.35, "banister": 0.25, "rhr": 0.20, "sleep": 0.20}
+
+
+def recovery_score_weights(banister_recovery: float | None, sleep_score: int | None) -> dict[str, float]:
+    """Weights that `combined_recovery_score` uses for these inputs. Their sum is 1.
+
+    RMSSD and RHR always count: a missing status scores 50, it does not drop out.
+    """
+    used = dict(RECOVERY_WEIGHTS)
+    if banister_recovery is None:
+        del used["banister"]
+    if sleep_score is None:
+        del used["sleep"]
+    total = sum(used.values())
+    return {name: weight / total for name, weight in used.items()}
+
 
 def combined_recovery_score(
     rmssd: HrvAnalysis,
@@ -798,13 +814,8 @@ def combined_recovery_score(
 ) -> RecoveryScoreDTO:
     """Weighted integration of 4 recovery signals into a single 0-100 score.
 
-    Weights (when all signals available):
-        RMSSD status      35%
-        Banister R(t)     25%
-        Resting HR status 20%
-        Sleep score       20%
-
-    Missing signals are excluded and remaining weights renormalised.
+    Weights: `RECOVERY_WEIGHTS`. Missing signals are excluded and the remaining
+    weights renormalised, see `recovery_score_weights`.
 
     Modifiers:
         CV 7d > 15%          →  -5 pts
@@ -812,17 +823,14 @@ def combined_recovery_score(
     rmssd_score = _STATUS_TO_SCORE.get(rmssd.status, 50)
     rhr_score = _STATUS_TO_SCORE.get(rhr.status, 50)
 
-    components: list[tuple[float, float]] = [
-        (rmssd_score, 0.35),
-        (rhr_score, 0.20),
-    ]
+    values: dict[str, float] = {"rmssd": rmssd_score, "rhr": rhr_score}
     if banister_recovery is not None:
-        components.append((max(0.0, min(100.0, banister_recovery)), 0.25))
+        values["banister"] = max(0.0, min(100.0, banister_recovery))
     if sleep_score is not None:
-        components.append((max(0.0, min(100.0, float(sleep_score))), 0.20))
+        values["sleep"] = max(0.0, min(100.0, float(sleep_score)))
 
-    total_weight = sum(w for _, w in components)
-    score = sum(v * w for v, w in components) / total_weight
+    weights = recovery_score_weights(banister_recovery, sleep_score)
+    score = sum(value * weights[name] for name, value in values.items())
 
     flags: list[str] = []
     if rmssd.cv_7d and rmssd.cv_7d > 15:
