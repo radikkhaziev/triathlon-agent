@@ -170,8 +170,10 @@ def _actor_download_fit_file(
 
 @dramatiq.actor(queue_name="default", time_limit=30 * 60 * 1000)
 @validate_call
-def _actor_process_fit_file(prev: str | None):
+def _actor_process_fit_file(prev: str | None, user: UserDTO | None = None):
     """Parse FIT file once, extracting both RR intervals and Record messages.
+
+    ``user`` is only for the error log and the Sentry tag: they read it from the message (#572).
 
     Returns:
         (rr_ms, records, parse_aborted) where:
@@ -716,7 +718,7 @@ def actor_update_activity_details(
     pipeline(
         [
             _actor_download_fit_file.message(user=user, activity_id=activity_id, force=force),
-            _actor_process_fit_file.message(),
+            _actor_process_fit_file.message(user=user),
             _actor_post_process_fit_file.message(user=user, activity_id=activity_id),
             _actor_update_analityc_tables.message(user=user, activity_id=activity_id),
             _actor_send_activity_notification.message(user=user, activity_id=activity_id),

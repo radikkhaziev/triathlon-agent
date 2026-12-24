@@ -19,6 +19,7 @@ import pytest
 from data.db import Activity, ActivityDetail, ActivityHrv, AthleteSettings, User, get_session, get_sync_session
 from data.db.user import UserDTO
 from data.intervals.dto import ActivityDTO
+from log_redaction import actor_user_id
 from tasks.actors.activities import (
     _actor_download_fit_file,
     _actor_post_process_fit_file,
@@ -393,6 +394,29 @@ class TestActorFetchActivityDetails:
         mock_pipeline.assert_not_called()
         log.info.assert_called_once()
         assert log.info.call_args.args[1:] == ("i12345",)
+
+    def test_each_pipeline_message_names_the_user(self):
+        """The error log and the Sentry tag take the user from the message (#572)."""
+        from tasks.actors.activities import actor_update_activity_details
+
+        with get_sync_session() as session:
+            session.add(Activity(id="i12345", user_id=1, start_date_local="2026-04-01", type="Run"))
+            session.commit()
+        mock_client = _mock_client()
+        mock_client.get_activity_detail.return_value = {"moving_time": 3600}
+        mock_client.get_activity_intervals.return_value = []
+
+        with (
+            patch("tasks.actors.activities.IntervalsSyncClient.for_user", return_value=mock_client),
+            patch("tasks.actors.activities.ActivityDetail.save", return_value=self._unchanged_save_result()),
+            patch("tasks.actors.activities.pipeline") as mock_pipeline,
+            patch("tasks.actors.activities.actor_after_activity_update"),
+        ):
+            actor_update_activity_details(_user().model_dump(), activity_id="i12345", force=True)
+
+        messages = mock_pipeline.call_args.args[0]
+        assert len(messages) == 5
+        assert [actor_user_id(message) for message in messages] == [1] * 5
 
     def test_returns_early_when_no_detail_data(self):
         """Actor returns early without calling ActivityDetail.save if detail is None/empty."""

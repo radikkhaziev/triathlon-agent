@@ -9,7 +9,10 @@ from dramatiq.results.backends import RedisBackend as RedisResultBackend
 
 from config import settings
 from sentry_config import init_sentry
-from tasks.middleware import QuotaAwareRetries  # importing also patches Actor.message_with_options (Pydantic)
+from tasks.middleware import (  # importing also patches Actor.message_with_options and Message.__str__
+    QuotaAwareRetries,
+    ThreadCrashLog,
+)
 
 
 def setup_broker() -> RedisBroker:
@@ -21,6 +24,7 @@ def setup_broker() -> RedisBroker:
     broker = RedisBroker(url=settings.REDIS_URL)
 
     broker.middleware = [
+        ThreadCrashLog(),
         AgeLimit(),
         TimeLimit(),
         ShutdownNotifications(),  # ← graceful shutdown worker

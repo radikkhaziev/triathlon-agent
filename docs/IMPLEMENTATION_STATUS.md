@@ -11,6 +11,18 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Error lines in the container logs hold no athlete data (#572, 2026-12-24)
+
+- **Problem** — a failed webhook handler (`api`) and a failed actor (`worker`) wrote the text of the exception, which can quote a value from the payload. Dramatiq also wrote all arguments of the actor.
+- **Exceptions** — `log_redaction.py:RedactingFilter` keeps the class of each exception in the chain and the stack. A `ValidationError` keeps the field paths and the error types, a database error keeps the SQLSTATE. The filter is on the loggers of the webhook, `dramatiq.worker.WorkerThread` and `dramatiq.broker.RedisBroker`. `ThreadCrashLog` does the same for a worker thread that stops: Python prints that traceback past the loggers.
+- **Actor messages** — `str(message)` of Dramatiq is now `actor [message_id] user_id=N`. The user comes from the `user` or `user_id` keyword argument, so send the user as a keyword. An actor without a user has no `user_id`.
+- **Line breaks** — the filter escapes control characters in the string arguments of a log line, so a payload value cannot start a new line.
+- **Sentry** — still gets the exception and the `user_id` tag: the filter does not change `exc_info` or the message object. The log message in the event of a failed actor now also names the user (`user_id=N`).
+- **Not changed** — an actor that catches an error and logs it itself still writes the exception text. The dead-letter queue in Redis still holds the arguments and the traceback.
+- **Tests** — `tests/test_log_redaction.py`, `tests/tasks/test_worker_error_log.py`, `tests/api/test_webhook_dispatch.py::TestWebhookErrorLog`, `tests/test_sentry_config.py::TestActorErrorEvent`.
+
+---
+
 ## The zone label of a training log row follows the zone times (#559, 2026-12-24)
 
 - **Problem** — a row created before the zone times of its activity kept an empty `actual_max_zone_time`. In the personal patterns it goes to the group `unknown`. This was mostly the bootstrap of new athletes: 34% of the rows created later than 2 days after the activity, and 0.6% of the others. Most of the empty labels in the daily flow came from the old algorithm, which #533 replaced.
@@ -86,7 +98,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Problem** — `intervals_webhook` wrote the full body of each request to the `api` log, before the check of the secret. The body holds the shared webhook secret and the wellness values of the athletes.
 - **Log now** — the `raw body` line is removed. The event summary line has a new part, `fields=`: the names of the top-level fields that have a value, with no values. A `;` separates the records, and the line shows the first 5. For `WELLNESS_UPDATED` the day of the record goes first: `fields=2026-04-15:hrv,id`. The line for an unknown event type has `fields=` too, and `event_fields=`: the names of the event keys that our model does not know.
 - **Why the names stay** — they show which fields came for which day (#564 needs this) and a change of the payload format.
-- **Not changed** — the traceback of a failed handler, the text of a database error in the webhook dispatchers and the `worker` log of a failed actor can still hold values from the payload. The secret is not there.
+- **Not changed** — the traceback of a failed handler, the text of a database error in the webhook dispatchers and the `worker` log of a failed actor can still hold values from the payload. The secret is not there. Fixed in #572.
 - **After the deploy** — stop the `api` container, change the webhook secret in Intervals.icu and `INTERVALS_WEBHOOK_SECRET` in `.env.triathlon`, then run the Deploy workflow again («Leaked keys» in `docs/OPERATIONS.md`). A plain start of the container keeps the old secret. Then rename an activity: the log must show the summary line, with no `secret mismatch` and no `INTERVALS_WEBHOOK_SECRET is not set`.
 - **Tests** — `tests/api/test_webhook_dispatch.py::TestWebhookEndpointLogging`, `::TestEventFieldNames`.
 

@@ -82,7 +82,7 @@ def actor_push_workout(
         rationale=workout.rationale,
     )
 
-    _actor_send_workout_notification.send(user, workout, intervals_id, dt)
+    _actor_send_workout_notification.send(user=user, workout=workout, intervals_id=intervals_id, dt=dt)
 
 
 @dramatiq.actor(queue_name="default")

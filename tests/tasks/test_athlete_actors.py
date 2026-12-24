@@ -65,9 +65,9 @@ class TestActorUpdateZones:
         mock_settings.upsert.assert_called_once_with(user_id=1, sport="Ride", lthr=155)
         mock_client.update_sport_settings.assert_called_once_with("Ride", {"lthr": 155})
         mock_notify.send.assert_called_once()
-        args = mock_notify.send.call_args
-        updated_list = args[0][1]
-        assert "LTHR Ride: 148 → 155 bpm" in updated_list
+        kwargs = mock_notify.send.call_args.kwargs
+        assert kwargs["user"].id == 1  # the error log finds the user only by keyword (#572)
+        assert "LTHR Ride: 148 → 155 bpm" in kwargs["updated"]
 
     def test_multiple_alerts_updates_all(self):
         from tasks.actors.athlets import actor_update_zones
@@ -144,7 +144,7 @@ class TestActorUpdateZones:
         mock_settings.upsert.assert_called_once_with(user_id=1, sport="Run", threshold_pace=260.0)
         # 1000m / 260s = 3.846 m/s, rounded to 3 decimals
         mock_client.update_sport_settings.assert_called_once_with("Run", {"threshold_pace": 3.846})
-        notify_payload = mock_notify.send.call_args[0][1]
+        notify_payload = mock_notify.send.call_args.kwargs["updated"]
         assert "Threshold pace Run: 4:55/km → 4:20/km" in notify_payload
 
     def test_ftp_alert_pushes_watts(self):
@@ -179,7 +179,7 @@ class TestActorUpdateZones:
 
         mock_settings.upsert.assert_called_once_with(user_id=1, sport="Ride", ftp=240)
         mock_client.update_sport_settings.assert_called_once_with("Ride", {"ftp": 240})
-        notify_payload = mock_notify.send.call_args[0][1]
+        notify_payload = mock_notify.send.call_args.kwargs["updated"]
         assert "FTP Ride: 208 → 240 W" in notify_payload
 
     def test_unknown_metric_skipped_with_warning(self):
