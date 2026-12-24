@@ -5,7 +5,7 @@ from datetime import timedelta
 from data.db import Activity, AthleteGoal, AthleteSettings, focus_goal
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.personal_patterns import MIN_COMPLETE_ENTRIES, compute_personal_patterns
-from data.utils import FRIEL_RUN_HR_ZONES
+from data.utils import FALLBACK_BIKE_HR_ZONES, FRIEL_RUN_HR_ZONES
 from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
@@ -379,8 +379,7 @@ Respond in {response_language}."""
 # ---------------------------------------------------------------------------
 
 # Fallback Friel-like ranges (% of LTHR/FTP) used when the athlete has no
-# sport-settings synced from Intervals.icu yet. Run uses FRIEL_RUN_HR_ZONES.
-_FALLBACK_BIKE_HR_PCT = [(0, 68), (68, 83), (83, 94), (94, 105), (105, 120)]
+# sport-settings synced from Intervals.icu yet. Heart rate uses the shared tables in data/utils.py.
 _FALLBACK_RIDE_POWER_PCT = [(0, 55), (55, 75), (75, 90), (90, 105), (105, 120)]
 
 # Intervals.icu stores an open-ended top zone as a dummy boundary like 999.
@@ -427,8 +426,8 @@ def _pct_ranges_from_hr(boundaries: list[int], lthr: int) -> list[tuple[int, int
     return list(zip([0, *pct_bounds], pct_bounds))
 
 
-def _fallback_run_ranges() -> list[tuple[int, int]]:
-    return [(round(low * 100), round(high * 100)) for _, low, high in FRIEL_RUN_HR_ZONES]
+def _fallback_hr_ranges(zones: list[tuple[str, float, float]]) -> list[tuple[int, int]]:
+    return [(round(low * 100), round(high * 100)) for _, low, high in zones]
 
 
 def _format_range_list(ranges: list[tuple[int, int]]) -> str:
@@ -485,9 +484,9 @@ def _zones_block(
             ranges = _pct_ranges_from_hr(run.hr_zones, lthr_run)
             source = "from your Intervals.icu sport-settings"
         else:
-            ranges = _fallback_run_ranges()
+            ranges = _fallback_hr_ranges(FRIEL_RUN_HR_ZONES)
             source = "Friel fallback — athlete has no synced Run zones yet"
-        z2 = ranges[1] if len(ranges) >= 2 else _fallback_run_ranges()[1]
+        z2 = ranges[1] if len(ranges) >= 2 else _fallback_hr_ranges(FRIEL_RUN_HR_ZONES)[1]
         lines.append(
             f"  - **Run**: use `hr` with `%lthr` units. LTHR = {lthr_run or '—'}. "
             f"Ranges per zone ({source}): {_format_range_list(ranges)}. Example Z2 step: "
@@ -519,10 +518,11 @@ def _zones_block(
             )
         else:
             lthr_bike = (ride and ride.lthr) or t.lthr_bike
-            z2 = _FALLBACK_BIKE_HR_PCT[1]
+            ranges = _fallback_hr_ranges(FALLBACK_BIKE_HR_ZONES)
+            z2 = ranges[1]
             lines.append(
                 f"  - **Ride**: use `hr` with `%lthr` units. LTHR bike = {lthr_bike or '—'}. "
-                f"Ranges per zone (Friel fallback): {_format_range_list(_FALLBACK_BIKE_HR_PCT)}. "
+                f"Ranges per zone (Friel fallback): {_format_range_list(ranges)}. "
                 f'Example Z2: `"hr": {{"units": "%lthr", "start": {z2[0]}, "end": {z2[1]}}}`.'
             )
 

@@ -17,7 +17,7 @@ don't have to recompute or guess units.
 
 from data.db import AthleteSettings
 from data.db.dto import AthleteThresholdsDTO
-from data.utils import FRIEL_RUN_HR_ZONES
+from data.utils import FALLBACK_BIKE_HR_ZONES, FRIEL_RUN_HR_ZONES
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 
@@ -114,15 +114,7 @@ def _dual_unit_pace_zones(boundaries: list, names: list | None, threshold_pace_s
     return zones
 
 
-# Fallback zone definitions when Intervals.icu boundaries not synced
-_FALLBACK_HR_BIKE = [
-    ("Recovery", 0, 0.68),
-    ("Endurance", 0.68, 0.83),
-    ("Tempo", 0.83, 0.94),
-    ("Threshold", 0.94, 1.05),
-    ("VO2max", 1.05, 1.20),
-]
-
+# Fallback power zones when Intervals.icu boundaries not synced
 _FALLBACK_POWER = [
     ("Active Recovery", 0, 0.55),
     ("Endurance", 0.55, 0.75),
@@ -180,7 +172,7 @@ def build_sport_zones(s: AthleteSettings, sport: str, result: dict) -> None:
             "zones": _hr_zones_from_boundaries(s.hr_zones, s.hr_zone_names),
         }
     elif s.lthr:
-        fallback = FRIEL_RUN_HR_ZONES if sport == "Run" else _FALLBACK_HR_BIKE
+        fallback = FRIEL_RUN_HR_ZONES if sport == "Run" else FALLBACK_BIKE_HR_ZONES
         result[f"hr_zones_{prefix}"] = {
             "lthr": s.lthr,
             "source": "calculated",

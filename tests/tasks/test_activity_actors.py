@@ -914,6 +914,53 @@ class TestActorSendUserMorningReport:
         assert "web_app" in first_btn
         assert first_btn["web_app"]["url"].endswith(f"/coach?date={wellness.date}")
 
+    def _send_with_workout(self, *, category: str, hrv_status: str, sport: str = "Run", settings=None) -> dict:
+        """Send the report for a day with one workout that has steps only in `workout_doc`."""
+        from tasks.actors.reports import _actor_send_user_morning_report
+
+        wellness = self._make_wellness().model_copy(update={"recovery_category": category})
+        workout = MagicMock(
+            id=7,
+            type=sport,
+            description="- 10m 95-99% LTHR",
+            workout_doc={"steps": [{"duration": 600, "hr": {"units": "%lthr", "start": 95, "end": 99}}]},
+        )
+        workout.name = "Tempo"
+        mock_tg = MagicMock()
+        with (
+            patch("tasks.actors.reports.TelegramTool", return_value=mock_tg),
+            patch("tasks.actors.reports.build_morning_message", return_value="Header"),
+            patch("tasks.utils.RampTrainingSuggestion", return_value=_no_ramp()),
+            patch("tasks.actors.reports.User") as mock_user_orm,
+            patch("tasks.actors.reports.HrvAnalysis.get", return_value=MagicMock(status=hrv_status)),
+            patch("tasks.actors.reports.ScheduledWorkout.get_for_date", return_value=[workout]),
+            patch("tasks.actors.reports.AthleteSettings.get", return_value=settings),
+        ):
+            mock_user_orm.detect_threshold_drift.return_value = None
+            _actor_send_user_morning_report(_user(id=1).model_dump(), wellness.model_dump())
+        return mock_tg.send_message.call_args[1]
+
+    @staticmethod
+    def _callbacks(message: dict) -> list[str | None]:
+        return [btn.get("callback_data") for row in message["reply_markup"]["inline_keyboard"] for btn in row]
+
+    def test_adaptation_warning_reads_workout_doc(self):
+        settings = MagicMock(lthr=170, max_hr=190, ftp=None, hr_zones=[136, 152, 160, 169, 174, 180, 190])
+        message = self._send_with_workout(category="moderate", hrv_status="green", settings=settings)
+        assert "Tempo" in message["text"]
+        assert "max Z2" in message["text"]
+        assert "adapt:7" in self._callbacks(message)
+
+    def test_no_adaptation_warning_without_a_limit(self):
+        settings = MagicMock(lthr=170, max_hr=190, ftp=None, hr_zones=[136, 152, 160, 169, 174, 180, 190])
+        message = self._send_with_workout(category="good", hrv_status="green", settings=settings)
+        assert message["text"] == "Header"
+        assert "adapt:7" not in self._callbacks(message)
+
+    def test_no_adaptation_warning_without_thresholds(self):
+        message = self._send_with_workout(category="moderate", hrv_status="green", sport="WeightTraining")
+        assert message["text"] == "Header"
+
     def test_threshold_pace_drift_renders_pace_units_not_bpm(self):
         """Regression: pre-2026-05-08 the morning-report drift line was hardcoded
         ``LTHR {sport}: ... bpm`` for every alert. THRESHOLD_PACE alerts (s/km

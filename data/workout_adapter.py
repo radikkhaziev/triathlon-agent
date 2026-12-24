@@ -5,47 +5,15 @@ and produces modified PlannedWorkout for Intervals.icu.
 """
 
 import logging
+import math
 import re
+from dataclasses import dataclass
 
-from data.db import AthleteThresholdsDTO
+from data.db import AthleteSettings, AthleteThresholdsDTO
 from data.intervals.dto import RecoveryScoreDTO, WorkoutStepDTO
+from data.utils import FALLBACK_BIKE_HR_ZONES, FRIEL_RUN_HR_ZONES
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Constants: zone boundaries (HR as % LTHR, Power as % FTP)
-# ---------------------------------------------------------------------------
-
-# Zone upper bounds — zone N means target <= ZONE_UPPER[N] % of threshold
-ZONE_UPPER = {1: 72, 2: 82, 3: 87, 4: 92, 5: 100}
-
-# Map absolute HR/power to approximate zone
-# These are mid-zone values used for rough classification
-
-
-def _hr_to_zone(low_bpm: float, high_bpm: float, lthr: int) -> int:
-    """Estimate zone from HR range and LTHR."""
-    mid_pct = ((low_bpm + high_bpm) / 2) / lthr * 100
-    for z in range(1, 6):
-        if mid_pct <= ZONE_UPPER[z]:
-            return z
-    return 5
-
-
-def _power_to_zone(low_w: float, high_w: float, ftp: float) -> int:
-    """Estimate zone from power range and FTP."""
-    mid_pct = ((low_w + high_w) / 2) / ftp * 100
-    # Power zones differ from HR zones — use standard 7-zone model simplified to 5
-    if mid_pct <= 55:
-        return 1
-    if mid_pct <= 75:
-        return 2
-    if mid_pct <= 90:
-        return 3
-    if mid_pct <= 105:
-        return 4
-    return 5
-
 
 # ---------------------------------------------------------------------------
 # Parser: HumanGo description → WorkoutStep list
@@ -264,32 +232,162 @@ def _parse_pace_target(text: str) -> dict | None:
 
 
 # ---------------------------------------------------------------------------
-# Zone estimation from parsed steps
+# Zone estimation of workout steps
 # ---------------------------------------------------------------------------
 
+_FALLBACK_HR_ZONES = {"Run": FRIEL_RUN_HR_ZONES, "Ride": FALLBACK_BIKE_HR_ZONES}
 
-def estimate_step_zone(step: WorkoutStepDTO, ftp: float = 233, lthr: int = 153) -> int:
-    """Estimate the training zone of a step based on its targets."""
-    if step.power and "low" in step.power and "high" in step.power:
-        return _power_to_zone(step.power["low"], step.power["high"], ftp)
-    if step.hr and "low" in step.hr and "high" in step.hr:
-        return _hr_to_zone(step.hr["low"], step.hr["high"], lthr)
+# `compute_constraints` returns this limit when the athlete has no restrictions today.
+_NO_LIMIT_ZONE = 5
+
+
+@dataclass(frozen=True)
+class StepZoneContext:
+    """Thresholds and synced zones of the athlete for the sport of one workout."""
+
+    sport: str | None = None
+    lthr: int | None = None
+    max_hr: int | None = None
+    ftp: int | None = None
+    hr_zones: list | None = None  # bpm, each value is the top of its zone
+
+    @classmethod
+    def from_settings(cls, sport: str | None, s: AthleteSettings | None) -> "StepZoneContext":
+        if s is None:
+            return cls(sport=sport)
+        return cls(sport=sport, lthr=s.lthr, max_hr=s.max_hr, ftp=s.ftp, hr_zones=s.hr_zones)
+
+
+def hr_zone_for_bpm(bpm: int, *, sport: str | None, lthr: int | None, hr_zones: list | None) -> int | None:
+    """Zone number of a whole heart rate, the same as in `get_zones`. None if the zones are unknown.
+
+    The synced zones win. Without them, runs and rides use the shared fallback table. A value in
+    a gap of the table (the Friel zones have them) or in two zones belongs to the lower zone.
+    """
+    if hr_zones:
+        # The last boundary is the max HR, not a limit: the top zone opens upward.
+        return next((i for i, top in enumerate(hr_zones[:-1], 1) if bpm <= top), len(hr_zones))
+
+    table = _FALLBACK_HR_ZONES.get(sport or "")
+    if not table or not lthr:
+        return None
+    for i, (_, _, high) in enumerate(table[:-1]):
+        if bpm <= int(lthr * high) or bpm < int(lthr * table[i + 1][1]):
+            return i + 1
+    return len(table)
+
+
+def _power_pct_to_zone(pct: float) -> int:
+    """Zone from % of FTP: the standard 7-zone model simplified to 5."""
+    if pct <= 55:
+        return 1
+    if pct <= 75:
+        return 2
+    if pct <= 90:
+        return 3
+    if pct <= 105:
+        return 4
+    return 5
+
+
+def _target_mid(target: dict) -> float | None:
+    """Middle of a step target: `{low, high}` (HumanGo text), `{start, end}`, `{start}` or `{value}`.
+
+    Our workouts from before 2026-05-12 have the range as `{value, end}`: `value` is the low limit.
+    """
+    low = target.get("low", target.get("start", target.get("value")))
+    high = target.get("high", target.get("end"))
+    low = high if low is None else low
+    high = low if high is None else high
+    if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
+        return None
+    return (low + high) / 2
+
+
+def _round_half_down(value: float) -> int:
+    """Nearest whole number. A middle between two bpm or two zones counts as the lower one."""
+    return math.ceil(value - 0.5)
+
+
+def _hr_target_zone(target: dict, ctx: StepZoneContext) -> int | None:
+    mid = _target_mid(target)
+    if mid is None:
+        return None
+    units = target.get("units")
+    if units == "hr_zone":
+        return max(1, _round_half_down(mid))
+    if units == "bpm":
+        bpm = mid
+    elif units == "%lthr" and ctx.lthr:
+        bpm = mid * ctx.lthr / 100
+    elif units == "%hr" and ctx.max_hr:
+        bpm = mid * ctx.max_hr / 100
+    else:
+        return None
+    # Zone limits are whole bpm, so 147.03 must count as 147.
+    return hr_zone_for_bpm(_round_half_down(bpm), sport=ctx.sport, lthr=ctx.lthr, hr_zones=ctx.hr_zones)
+
+
+def _power_target_zone(target: dict, ctx: StepZoneContext) -> int | None:
+    mid = _target_mid(target)
+    if mid is None:
+        return None
+    units = target.get("units")
+    if units == "power_zone":
+        return max(1, _round_half_down(mid))
+    if units == "%ftp":
+        return _power_pct_to_zone(mid)
+    if units in ("w", "watts") and ctx.ftp:
+        return _power_pct_to_zone(mid / ctx.ftp * 100)
+    return None
+
+
+def estimate_step_zone(step: WorkoutStepDTO, ctx: StepZoneContext) -> int | None:
+    """Training zone of a step by the middle of its target. None if the zone cannot be computed."""
+    if step.power:
+        return _power_target_zone(step.power, ctx)
+    if step.hr:
+        return _hr_target_zone(step.hr, ctx)
     # No target or pace-only — assume Z2
     return 2
 
 
-def estimate_workout_max_zone(steps: list[WorkoutStepDTO], ftp: float = 233, lthr: int = 153) -> int:
-    """Estimate the maximum zone reached in a workout."""
+def estimate_workout_max_zone(steps: list[WorkoutStepDTO], ctx: StepZoneContext) -> int:
+    """Highest zone of a workout. Steps without a known zone are not counted."""
     max_zone = 1
     for step in steps:
-        if step.steps:  # repeat group
-            for sub in step.steps:
-                z = estimate_step_zone(sub, ftp, lthr)
-                max_zone = max(max_zone, z)
-        else:
-            z = estimate_step_zone(step, ftp, lthr)
-            max_zone = max(max_zone, z)
+        zone = estimate_workout_max_zone(step.steps, ctx) if step.steps else estimate_step_zone(step, ctx)
+        max_zone = max(max_zone, zone or 1)
     return max_zone
+
+
+def _targets_only(raw_steps: list[dict]) -> list[WorkoutStepDTO]:
+    """Steps of a `workout_doc` with their targets only.
+
+    Steps from other sources can have both a duration and a distance, and `WorkoutStepDTO`
+    rejects that. The zone does not depend on them, so they are left out.
+    """
+    return [
+        WorkoutStepDTO(
+            hr=s.get("hr"),
+            power=s.get("power"),
+            pace=s.get("pace"),
+            steps=_targets_only(s["steps"]) if s.get("steps") else None,
+        )
+        for s in raw_steps
+    ]
+
+
+def steps_for_adaptation_check(description: str | None, workout_doc: dict | None) -> list[WorkoutStepDTO]:
+    """Steps from `workout_doc`, or from the HumanGo text when the workout has no steps there."""
+    raw_steps = (workout_doc or {}).get("steps")
+    if not raw_steps:
+        return parse_humango_description(description or "")
+    try:
+        return _targets_only(raw_steps)
+    except (AttributeError, TypeError, ValueError) as e:  # ValidationError is a ValueError
+        logger.warning("Adaptation check skipped, unexpected workout_doc steps: %s", type(e).__name__)
+        return []
 
 
 # ---------------------------------------------------------------------------
@@ -354,15 +452,15 @@ def compute_constraints(
 # ---------------------------------------------------------------------------
 
 
-def needs_adaptation(
-    steps: list[WorkoutStepDTO],
-    max_zone: int,
-    ftp: float = 233,
-    lthr: int = 153,
-) -> bool:
-    """Check if the workout exceeds the allowed zone constraints."""
-    workout_max = estimate_workout_max_zone(steps, ftp, lthr)
-    return workout_max > max_zone
+def needs_adaptation(steps: list[WorkoutStepDTO], max_zone: int, ctx: StepZoneContext) -> bool:
+    """Check if the workout exceeds the zone limit of the day.
+
+    The limit is compared with the zone number of the athlete. The limit 5 means "no limit",
+    so Z6 and Z7 of a 7-zone athlete are allowed too.
+    """
+    if max_zone >= _NO_LIMIT_ZONE:
+        return False
+    return estimate_workout_max_zone(steps, ctx) > max_zone
 
 
 # ---------------------------------------------------------------------------

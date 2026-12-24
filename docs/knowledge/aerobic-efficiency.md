@@ -70,7 +70,7 @@ Code: `mcp_server/tools/progress.py:compute_efficiency_trend`, `data/db/activity
 | Decoupling value | not required | required |
 | EF value | required only if there is no decoupling | not required |
 
-The Z2 bounds are constants in the code (`_Z2_BIKE`, `_Z2_RUN`), not the athlete's own zones. If LTHR is not set for a sport, `strict_filter` returns no sessions for it. By default interval sessions **are** included, so a week of intervals and a week of easy runs are not directly comparable.
+The Z2 bounds are constants in the code (`_Z2_BIKE`, `_Z2_RUN`), not the athlete's own zones. The lower run bound is below Z2 of the Friel table (85%) on purpose: the filter means "an aerobic session, not a walk". With 85% it keeps only 389 of 1,686 runs (2026-12-24, #557). If LTHR is not set for a sport, `strict_filter` returns no sessions for it. By default interval sessions **are** included, so a week of intervals and a week of easy runs are not directly comparable.
 
 ### Limits of comparability
 
@@ -153,6 +153,6 @@ General methodology. What the code applies is in [Which sessions are included](#
 For a trend in EF or SWOLF to be meaningful, compare only sessions that are actually comparable:
 
 1. **Minimum duration:** bike ≥ 30 min, run ≥ 20 min, swim ≥ 15 min.
-2. **Steady-state Z2 only:** average HR inside the Z2 band from LTHR. The code uses fixed bounds: bike 68–83%, run 72–89% of LTHR, only with `strict_filter`.
+2. **Steady-state Z2 only:** average HR inside the Z2 band from LTHR. The code uses fixed bounds: bike 68–83%, run 72–89% of LTHR, only with `strict_filter`. The run band is wider than Friel Z2 (85–89%) on purpose, see above.
 3. **Exclude:** interval sessions, races, brick sessions.
 4. Optional stricter filter: `variability_index < 1.05` to exclude interval sessions, `decoupling < 10 %` to exclude sessions with severe cardiac drift.
