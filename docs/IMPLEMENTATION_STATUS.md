@@ -146,6 +146,16 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Not in this change** — `null` instead of zeros, days without a wellness row.
 - **Tests** — `tests/tasks/test_sport_load_recalc.py`, `tests/test_sport_load.py`, `tests/db/test_wellness.py`, `tests/api/test_webhook_dispatch.py`. Decisions: `docs/PER_SPORT_LOAD_SPEC.md`.
 
+## Chat always has the `analysis` tools (#549, 2026-12-24)
+
+- **Problem** — `_STATIC_PROMPT_CHAT` tells the model to call 8 tools (`get_efficiency_trend`, `tag_race`, `get_races`, `suggest_race`, `delete_race_goal`, `get_goal_progress`, `get_taper_plan`, `generate_race_plan`) that the keyword filter sent only when the message matched a word of the `analysis` group. "создай интервальную тренировку на завтра", "финишировал сегодня, 3 место" and "удали старт в мае" matched no keyword, so the model could not follow the prompt. The same defect as #509.
+- **Fix** — the full `analysis` group (22 tools) is in `ALWAYS_INCLUDE`, not the 8 tools one by one: `update_race` was already the next candidate, and the answer of the athlete to a question of the bot ("да") never has a keyword. Only `admin` (5 tools, not named in the prompt) stays behind keywords.
+- **Keywords** — 65 of 77 removed: the words of `analysis`, and the words of `workouts` and `tracking` that had no effect before this change. 12 `admin` words stay.
+- **Cost** — the cached prefix (tools + static prompt) grows from about 10,800 to about 18,100 tokens. The tool set changes only when a message has an `admin` keyword, so the prefix is written to the cache less often: in the production sample one athlete sent 3 messages in 5 minutes with different tool sets, and each message wrote the prefix again. Estimate: +$0.3 to +$11 each month at 208–778 chat messages. The sample is 7 turns; count the cache hits in `chat_turns` again after two weeks.
+- **Side effect** — `chat_turns.tool_groups` always has `analysis` from this change; use `tool_calls` to see which tools a message needed.
+- **Not in this change** — the chat has no history, so the confirmation of `delete_race_goal` in a second message has no context without Reply. `bot/prompts.py` is not changed (`prompt_hash` stays the same).
+- **Tests** — `tests/test_tool_filter.py::TestChatPromptTools` (each registered MCP tool that the chat prompt names is in an always-sent group; the guard is checked on a synthetic prompt with an `admin` tool), `::test_prompt_tools_available_without_keywords`, `::test_keywords_point_to_keyword_gated_groups`.
+
 ## Chat always has `get_activity_details` (#509, 2026-12-23)
 
 - **Problem** — the chat keyword filter (`bot/tool_filter.py`) sent `get_activity_details` to the model only when the message matched a word of the `analysis` group. "разбери брик", "какой был пульс и мощность на велосипеде?" and "какой темп был на пробежке?" matched no `analysis` keyword, so the model had no tool with power, pace or intervals (`get_activities` gives load + duration) and asked the athlete to send HR / power / pace by hand.
