@@ -1,4 +1,4 @@
-"""Tests for mcp_server/tools/races.py — suggest_race + generate_race_plan.
+"""Tests for mcp_server/tools/races.py — suggest_race + generate_race_plan + tag_race.
 
 Covers:
 - dry_run preview text (create vs update path)
@@ -10,8 +10,10 @@ Covers:
 - generate_race_plan: validator refusals (>120d, <6 activities) and dry-run
   happy path with anthropic.AsyncAnthropic patched, plus the no-tool_use-block
   fallback.
+- tag_race: the distance comes from the activity details if the athlete gives none (test database)
 """
 
+import asyncio
 import re
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -20,8 +22,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import select
 
-from data.db import AthleteGoal
+from data.db import Activity, ActivityDetail, AthleteGoal, Race, get_session
+from mcp_server.context import set_current_user_id
+from mcp_server.tools.races import tag_race
 
 _MODULE = "mcp_server.tools.races"
 # Race-plan business logic was extracted to ``data.race_plan_service`` in PR2.1
@@ -1204,3 +1209,76 @@ class TestUserFactsWhitelist:
                 "recovery_pattern",
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# tag_race
+# ---------------------------------------------------------------------------
+
+
+class TestTagRace:
+    """Without `distance_m` the distance comes from the activity details (issue #579)."""
+
+    @pytest.fixture(autouse=True)
+    async def _race_activity(self, test_session):
+        set_current_user_id(1)
+        async with get_session() as session:
+            session.add(Activity(id="a1", user_id=1, start_date_local="2026-10-11", type="Run", moving_time=5400))
+            await session.commit()
+
+    @staticmethod
+    async def _add_details(distance: float | None) -> None:
+        async with get_session() as session:
+            session.add(ActivityDetail(activity_id="a1", distance=distance))
+            await session.commit()
+
+    @staticmethod
+    async def _stored() -> tuple[float | None, float | None]:
+        async with get_session() as session:
+            race = (await session.execute(select(Race))).scalar_one()
+        return race.distance_m, race.avg_pace_sec_km
+
+    async def test_distance_from_the_details(self):
+        await self._add_details(21230.0)
+        result = await tag_race("a1", "Half")
+        assert (result["distance_km"], result["avg_pace"]) == (21.2, "4:14/km")
+        assert await self._stored() == (21230.0, 254.4)
+
+    async def test_distance_of_the_athlete_wins(self):
+        await self._add_details(21230.0)
+        await tag_race("a1", "Half", distance_m=21097.0)
+        assert await self._stored() == (21097.0, 256.0)
+
+    async def test_second_call_keeps_the_distance_of_the_athlete(self):
+        await self._add_details(21230.0)
+        await tag_race("a1", "Half", distance_m=21097.0)
+        await tag_race("a1", "Belgrade Half")
+        assert await self._stored() == (21097.0, 256.0)
+
+    async def test_second_call_fills_an_empty_distance(self):
+        await tag_race("a1", "Half")
+        await self._add_details(21230.0)
+        await tag_race("a1", "Half")
+        assert await self._stored() == (21230.0, 254.4)
+
+    async def test_distance_that_the_athlete_sets_during_the_call_stays(self):
+        await tag_race("a1", "Half")
+        await self._add_details(21230.0)
+        async with get_session() as session:
+            race = (await session.execute(select(Race))).scalar_one()
+            race.distance_m, race.avg_pace_sec_km = 21097.0, 256.0
+            await session.flush()
+            call = asyncio.create_task(tag_race("a1", "Belgrade Half"))
+            await asyncio.sleep(0.5)  # time to reach the lock
+            assert not call.done()
+            await session.commit()
+        await asyncio.wait_for(call, timeout=10)
+        assert await self._stored() == (21097.0, 256.0)
+
+    @pytest.mark.parametrize("details", [False, True])
+    async def test_no_distance_in_the_details(self, details):
+        if details:
+            await self._add_details(0.0)
+        result = await tag_race("a1", "Half")
+        assert result["status"] == "tagged"
+        assert await self._stored() == (None, None)
