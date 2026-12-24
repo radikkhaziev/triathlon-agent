@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## The webhook body is no longer in the application log (#562, 2026-12-24)
+
+- **Problem** — `intervals_webhook` wrote the full body of each request to the `api` log, before the check of the secret. The body holds the shared webhook secret and the wellness values of the athletes.
+- **Log now** — the `raw body` line is removed. The event summary line has a new part, `fields=`: the names of the top-level fields that have a value, with no values. A `;` separates the records, and the line shows the first 5. For `WELLNESS_UPDATED` the day of the record goes first: `fields=2026-04-15:hrv,id`. The line for an unknown event type has `fields=` too, and `event_fields=`: the names of the event keys that our model does not know.
+- **Why the names stay** — they show which fields came for which day (#564 needs this) and a change of the payload format.
+- **Not changed** — the traceback of a failed handler, the text of a database error in the webhook dispatchers and the `worker` log of a failed actor can still hold values from the payload. The secret is not there.
+- **After the deploy** — stop the `api` container, change the webhook secret in Intervals.icu and `INTERVALS_WEBHOOK_SECRET` in `.env.triathlon`, then run the Deploy workflow again («Leaked keys» in `docs/OPERATIONS.md`). A plain start of the container keeps the old secret. Then rename an activity: the log must show the summary line, with no `secret mismatch` and no `INTERVALS_WEBHOOK_SECRET is not set`.
+- **Tests** — `tests/api/test_webhook_dispatch.py::TestWebhookEndpointLogging`, `::TestEventFieldNames`.
+
+---
+
 ## The sweet spot is not stored as a power zone (#556, 2026-12-24)
 
 - **Problem** — Intervals.icu adds the sweet spot to `icu_zone_times` as the item `SS`. Its time is already counted in the zones. We stored it as one more value of `activity_details.power_zone_times`, so the Telegram report showed "Z8", and the activity page showed "Z6" for 5 zones. The totals and the shares of the zones were wrong.

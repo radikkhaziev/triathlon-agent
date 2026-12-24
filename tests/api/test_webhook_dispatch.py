@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import SecretStr
 
 from api.dto import IntervalsWebhookEvent
 from api.routers.intervals.webhook import (
@@ -13,7 +14,9 @@ from api.routers.intervals.webhook import (
     _dispatch_scope_changed,
     _dispatch_sport_settings,
     _dispatch_wellness,
+    _event_field_names,
     _handle_webhook_event,
+    intervals_webhook,
 )
 from data.db import Activity
 from data.db.dto import UserDTO
@@ -1099,3 +1102,183 @@ class TestHandleWebhookEvent:
             mock_user_cls.get_by_athlete_id = AsyncMock(return_value=mock_user)
             # Should not raise
             await _handle_webhook_event(event)
+
+
+# ---------------------------------------------------------------------------
+# Endpoint: what the webhook writes to the application log (issue #562)
+# ---------------------------------------------------------------------------
+
+WEBHOOK_SECRET = "expected-webhook-secret"
+
+
+class TestEventFieldNames:
+    def test_wellness_record_starts_with_its_day(self):
+        event = _make_event({**WELLNESS_UPDATED_EVENT, "records": [{"id": "2026-04-15", "hrv": 46.0, "atl": 0}]})
+        assert _event_field_names(event) == "2026-04-15:atl,hrv,id"
+
+    def test_other_records_have_names_only(self):
+        event = _make_event({**FITNESS_UPDATED_EVENT, "records": [{"id": "2026-04-16", "ctl": 19.5, "atl": 0}]})
+        assert _event_field_names(event) == "atl,ctl,id"
+
+    def test_field_without_value_is_left_out(self):
+        event = _make_event({**WELLNESS_UPDATED_EVENT, "records": [{"id": "2026-04-15", "hrv": None}]})
+        assert _event_field_names(event) == "2026-04-15:id"
+
+    def test_nested_objects_are_not_opened(self):
+        event = _make_event({**FITNESS_UPDATED_EVENT, "records": [{"sportInfo": [{"eftp": 207.82}]}]})
+        assert _event_field_names(event) == "sportInfo"
+
+    def test_sport_settings(self):
+        event = _make_event({**SPORT_SETTINGS_UPDATED_EVENT, "sportSettings": [{"lthr": 163, "ftp": 210}, {"id": 2}]})
+        assert _event_field_names(event) == "ftp,lthr;id"
+
+    def test_activity(self):
+        event = _make_event({**ACTIVITY_UPLOADED_EVENT, "activity": {"type": "Run", "id": "i1"}})
+        assert _event_field_names(event) == "id,type"
+
+    def test_first_five_records_only(self):
+        event = _make_event({**FITNESS_UPDATED_EVENT, "records": [{f"f{i}": 1} for i in range(7)]})
+        assert _event_field_names(event) == "f0;f1;f2;f3;f4"
+
+    def test_event_without_data(self):
+        assert _event_field_names(_make_event(CALENDAR_UPDATED_EVENT)) == ""
+
+
+class TestWebhookEndpointLogging:
+    """The log holds neither the webhook secret nor values from the records.
+
+    The tests check a mocked ``logger``: ``caplog`` is empty after the alembic fixture.
+    """
+
+    @staticmethod
+    async def _post(body: dict | bytes, dispatcher: str) -> tuple[list[str], MagicMock]:
+        """Send ``body`` to the endpoint, return the formatted log lines and the dispatcher mock.
+
+        ``bytes`` stand for a body that is not JSON.
+        """
+        if isinstance(body, bytes):
+            request = MagicMock(json=AsyncMock(side_effect=ValueError), body=AsyncMock(return_value=body))
+        else:
+            request = MagicMock(json=AsyncMock(return_value=body))
+        module = "api.routers.intervals.webhook"
+        with (
+            patch(f"{module}.logger") as mock_logger,
+            patch(f"{module}.settings") as mock_settings,
+            patch(f"{module}.User") as mock_user_cls,
+            patch(f"{module}.{dispatcher}") as mock_dispatch,
+        ):
+            mock_settings.INTERVALS_WEBHOOK_SECRET = SecretStr(WEBHOOK_SECRET)
+            mock_user_cls.get_by_athlete_id = AsyncMock(return_value=_make_orm_user_mock())
+            response = await intervals_webhook(request)
+
+        assert response == {"status": "ok"}
+        lines = [call.args[0] % call.args[1:] for call in mock_logger.method_calls]
+        return lines, mock_dispatch
+
+    @staticmethod
+    def _summary(lines: list[str]) -> str:
+        found = [line for line in lines if line.startswith("Intervals webhook event type=")]
+        assert len(found) == 1
+        return found[0]
+
+    @pytest.mark.asyncio
+    async def test_wellness_logs_field_names_without_values(self):
+        lines, mock_dispatch = await self._post(
+            {"secret": WEBHOOK_SECRET, "events": [WELLNESS_UPDATED_EVENT]}, "_dispatch_wellness"
+        )
+
+        mock_dispatch.assert_called_once()
+        summary = self._summary(lines)
+        assert "hrv" in summary
+        assert "sleepScore" in summary
+        log = "\n".join(lines)
+        assert WEBHOOK_SECRET not in log
+        assert "77.36" not in log
+        assert "22242" not in log
+
+    @pytest.mark.asyncio
+    async def test_secret_mismatch_logs_neither_secret(self):
+        lines, mock_dispatch = await self._post(
+            {"secret": "received-other-value", "events": [WELLNESS_UPDATED_EVENT]}, "_dispatch_wellness"
+        )
+
+        mock_dispatch.assert_not_called()
+        log = "\n".join(lines)
+        assert "secret mismatch" in log
+        assert "received-other-value" not in log
+        assert WEBHOOK_SECRET not in log
+        assert "77.36" not in log
+
+    @pytest.mark.asyncio
+    async def test_invalid_payload_does_not_log_secret(self):
+        lines, mock_dispatch = await self._post(
+            {"secret": WEBHOOK_SECRET, "events": [{"type": "WELLNESS_UPDATED", "records": [{"weight": 77.36}]}]},
+            "_dispatch_wellness",
+        )
+
+        mock_dispatch.assert_not_called()
+        log = "\n".join(lines)
+        assert "invalid payload" in log
+        assert WEBHOOK_SECRET not in log
+        assert "77.36" not in log
+
+    @pytest.mark.asyncio
+    async def test_non_json_body_logs_only_its_size(self):
+        body = f'{{"secret": "{WEBHOOK_SECRET}", "events": [{{"weight": 77.36'.encode()
+        lines, mock_dispatch = await self._post(body, "_dispatch_wellness")
+
+        mock_dispatch.assert_not_called()
+        assert lines == [f"Intervals webhook non-JSON body size={len(body)}"]
+
+    @pytest.mark.asyncio
+    async def test_activity_logs_field_names_without_values(self):
+        lines, mock_dispatch = await self._post(
+            {"secret": WEBHOOK_SECRET, "events": [{**ACTIVITY_UPLOADED_EVENT, "type": "ACTIVITY_UPDATED"}]},
+            "_dispatch_activity_updated",
+        )
+
+        mock_dispatch.assert_called_once()
+        assert "average_heartrate" in self._summary(lines)
+        log = "\n".join(lines)
+        assert WEBHOOK_SECRET not in log
+        assert "Zwift - Zone 2 Endurance" not in log
+        assert "25400" not in log
+
+    @pytest.mark.asyncio
+    async def test_sport_settings_logs_field_names_without_values(self):
+        lines, mock_dispatch = await self._post(
+            {"secret": WEBHOOK_SECRET, "events": [SPORT_SETTINGS_UPDATED_EVENT]}, "_dispatch_sport_settings"
+        )
+
+        mock_dispatch.assert_called_once()
+        assert "threshold_pace" in self._summary(lines)
+        log = "\n".join(lines)
+        assert WEBHOOK_SECRET not in log
+        assert "4.13" not in log
+        assert "MINS_KM" not in log
+
+    @pytest.mark.asyncio
+    async def test_unknown_event_type_logs_field_names_without_values(self):
+        event = {
+            "athlete_id": "i317960",
+            "type": "SOME_FUTURE_EVENT",
+            "records": [{"id": "r1", "weight": 77.36}],
+            "newBlock": {"hrv": 46.5},
+        }
+        lines, _ = await self._post({"secret": WEBHOOK_SECRET, "events": [event]}, "_dispatch_wellness")
+
+        assert lines == [
+            "Intervals webhook unknown event type=SOME_FUTURE_EVENT normalized=SOME_FUTURE_EVENT user_id=1 "
+            "fields=id,weight event_fields=newBlock"
+        ]
+
+    @pytest.mark.asyncio
+    async def test_two_days_keep_their_field_names_apart(self):
+        """#564 has to see which day came without ``hrv``."""
+        records = [{"id": "2026-04-14", "sleepSecs": 22242}, {"id": "2026-04-15", "hrv": 46.0}]
+        lines, _ = await self._post(
+            {"secret": WEBHOOK_SECRET, "events": [{**WELLNESS_UPDATED_EVENT, "records": records}]},
+            "_dispatch_wellness",
+        )
+
+        assert "fields=2026-04-14:id,sleepSecs;2026-04-15:hrv,id timestamp=" in self._summary(lines)

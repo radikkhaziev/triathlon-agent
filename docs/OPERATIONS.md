@@ -297,7 +297,7 @@ Replace the leaked value in `/opt/triatlon-bot/.env.triathlon` on the server, th
 | Key | Where to replace it | What breaks |
 | --- | --- | --- |
 | `INTERVALS_OAUTH_CLIENT_SECRET` | Intervals.icu → Settings → Apps → Manage App | New connections fail until the deploy |
-| `INTERVALS_WEBHOOK_SECRET` | The same page, Webhook Secret | Webhooks are rejected until both sides match |
+| `INTERVALS_WEBHOOK_SECRET` | The same page, Webhook Secret | Webhooks that arrive before both sides match are lost (see below) |
 | `FIELD_ENCRYPTION_KEY` | Generate a new Fernet key | Stored Intervals.icu tokens cannot be read. Clear them (below), athletes connect again |
 | `TELEGRAM_BOT_TOKEN` | `@BotFather` → `/revoke` | The bot is silent until the deploy. Web sessions end if `JWT_SECRET` is empty |
 | `JWT_SECRET` | Generate a random string | All web sessions end |
@@ -305,7 +305,9 @@ Replace the leaked value in `/opt/triatlon-bot/.env.triathlon` on the server, th
 | `MCP_AUTH_TOKEN` | Generate a random string | Clients that use the global token |
 | `GITHUB_TOKEN` | GitHub → Settings → Developer settings | Issue creation, weekly changelog |
 
-Server logs count as a leak too: every webhook body is logged in full, with `INTERVALS_WEBHOOK_SECRET` and wellness data inside.
+Before you change the Webhook Secret in Intervals.icu, stop the `api` container. If the secrets do not match, we drop the event but answer 200, so Intervals.icu does not send it again. If `api` is stopped, the answer is an error and Intervals.icu repeats the event later.
+
+Server logs count as a leak too. `api` logs written before #562 hold every webhook body in full, with `INTERVALS_WEBHOOK_SECRET` and wellness data inside. The normal lines of later `api` logs hold no secret and no health values. They hold the names of the fields, the day of a wellness record, `user_id`, `athlete_id`, activity IDs, the time of the event and the OAuth scope. The error text of a failed handler or actor (`api`, `worker`) can still hold wellness data.
 
 If the database leaked, or `FIELD_ENCRYPTION_KEY` did, revoke the per-user keys too. Both statements affect every user:
 
