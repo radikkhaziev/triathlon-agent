@@ -170,7 +170,7 @@ def main() -> None:
 
     p_pda = sub.add_parser(
         "prune-deleted-activities",
-        help="List activities that the athlete deleted in Intervals.icu but we still keep (issue #519). "
+        help="List activities that are gone from the Intervals.icu list but we still keep (issues #519, #554). "
         "Dry run by default, --apply deletes them.",
     )
     p_pda.add_argument("--user-id", type=int, default=None, help="Specific user; default: all active athletes")
@@ -320,7 +320,8 @@ def _sync_activities(user_id: int, period: str | None, force: bool = False) -> N
 def _prune_deleted_activities(*, user_id: int | None, days: int, apply: bool) -> None:
     """Find activities missing from the Intervals.icu list and, with ``apply``, delete them.
 
-    One API request per athlete; the actor confirms each deletion with one more.
+    One API request per athlete; the actor confirms each deletion with one or two more
+    and keeps the activity if Intervals.icu does not confirm.
     Deletions are queued 5 s apart, so two of them on the same day do not refill
     the training log at once.
     """
@@ -347,7 +348,7 @@ def _prune_deleted_activities(*, user_id: int | None, days: int, apply: bool) ->
             continue
 
         gone = [a for a in ours if a.id not in remote_ids]
-        print(f"user {user.id}: {len(ours)} stored, {len(gone)} deleted in Intervals.icu")
+        print(f"user {user.id}: {len(ours)} stored, {len(gone)} missing from the Intervals.icu list")
         for a in gone:
             print(f"  {a.start_date_local} {a.type} {a.source} load={a.icu_training_load} {a.id}")
             if apply:
@@ -355,9 +356,9 @@ def _prune_deleted_activities(*, user_id: int | None, days: int, apply: bool) ->
             total += 1
 
     if apply:
-        print(f"Queued {total} deletions")
+        print(f"Queued {total} checks; the worker log names each deletion or refusal")
     else:
-        print(f"Dry run: {total} to delete, use --apply")
+        print(f"Dry run: {total} to check, use --apply")
 
 
 def _sync_training_log(user_id: int, period: str | None) -> None:

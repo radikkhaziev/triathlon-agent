@@ -127,7 +127,7 @@ python -m cli sync-settings <user_id>                            # sync athlete 
 python -m cli sync-wellness <user_id> [period]                   # force re-sync wellness + HRV/RHR/recovery day by day
 python -m cli broadcast-migration [--dry-run]                    # notify active athletes about bot migration (one-time)
 python -m cli sync-activities <user_id> [period] [--force]       # force re-sync activities day by day
-python -m cli prune-deleted-activities [--user-id N] [--days 90] [--apply]  # activities deleted in Intervals.icu but still stored (#519); lists only without --apply
+python -m cli prune-deleted-activities [--user-id N] [--days 90] [--apply]  # activities that are gone from the Intervals.icu list but still stored (#519, #554); lists only without --apply; the window ends today, raise --days for an old period
 python -m cli recalc-sport-load [--user-id N] [--days N] [--dry-run]  # per-sport CTL/ATL from stored activities up to today, no API requests (#486); default: all users, from the first activity
 python -m cli sync-training-log <user_id> [period]               # recalculate training log from existing activities
 python -m cli import-garmin <user_id> <source> [--types] [--period] [--force] [--dry-run]  # import Garmin GDPR export
