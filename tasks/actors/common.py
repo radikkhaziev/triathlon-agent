@@ -3,15 +3,27 @@
 import logging
 from collections import defaultdict
 from datetime import date, timedelta
+from typing import Literal
 
 import dramatiq
+import sentry_sdk
 from dramatiq import group
 from pydantic import validate_call
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from data.db import Activity, AthleteSettings, AthleteThresholdsDTO, User, UserDTO, Wellness, get_sync_session
+from data.db import (
+    Activity,
+    AthleteSettings,
+    AthleteThresholdsDTO,
+    User,
+    UserDTO,
+    Wellness,
+    WellnessLog,
+    get_sync_session,
+)
 from data.metrics import calculate_banister_for_date, calculate_sport_load_series
+from log_redaction import describe_error
 from tasks.dto import DateDTO, local_today
 
 from ._constants import NIGHT_DATA_LOOKBACK_DAYS
@@ -96,6 +108,19 @@ def today_vitals_missing(row: Wellness, *, session: Session) -> bool:
     from_dt = date.fromisoformat(row.date) - timedelta(days=NIGHT_DATA_LOOKBACK_DAYS)
     sends_hrv, sends_rhr = Wellness.has_vitals_since(row.user_id, from_dt, session=session)
     return (sends_hrv and not row.hrv) or (sends_rhr and not row.resting_hr)
+
+
+def log_wellness(user_id: int, row: Wellness, event: Literal["update", "report"]) -> None:
+    """Add ``row`` to ``wellness_log``. An error must not stop the caller.
+
+    After a failed ``actor_user_wellness`` the retry finds an unchanged row, so
+    the recovery score and the morning report of the day would be lost.
+    """
+    try:
+        WellnessLog.add(user_id, row, event)
+    except Exception as e:
+        sentry_sdk.capture_exception(e)
+        logger.warning("Wellness log failed for user %d, event %s: %s", user_id, event, describe_error(e))
 
 
 @dramatiq.actor(queue_name="default")
