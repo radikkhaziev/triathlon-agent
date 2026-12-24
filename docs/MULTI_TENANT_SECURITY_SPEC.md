@@ -219,7 +219,7 @@ Schema: 39 tables, 34 with `user_id` FK (начато миграциями `2686
   - **Telegram notification guard не проходит:** она уходит и для чужой активности, но только пользователю из `athlete_id` и только с данными из payload (`TelegramTool(user=user_dto)` + `_suppress`-gate, T18).
   - **Idempotency:** `UNIQUE(user_id, activity_id, achievement_id)` + `ON CONFLICT DO NOTHING`.
 - **`ACTIVITY_UPLOADED` / `ACTIVITY_UPDATED` / `ACTIVITY_ANALYZED` (#521):** `Activity.save_bulk` обновляет строку, только если её `user_id` совпадает (`ON CONFLICT DO UPDATE ... WHERE`); чужая строка пропускается с warning в логе. То же действует для синка и bootstrap. У `activity_weather` и `activity_details` нет `user_id`, поэтому `_dispatch_activity_uploaded` после `save_bulk` проверяет `Activity.exists_for_user` и для чужой активности выходит до записи погоды и деталей и до постановки акторов.
-- **`ACTIVITY_DELETED` (#519):** `Activity.delete_for_user` ищет строку по `user_id` + `id`, чужую активность не удалит. Поддельное событие о своей активности тоже безвредно: `actor_delete_activity` удаляет только после 404 от Intervals.icu.
+- **`ACTIVITY_DELETED` (#519):** `Activity.delete_for_user` ищет строку по `user_id` + `id`, чужую активность не удалит. Поддельное событие о своей активности тоже безвредно: `actor_delete_activity` удаляет только после подтверждения от Intervals.icu: 404 или скрытая запись (#554, `_is_hidden_in_intervals`).
 - **Not covered:** per-tenant webhook signing — Phase 2 follow-up. До неё владелец секрета может прислать событие с настоящим `athlete_id` владельца или занять id активности раньше него: тогда строка достанется первому, а данные настоящего владельца будут пропускаться с warning.
 
 ---

@@ -1,5 +1,6 @@
-"""Activities deleted in Intervals.icu are dropped on our side too (issue #519)."""
+"""Activities that are gone from Intervals.icu are dropped on our side too (issues #519, #554)."""
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -19,7 +20,7 @@ from data.db import (
     Wellness,
     get_sync_session,
 )
-from data.intervals.client import IntervalsCredsMissingError
+from data.intervals.client import IntervalsCredsMissingError, IntervalsRateLimitError
 from tasks.actors.activities import (
     _actor_post_process_fit_file,
     _actor_update_analityc_tables,
@@ -139,11 +140,24 @@ class TestDeleteForUser:
         assert [(log.actual_activity_id, log.source) for log in _log_rows()] == [("kept", "humango")]
 
 
-def _client(detail: dict | None = None) -> MagicMock:
+def _client(detail: dict | None = None, listed: Sequence[str] | Exception = (), source: str = "GARMIN_CONNECT"):
     client = MagicMock()
     client.__enter__.return_value = client
     client.get_activity_detail.return_value = detail
+    if isinstance(listed, Exception):
+        client.get_activities.side_effect = listed
+    else:
+        client.get_activities.return_value = [MagicMock(id=i, source=source) for i in listed]
     return client
+
+
+# What Intervals.icu answers for a record it no longer lists (issue #554).
+_HIDDEN = {
+    "id": "dup",
+    "start_date_local": f"{_DT.isoformat()}T08:09:26",
+    "icu_training_load": None,
+    "icu_sync_date": None,
+}
 
 
 class TestActorDeleteActivity:
@@ -203,6 +217,47 @@ class TestActorDeleteActivity:
 
         assert _ids(Activity) == {"dup"}
 
+    def test_hidden_record_is_deleted(self):
+        client = _client(_HIDDEN, listed=["kept"])
+        after, _, _ = self._run(_DT, client=client)
+
+        assert _ids(Activity) == set()
+        client.get_activities.assert_called_once_with(oldest=_DT, newest=_DT)
+        assert after.send.call_count == 2
+
+    @pytest.mark.parametrize(
+        "detail, listed",
+        [
+            pytest.param(_HIDDEN, ["dup", "kept"], id="in the list of its day"),
+            pytest.param(_HIDDEN, [], id="empty list"),
+            pytest.param(_HIDDEN | {"icu_training_load": 0}, ["kept"], id="has a load"),
+            pytest.param(_HIDDEN | {"icu_sync_date": "2026-11-18T10:00:00+00:00"}, ["kept"], id="was synced"),
+            pytest.param(_HIDDEN | {"start_date_local": None}, ["kept"], id="no date"),
+            pytest.param({k: v for k, v in _HIDDEN.items() if k != "icu_sync_date"}, ["kept"], id="no sync date key"),
+            pytest.param({k: v for k, v in _HIDDEN.items() if k != "icu_training_load"}, ["kept"], id="no load key"),
+            pytest.param(_HIDDEN, IntervalsCredsMissingError(1, "no token"), id="list request failed"),
+        ],
+    )
+    def test_record_that_is_not_hidden_is_kept(self, detail, listed):
+        self._assert_kept(_client(detail, listed=listed))
+
+    def test_strava_activity_does_not_prove_the_list(self):
+        self._assert_kept(_client(_HIDDEN, listed=["kept"], source="STRAVA"))
+
+    def test_rate_limit_keeps_the_activity_and_reaches_the_retry(self):
+        client = _client(_HIDDEN, listed=IntervalsRateLimitError(1, method="GET", path="/activities"))
+        with pytest.raises(IntervalsRateLimitError):
+            self._run(_DT, client=client)
+
+        assert _ids(Activity) == {"dup"}
+
+    def _assert_kept(self, client: MagicMock):
+        after, _, _ = self._run(_DT, client=client)
+
+        assert _ids(Activity) == {"dup"}
+        assert self.fit.exists()
+        after.send.assert_not_called()
+
 
 class TestPipelineAfterDeletion:
     """The activity can disappear while its details or FIT file are processed."""
@@ -250,7 +305,7 @@ class TestPruneCommand:
         assert self._run(["kept"], apply=False) == []
         out = capsys.readouterr().out
         assert "dup" in out and "kept" not in out
-        assert "Dry run: 1 to delete" in out
+        assert "Dry run: 1 to check" in out
 
     def test_apply_deletes_only_missing_activities_in_the_window(self):
         old = local_today() - timedelta(days=31)
