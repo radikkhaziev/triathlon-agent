@@ -1,6 +1,8 @@
 from datetime import date, datetime, timezone
 
-from data.db import User, Wellness, get_session
+from sqlalchemy import select
+
+from data.db import User, Wellness, WellnessLog, get_session
 from data.intervals.dto import WellnessDTO
 
 
@@ -256,3 +258,27 @@ class TestGetSleepSeries:
         await _add_row(2, "2026-03-15", sleep_score=40.0)
         series = await Wellness.get_sleep_series(1, "2026-03-15", 1)
         assert series == [88.0]
+
+
+# ---------------------------------------------------------------------------
+# WellnessLog — history of the night data (#580)
+# ---------------------------------------------------------------------------
+
+
+class TestWellnessLog:
+    async def test_keeps_each_version_of_the_night(self):
+        ts1 = datetime(2026, 3, 15, 1, 0, tzinfo=timezone.utc)
+        ts2 = datetime(2026, 3, 15, 7, 0, tzinfo=timezone.utc)
+        partial = Wellness.save(1, wellness=_make_wellness(sleep_secs=11640, sleep_score=63, updated=ts1))
+        WellnessLog.add(1, partial.row, "update")
+        full = Wellness.save(1, wellness=_make_wellness(sleep_secs=27900, sleep_score=89, updated=ts2))
+        WellnessLog.add(1, full.row, "report")
+
+        async with get_session() as session:
+            rows = (await session.scalars(select(WellnessLog).order_by(WellnessLog.id))).all()
+        assert [(r.user_id, r.date, r.event, r.updated, r.sleep_secs, r.sleep_score) for r in rows] == [
+            (1, "2026-03-15", "update", ts1, 11640, 63),
+            (1, "2026-03-15", "report", ts2, 27900, 89),
+        ]
+        assert [(r.hrv, r.resting_hr) for r in rows] == [(55, 42)] * 2
+        assert all(r.created_at is not None for r in rows)

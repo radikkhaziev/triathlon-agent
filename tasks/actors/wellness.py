@@ -21,6 +21,7 @@ from .common import (
     _actor_update_banister_ess,
     actor_after_activity_update,
     is_user_dormant,
+    log_wellness,
     night_data_ready,
     today_vitals_missing,
 )
@@ -269,6 +270,8 @@ def actor_user_wellness(
         return
 
     result: ORMDTO = Wellness.save(user_id=user.id, wellness=wellness)
+    if result.is_changed:
+        log_wellness(user.id, result.row, "update")
 
     _dt = wellness.id
 
