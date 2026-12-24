@@ -106,6 +106,10 @@ async def get_training_log(target_date: str = "", days_back: int = 14) -> dict:
                 else None
             ),
         }
+        # No empty sleep score in the answer, see ``get_recovery``.
+        for part in (entry["pre"], entry["post"]):
+            if part and part["sleep"] is None:
+                del part["sleep"]
         entries.append(entry)
 
     return {"count": len(entries), "entries": entries}

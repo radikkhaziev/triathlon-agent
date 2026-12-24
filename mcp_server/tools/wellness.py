@@ -10,8 +10,8 @@ from tasks.dto import local_today
 
 
 def _row_to_dict(row: Wellness) -> dict:
-    """Convert Wellness to a flat dict for MCP response."""
-    return {
+    """Convert Wellness to a flat dict for MCP response, without an empty ``sleep_score`` (see ``get_recovery``)."""
+    out = {
         "date": row.date,
         "ctl": row.ctl,
         "atl": row.atl,
@@ -23,7 +23,6 @@ def _row_to_dict(row: Wellness) -> dict:
         "resting_hr": row.resting_hr,
         "hrv": row.hrv,
         "sleep_secs": row.sleep_secs,
-        "sleep_score": row.sleep_score,
         "body_fat": row.body_fat,
         "vo2max": row.vo2max,
         "steps": row.steps,
@@ -35,6 +34,9 @@ def _row_to_dict(row: Wellness) -> dict:
         "readiness_score": row.readiness_score,
         "readiness_level": row.readiness_level,
     }
+    if row.sleep_score is not None:
+        out["sleep_score"] = row.sleep_score
+    return out
 
 
 async def _apply_today_loads_override(user_id: int, record: dict) -> None:

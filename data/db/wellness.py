@@ -232,6 +232,17 @@ class Wellness(Base):
         return out
 
     @classmethod
+    @with_sync_session
+    def has_sleep_score_since(cls, user_id: int, dt: DateDTO, *, session: Session) -> bool:
+        """True if any row of the user from ``dt`` on has a sleep score."""
+        row_id = session.scalar(
+            select(cls.id)
+            .where(cls.user_id == user_id, cls.date >= dt.isoformat(), cls.sleep_score.isnot(None))
+            .limit(1)
+        )
+        return row_id is not None
+
+    @classmethod
     def _apply_intervals_fields(cls, row: "Wellness", wellness: WellnessDTO) -> None:
         # Apply non-None Intervals.icu fields onto a wellness row. ``sport_info``
         # is merged (not replaced) so locally-tracked sport CTL survives.

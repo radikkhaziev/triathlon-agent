@@ -1004,50 +1004,35 @@ class TestActorComposeMorningReport:
 
     def _make_wellness_row(self, **overrides) -> MagicMock:
         """Create a mock Wellness ORM row with all required fields."""
-        row = MagicMock()
-        row.banister_recovery = overrides.get("banister_recovery", 0.85)
+        row = MagicMock(user_id=1, date=local_today().isoformat())
         row.sleep_score = overrides.get("sleep_score", 72.0)
+        row.sleep_secs = overrides.get("sleep_secs", 28000)
         row.recovery_score = overrides.get("recovery_score", 78.0)
         row.ai_recommendation = overrides.get("ai_recommendation", None)
         return row
 
-    def _make_hrv_row(self) -> MagicMock:
-        return MagicMock()
-
-    def _make_rhr_row(self) -> MagicMock:
-        return MagicMock()
-
-    def _mock_session(
-        self,
-        *,
-        wellness_row=None,
-        hrv_flat_row=None,
-        hrv_aie_row=None,
-        rhr_row=None,
-    ) -> MagicMock:
-        """Create a mock DB session with configurable query results."""
+    def _mock_session(self, *, wellness_row=None) -> MagicMock:
+        """Create a mock DB session: an active user and the given wellness row."""
         session = MagicMock()
         session.__enter__ = MagicMock(return_value=session)
         session.__exit__ = MagicMock(return_value=False)
-
-        # scalar_one_or_none for wellness SELECT
-        scalar_mock = MagicMock()
-        scalar_mock.scalar_one_or_none.return_value = wellness_row
-        session.execute.return_value = scalar_mock
-
-        # session.get for HRV and RHR rows
-        def _session_get(model, key):
-            if isinstance(key, tuple) and len(key) == 3:
-                # HrvAnalysis — third element is algorithm name
-                algorithm = key[2]
-                if algorithm == "flatt_esco":
-                    return hrv_flat_row
-                return hrv_aie_row
-            # RhrAnalysis
-            return rhr_row
-
-        session.get.side_effect = _session_get
+        session.get.return_value = MagicMock(is_active=True)
+        session.execute.return_value.scalar_one_or_none.return_value = wellness_row
         return session
+
+    def _compose(self, wellness, *, has_scores: bool = True) -> MagicMock:
+        """Run the actor for ``wellness`` up to the generation, which returns no text."""
+        from tasks.actors import actor_compose_user_morning_report
+
+        mock_mcp = MagicMock()
+        mock_mcp.generate_morning_report_via_mcp.return_value = None
+        with (
+            patch("tasks.actors.reports.get_sync_session", return_value=self._mock_session(wellness_row=wellness)),
+            patch("tasks.actors.common.Wellness.has_sleep_score_since", return_value=has_scores),
+            patch("tasks.actors.reports.MCPTool", return_value=mock_mcp),
+        ):
+            actor_compose_user_morning_report(_user(id=1).model_dump())
+        return mock_mcp.generate_morning_report_via_mcp
 
     def test_returns_early_when_no_wellness_row(self):
         """No wellness row for today → MCPTool never instantiated."""
@@ -1064,53 +1049,22 @@ class TestActorComposeMorningReport:
 
         mock_mcp_cls.assert_not_called()
 
-    def test_returns_early_when_banister_recovery_missing(self):
-        """Wellness row without banister_recovery → skips generation."""
-        from tasks.actors import actor_compose_user_morning_report
+    def test_generates_with_sleep_score(self):
+        self._compose(self._make_wellness_row()).assert_called_once()
 
-        user = _user(id=1)
-        wellness = self._make_wellness_row(banister_recovery=None)
-        mock_session = self._mock_session(wellness_row=wellness)
+    def test_generates_with_duration_only_for_user_without_scores(self):
+        """COROS sends no sleep score at all (#553)."""
+        self._compose(self._make_wellness_row(sleep_score=None), has_scores=False).assert_called_once()
 
-        with (
-            patch("tasks.actors.reports.get_sync_session", return_value=mock_session),
-            patch("tasks.actors.reports.MCPTool") as mock_mcp_cls,
-        ):
-            actor_compose_user_morning_report(user.model_dump())
+    def test_skips_duration_only_for_user_with_scores(self):
+        self._compose(self._make_wellness_row(sleep_score=None)).assert_not_called()
 
-        mock_mcp_cls.assert_not_called()
+    def test_skips_without_sleep_data(self):
+        wellness = self._make_wellness_row(sleep_score=None, sleep_secs=None)
+        self._compose(wellness, has_scores=False).assert_not_called()
 
-    def test_returns_early_when_sleep_score_missing(self):
-        """Wellness row without sleep_score → skips generation."""
-        from tasks.actors import actor_compose_user_morning_report
-
-        user = _user(id=1)
-        wellness = self._make_wellness_row(sleep_score=None)
-        mock_session = self._mock_session(wellness_row=wellness)
-
-        with (
-            patch("tasks.actors.reports.get_sync_session", return_value=mock_session),
-            patch("tasks.actors.reports.MCPTool") as mock_mcp_cls,
-        ):
-            actor_compose_user_morning_report(user.model_dump())
-
-        mock_mcp_cls.assert_not_called()
-
-    def test_returns_early_when_recovery_score_missing(self):
-        """Wellness row without recovery_score → skips generation."""
-        from tasks.actors import actor_compose_user_morning_report
-
-        user = _user(id=1)
-        wellness = self._make_wellness_row(recovery_score=None)
-        mock_session = self._mock_session(wellness_row=wellness)
-
-        with (
-            patch("tasks.actors.reports.get_sync_session", return_value=mock_session),
-            patch("tasks.actors.reports.MCPTool") as mock_mcp_cls,
-        ):
-            actor_compose_user_morning_report(user.model_dump())
-
-        mock_mcp_cls.assert_not_called()
+    def test_skips_without_recovery_score(self):
+        self._compose(self._make_wellness_row(recovery_score=None)).assert_not_called()
 
     def test_returns_early_when_ai_recommendation_already_set(self):
         """Wellness row already has ai_recommendation → no regeneration."""
@@ -1183,27 +1137,6 @@ class TestActorComposeMorningReport:
         mock_mcp_cls.assert_not_called()
         session.execute.assert_not_called()
 
-    def test_returns_early_when_rhr_row_missing(self):
-        """Missing RHR analysis row → MCPTool not called."""
-        from tasks.actors import actor_compose_user_morning_report
-
-        user = _user(id=1)
-        wellness = self._make_wellness_row()
-        mock_session = self._mock_session(
-            wellness_row=wellness,
-            hrv_flat_row=self._make_hrv_row(),
-            hrv_aie_row=self._make_hrv_row(),
-            rhr_row=None,  # missing
-        )
-
-        with (
-            patch("tasks.actors.reports.get_sync_session", return_value=mock_session),
-            patch("tasks.actors.reports.MCPTool") as mock_mcp_cls,
-        ):
-            actor_compose_user_morning_report(user.model_dump())
-
-        mock_mcp_cls.assert_not_called()
-
     def test_returns_early_when_mcp_generates_no_text(self):
         """MCPTool returns None → send not called and AI recommendation cleared back to None.
 
@@ -1215,12 +1148,7 @@ class TestActorComposeMorningReport:
 
         user = _user(id=1)
         wellness = self._make_wellness_row()
-        mock_session = self._mock_session(
-            wellness_row=wellness,
-            hrv_flat_row=self._make_hrv_row(),
-            hrv_aie_row=self._make_hrv_row(),
-            rhr_row=self._make_rhr_row(),
-        )
+        mock_session = self._mock_session(wellness_row=wellness)
 
         mock_mcp = MagicMock()
         mock_mcp.generate_morning_report_via_mcp.return_value = None
@@ -1246,12 +1174,7 @@ class TestActorComposeMorningReport:
 
         user = _user(id=1)
         wellness = self._make_wellness_row()
-        mock_session_ctx = self._mock_session(
-            wellness_row=wellness,
-            hrv_flat_row=self._make_hrv_row(),
-            hrv_aie_row=self._make_hrv_row(),
-            rhr_row=self._make_rhr_row(),
-        )
+        mock_session_ctx = self._mock_session(wellness_row=wellness)
 
         mock_mcp = MagicMock()
         mock_mcp.generate_morning_report_via_mcp.return_value = "Generated morning report"
