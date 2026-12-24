@@ -51,6 +51,7 @@ from data.db import (
     UserFact,
     WeeklyReport,
     Wellness,
+    WellnessLog,
     WorkoutCard,
     get_sync_session,
 )
@@ -94,6 +95,7 @@ ERASED_BY_USER = (
     UserFact,
     WeeklyReport,
     Wellness,
+    WellnessLog,
     WorkoutCard,
 )
 

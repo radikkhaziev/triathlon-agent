@@ -45,7 +45,7 @@ from tasks.formatter import build_evening_message, build_morning_message, build_
 from tasks.tools import MCPTool, TelegramTool
 
 from ._constants import MORNING_REPORT_DELAY_SEC
-from .common import is_user_dormant, night_data_ready
+from .common import is_user_dormant, log_wellness, night_data_ready
 from .workout import actor_enrich_humango_workout
 
 logger = logging.getLogger(__name__)
@@ -380,6 +380,8 @@ def actor_compose_user_morning_report(
 
         _wellness_row.ai_recommendation = f"__generating__:{time.time():.0f}"
         session.commit()
+
+    log_wellness(user.id, _wellness_row, "report")
 
     # Deterministic taper line (TAPER_PLANNER_SPEC Phase 5) — guarded: the taper
     # resolver touches CTL/ATL + activity history, and a failure there must never

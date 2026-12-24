@@ -30,6 +30,7 @@ from data.db import (
     User,
     UserFact,
     Wellness,
+    WellnessLog,
     WorkoutCard,
     get_sync_session,
 )
@@ -72,6 +73,7 @@ def _seed(user_id: int, fit_dir: Path) -> Path:
         ActivityWeather(activity_id=aid),
         ActivityAchievement(user_id=user_id, activity_id=aid, achievement_id="p1", type="BEST_POWER"),
         Wellness(user_id=user_id, date=_DT),
+        WellnessLog(user_id=user_id, date=_DT, event="update"),
         MoodCheckin(user_id=user_id, energy=3),
         ChatTurn(
             user_id=user_id,
@@ -100,6 +102,7 @@ _SEEDED = (
     ActivityWeather,
     ActivityAchievement,
     Wellness,
+    WellnessLog,
     MoodCheckin,
     ChatTurn,
 )

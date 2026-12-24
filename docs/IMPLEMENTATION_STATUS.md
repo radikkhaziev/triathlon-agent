@@ -11,6 +11,47 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## History of the night data in `wellness_log` (#580, stage A, 2026-12-24)
+
+- **Problem** — for Huawei (user 59) and Suunto (user 48) the morning report often uses a part of the night. The cause is not known: a `wellness` row keeps only the last values, and the time of a report was not stored.
+- **Table** — `WellnessLog` (`data/db/wellness.py`, migration `a4b5c6d7e8f9`): `sleep_secs`, `sleep_score`, `sleep_quality`, `hrv`, `resting_hr`, the `updated` time from Intervals.icu and our `created_at` (UTC). The app does not read it.
+- **`event='update'`** — `actor_user_wellness` adds a row each time the `wellness` row changes. A record with the same `updated` adds nothing. The values are the state of the row after the change, not the payload: a value that Intervals.icu clears stays in the row. The bootstrap of a new athlete adds nothing.
+- **`event='report'`** — `actor_compose_user_morning_report` adds a row when it takes the slot. Claude reads the values through MCP a short time later, so an `update` row directly after the `report` row can also be in the text. If the generation fails and the report starts again, the day has more than one `report` row: use the last one. If the generation fails and does not start again, the day has a `report` row, but the athlete got no report: use only the days with `has_text` in the query.
+- **A failed insert does not stop the actor** — `tasks/actors/common.py:log_wellness` sends the error to Sentry. The log line has the class of the error and no values.
+- **All active athletes** — the Garmin users are the comparison, and the `report` rows are the base for «a Garmin user gets the report at the same time as before».
+- **Retention** — no limit. The table is in `ERASED_BY_USER`. The privacy policy already names this data, its text did not change.
+- **Not changed** — `night_data_ready` and the time of the reports.
+- **Next** — after 7 full days of data in production, run the query, write the cause and the decision in #580, and decide if the table stays. The holidays can make the first days unusual: extend to 14 days if the result is not clear.
+- **Tests** — `tests/tasks/test_wellness_log.py`, `tests/db/test_wellness.py::TestWellnessLog`, `tests/db/test_account_deletion.py`.
+
+One line per night: the first score, the report, the last change of the duration, the final value, and if the text of the report was saved.
+
+```sql
+WITH log AS (
+    SELECT *, sleep_secs IS DISTINCT FROM lag(sleep_secs) OVER (PARTITION BY user_id, date ORDER BY id) AS is_new_duration
+    FROM wellness_log
+    WHERE user_id IN (59, 48, 102, 14, 1)
+)
+SELECT user_id, date,
+       min(created_at) FILTER (WHERE sleep_score IS NOT NULL) AS first_score_at,
+       (array_agg(sleep_secs ORDER BY id) FILTER (WHERE sleep_score IS NOT NULL))[1] / 60 AS first_score_min,
+       max(created_at) FILTER (WHERE event = 'report') AS report_at,
+       (array_agg(sleep_secs ORDER BY id DESC) FILTER (WHERE event = 'report'))[1] / 60 AS report_min,
+       max(created_at) FILTER (WHERE is_new_duration) AS last_change_at,
+       (array_agg(sleep_secs ORDER BY id DESC))[1] / 60 AS final_min,
+       count(*) FILTER (WHERE is_new_duration) AS durations,
+       (SELECT w.ai_recommendation IS NOT NULL AND NOT starts_with(w.ai_recommendation, '__')
+        FROM wellness w
+        WHERE w.user_id = log.user_id AND w.date = log.date) AS has_text
+FROM log
+GROUP BY user_id, date
+ORDER BY user_id, date;
+```
+
+If `final_min - report_min` is about the same as the time from `report_at` to `last_change_at`, the athlete was still asleep: the report started in the night. If the duration grew by a jump, or hours after the athlete got up, the provider changed the value.
+
+---
+
 ## Recovery card shows the real weights (#563, 2026-12-24)
 
 - **API** — `/api/wellness-day` returns `recovery.weights`: whole percent, only for the components that the score uses. Without a score the field is `null`.

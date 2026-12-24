@@ -32,5 +32,5 @@ from .tracking import ApiUsageDaily, ChatTurn, IqosDaily, MoodCheckin, StarTrans
 from .user import User  # noqa
 from .user_fact import HARD_CAP_ACTIVE, SOFT_WARN_ACTIVE, TOPIC_CAPS, UserFact  # noqa
 from .weekly_report import WeeklyReport  # noqa
-from .wellness import Wellness  # noqa
+from .wellness import Wellness, WellnessLog  # noqa
 from .workout import AiWorkout, ExerciseCard, ScheduledWorkout, TrainingLog, WorkoutCard  # noqa

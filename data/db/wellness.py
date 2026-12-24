@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Literal
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func, select
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -408,3 +409,50 @@ class Wellness(Base):
             entry["ctl"] = sport_ctl[sport]
             entry["atl"] = sport_atl[sport]
         return new_info
+
+
+class WellnessLog(Base):
+    """History of the night data of a ``wellness`` row, which keeps only the last values.
+
+    Never read by the app. It shows if a morning report used a part of the night
+    and when the final sleep duration came (#580). No retention limit; the rows go
+    with the athlete's data deletion request.
+    """
+
+    __tablename__ = "wellness_log"
+    __table_args__ = (Index("ix_wellness_log_user_id_date", "user_id", "date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE", name="fk_wellness_log_user_id_users"), nullable=False
+    )
+    date: Mapped[str] = mapped_column(String, nullable=False)  # "YYYY-MM-DD", the day of the wellness row
+    # "update": the row changed. "report": the report actor took the slot; it reads the live row after that.
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # from Intervals.icu
+    sleep_secs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sleep_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sleep_quality: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hrv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    resting_hr: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    @classmethod
+    @with_sync_session
+    def add(cls, user_id: int, row: Wellness, event: Literal["update", "report"], *, session: Session) -> None:
+        session.add(
+            cls(
+                user_id=user_id,
+                date=row.date,
+                event=event,
+                updated=row.updated,
+                sleep_secs=row.sleep_secs,
+                sleep_score=row.sleep_score,
+                sleep_quality=row.sleep_quality,
+                hrv=row.hrv,
+                resting_hr=row.resting_hr,
+            )
+        )
+        session.commit()
