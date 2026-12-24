@@ -11,6 +11,15 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Weekly report does not mention a missing sleep score (#565, 2026-12-24)
+
+- **Problem** — for an athlete whose watch sends no sleep score (COROS), the weekly report could say that there is no score. `get_weekly_summary` returned `sleep_avg_score: null`, and the weekly prompt always asked for the average score.
+- **Now** — `get_weekly_summary` leaves out `sleep_avg_score` when the week has no sleep score (also in the chat). The weekly prompt tells Claude to use `sleep_avg_hours` and not to mention the score.
+- **Not changed** — if only some days have a score, the average uses those days. The saved reports in `weekly_reports` keep their text.
+- **Tests** — `tests/mcp/test_empty_sleep_score.py`, `tests/bot/test_render_goals_block.py::TestWeeklyPromptSleepRule`.
+
+---
+
 ## A non-ASCII secret no longer causes a 500 response (#573, 2026-12-24)
 
 - **Problem** — `hmac.compare_digest` raises `TypeError` for a string with non-ASCII characters. A request without a correct secret could cause a 500 response, a traceback in the log and an error in Sentry.
@@ -101,7 +110,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Condition** — `tasks/actors/common.py:night_data_ready`, the same for the dispatch gate and the compose actor: `recovery_score`, and a `sleep_score` or `sleep_secs > 0`. The duration counts only if the athlete has no sleep score in the last 14 days (`SLEEP_SCORE_LOOKBACK_DAYS`).
 - **Why not "score or duration" for all** — Garmin can send a partial duration in the night, before the score. On 2026-12-24 two athletes had 2.5 h and 1.5 h of sleep in the first record.
 - **Text of the report** — `get_recovery`, `get_wellness`, `get_wellness_range` and `get_training_log` leave out the sleep score when it is empty (also in the chat), and the morning prompt tells Claude to use `sleep_duration`.
-- **Not changed** — an athlete with no sleep data gets no report. Missed reports are not sent later. The weekly report still gets an empty `sleep_avg_score` from `get_weekly_summary` and can write that there is no score (#565).
+- **Not changed** — an athlete with no sleep data gets no report. Missed reports are not sent later.
 - **Accepted risk** — one sleep score (a manual entry in Intervals.icu, or a change from Garmin to COROS) stops the reports of an athlete without scores for 14 days.
 - **After the deploy** — for 3–4 mornings check in the worker log that the report of the COROS athlete is scheduled with the full night in `sleepSecs`.
 - **Tests** — `tests/tasks/test_night_data_ready.py`, `tests/tasks/test_morning_report_sentinel.py`, `tests/tasks/test_activity_actors.py::TestActorComposeMorningReport`, `tests/mcp/test_empty_sleep_score.py`, `tests/bot/test_render_goals_block.py`.

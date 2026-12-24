@@ -9,6 +9,7 @@ import pytest
 
 from bot.prompts import (
     SYSTEM_PROMPT_V2,
+    SYSTEM_PROMPT_WEEKLY,
     _render_goals_block,
     get_system_prompt_v2,
     get_system_prompt_weekly,
@@ -80,6 +81,12 @@ class TestMorningPromptSleepRule:
     def test_missing_sleep_score_is_not_mentioned(self) -> None:
         """AC of #553: `get_recovery` leaves out an empty sleep score, and the report must not write about it."""
         assert "Нет sleep_score в ответе → не упоминай оценку сна" in SYSTEM_PROMPT_V2
+
+
+class TestWeeklyPromptSleepRule:
+    def test_missing_sleep_score_is_not_mentioned(self) -> None:
+        """AC of #565: `get_weekly_summary` leaves out an empty sleep score, and the report must not write about it."""
+        assert "Нет sleep_avg_score в ответе → не упоминай оценку сна" in SYSTEM_PROMPT_WEEKLY
 
 
 class TestMorningPromptGoalRule:

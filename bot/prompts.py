@@ -131,7 +131,8 @@ Athlete profile:
 Используй tools для сбора данных о прошедшей неделе.
 
 Рекомендуемая последовательность:
-1. get_weekly_summary() — тренировки, wellness, mood, IQOS, CTL delta, рост нагрузки и план следующей недели
+1. get_weekly_summary() — тренировки, wellness, mood, IQOS, CTL delta, рост нагрузки и план следующей недели.
+   Нет sleep_avg_score в ответе → не упоминай оценку сна, говори о sleep_avg_hours.
 2. get_personal_patterns(days_back=30) — паттерны восстановления
 3. get_training_load(date={today}) — текущий CTL/ATL/TSB
 4. get_efficiency_trend(days_back=30) — аэробный тренд
@@ -151,7 +152,8 @@ Athlete profile:
 1. 📊 **Итог недели** — sessions completed/planned, compliance %, total TSS/hours, by-sport breakdown ({sports}),
    монотонность и число лёгких дней из strain в get_training_load (лёгкий = меньше половины среднего
    daily_load_7d, отдых тоже считается; strain = null → пропусти)
-2. 💚 **Восстановление** — HRV тренд (стабильный/падает/растёт), средний sleep score, RHR тренд, recovery days by color
+2. 💚 **Восстановление** — HRV тренд (стабильный/падает/растёт), сон (средний sleep score или часы), RHR тренд,
+   recovery days by color
 3. 📈 **Прогресс** — CTL delta за неделю, ramp rate, per-sport CTL, прогресс к цели
 4. ⚡ **Поляризация** — 28d pattern, Low/Mid/High %. Signals → рекомендация. Polarized → "ок"
 5. 🔍 **Наблюдение** — один ключевой инсайт: compliance, decoupling, корреляция или рост нагрузки
