@@ -11,6 +11,17 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## The sweet spot is not stored as a power zone (#556, 2026-12-24)
+
+- **Problem** — Intervals.icu adds the sweet spot to `icu_zone_times` as the item `SS`. Its time is already counted in the zones. We stored it as one more value of `activity_details.power_zone_times`, so the Telegram report showed "Z8", and the activity page showed "Z6" for 5 zones. The totals and the shares of the zones were wrong.
+- **Save** — `ActivityDetail.save` keeps only the items with an `id` of the form `Z<number>`. All readers now get only the zones: the Telegram report, the activity page, the API, `get_activity_details` and `dominant_zone`, which no longer ignores the last value.
+- **Old rows** — `python -m scripts.strip_sweet_spot`, then with `--apply`. It removes the last value if the array is one longer than `power_zones`. On production on 2026-12-24 this was true for all 4,464 rows with power zone times.
+- **After the deploy** — make a backup and run the script immediately. Until then `dominant_zone` can take the sweet spot of an old row for a zone, so do not run `scripts.recalc_max_zone` before it. After it, the dry run of `scripts.recalc_max_zone` must report 0 changes.
+- **Not changed** — if an activity has no zone times, the activity page shows the zone limits as times (#569).
+- **Tests** — `tests/db/test_activity_detail.py::TestPowerZoneTimes`, `tests/db/test_strip_sweet_spot.py`, `tests/metrics/test_max_zone.py`, `tests/db/test_recalc_max_zone.py`.
+
+---
+
 ## `get_workout_compliance` compares the activity with its own planned workout (#547, 2026-12-24)
 
 - **Problem** — the tool took the first scheduled workout of the sport on that day, in no defined order. On a day with two workouts of one sport, `planned` and `training_log_compliance` could describe different workouts.
@@ -67,7 +78,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 Ошибки, которые проявлялись при 7 зонах. Миграций схемы нет; старые метки `training_log` правит разовый скрипт.
 
 - **Поляризация** — при 7 зонах Mid = Z3+Z4, High = Z5+; Z4 там ещё ниже порога. Раскладка по каждой тренировке до суммирования. Для другого числа зон без изменений. Пределы не менялись, вердикты части атлетов изменятся. Сигнал «Too much Z3» → «Too much gray zone», утренний промпт обновлён вместе с ним.
-- **Номер зоны** — `data/metrics.py:dominant_zone`: метка `actual_max_zone_time` равна номеру зоны атлета, Z1–Z7. Раньше при 6 и более элементах первая зона отбрасывалась, а sweet spot (последний элемент зон мощности) считался зоной. `hr_zone_distribution` в `get_workout_compliance` показывает все зоны.
+- **Номер зоны** — `data/metrics.py:dominant_zone`: метка `actual_max_zone_time` равна номеру зоны атлета, Z1–Z7. Раньше при 6 и более элементах первая зона отбрасывалась, а sweet spot считался зоной; с #556 он не хранится в `power_zone_times`. `hr_zone_distribution` в `get_workout_compliance` показывает все зоны.
 - **Старые метки** — `python -m scripts.recalc_max_zone`, запись с `--apply`. Запустить сразу после деплоя, перед этим сделать резервную копию.
 - **Запасные зоны бега** — одна таблица из 7 зон, `data/utils.py:FRIEL_RUN_HR_ZONES`, для `get_zones`, промпта чата и `athlete://profile`. Ресурс профиля показывает синхронизированные зоны, а не всегда запасные.
 - **Лишняя зона** — последняя граница `hr_zones` это максимальный пульс, а не начало ещё одной зоны: `get_zones` и промпт чата показывали Z8 при 7 зонах. На production это верно для всех 159 настроек.

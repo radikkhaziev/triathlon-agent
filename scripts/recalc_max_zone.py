@@ -7,6 +7,9 @@ A row without usable zone times keeps its label.
 Without `--apply` it only prints the report. The old values are not kept, so make a backup
 first (`scripts/db_backup.sh`). Run it right after the deploy. A second run changes nothing.
 
+Since #556, run `scripts.strip_sweet_spot --apply` first. Before it, stored power zone times can
+still contain the sweet spot, and this script would count it as a zone.
+
     docker compose run --rm api python -m scripts.recalc_max_zone
     docker compose run --rm api python -m scripts.recalc_max_zone --apply
 """
