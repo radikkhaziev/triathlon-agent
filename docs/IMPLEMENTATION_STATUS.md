@@ -11,6 +11,15 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Removal of the activities that Intervals.icu no longer lists, inactive athletes (#585, 2026-12-28)
+
+- **Problem** — 13 inactive athletes had 188 stored activities that are not in the Intervals.icu activity list. Before #519 (2026-12-18), the webhook did not process `ACTIVITY_DELETED`. Without `--user-id`, `prune-deleted-activities` reads only active athletes, so the cleanup of 2026-12-24 did not include these rows.
+- **Done** — `prune-deleted-activities --user-id N --days 365 --apply` for users 16, 20, 24, 39, 43, 53, 59, 62, 71, 76, 79, 84 and 121. The worker deleted 183 rows and recalculated the per-sport load. A second dry run found only the 5 rows below.
+- **5 rows stay** — 4 of user 20 and 1 of user 59. Intervals.icu does not confirm their deletion (decision 25 in `PER_SPORT_LOAD_SPEC.md`). They do not change the per-sport load: 4 have a load of 0, and 1 has the type `Other`.
+- **No scheduled check** — decision 26 in `PER_SPORT_LOAD_SPEC.md`. Run the command without `--apply` one time each month, see `OPERATIONS.md`. The code did not change.
+
+---
+
 ## A race record gets the distance that comes later (#579, 2026-12-24)
 
 - **Problem** — a race record created before the activity details stayed without a distance and an average pace. On production, 17 of 63 records had no distance, and the details of 13 of them have it: 10 from the bootstrap of new athletes, 3 from `tag_race` without `distance_m`.
