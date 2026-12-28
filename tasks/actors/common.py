@@ -22,6 +22,7 @@ from data.db import (
     WellnessLog,
     get_sync_session,
 )
+from data.intervals.dto import WellnessDTO
 from data.metrics import calculate_banister_for_date, calculate_sport_load_series
 from log_redaction import describe_error
 from tasks.dto import DateDTO, local_today
@@ -64,6 +65,8 @@ def is_user_dormant(user_id: int, actor_name: str) -> bool:
     clearing on revoke must always run, regardless of dormancy. Direct
     DB writes (ACTIVITY_UPLOADED row save) also bypass — they're cheap
     and we want to preserve activity history for a reactivating user.
+    ``actor_user_wellness`` keeps the night fields of the webhook record in
+    ``wellness_log`` after this gate (``log_inactive_wellness``).
 
     Cron / scheduler dispatch is filtered separately via `@with_athletes`
     (which calls `User.get_active_athletes`) and doesn't need this helper.
@@ -121,6 +124,19 @@ def log_wellness(user_id: int, row: Wellness, event: Literal["update", "report"]
     except Exception as e:
         sentry_sdk.capture_exception(e)
         logger.warning("Wellness log failed for user %d, event %s: %s", user_id, event, describe_error(e))
+
+
+def log_inactive_wellness(user_id: int, wellness: WellnessDTO) -> None:
+    """Add the webhook record of an inactive athlete to ``wellness_log``. An error must not stop the caller.
+
+    ``actor_user_wellness`` saves nothing else for this athlete. Without these rows
+    the cause of a partial night is not visible for an athlete who is inactive (#586).
+    """
+    try:
+        WellnessLog.add_inactive(user_id, wellness)
+    except Exception as e:
+        sentry_sdk.capture_exception(e)
+        logger.warning("Wellness log failed for user %d, event inactive: %s", user_id, describe_error(e))
 
 
 @dramatiq.actor(queue_name="default")

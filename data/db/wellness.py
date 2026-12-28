@@ -14,6 +14,7 @@ from tasks.dto import ORMDTO, DateDTO
 
 from .common import Base, Session
 from .decorator import dual, with_sync_session
+from .user import User
 
 logger = logging.getLogger(__name__)
 
@@ -417,6 +418,9 @@ class WellnessLog(Base):
     Never read by the app. It shows if a morning report used a part of the night
     and when the final sleep duration came (#580). No retention limit; the rows go
     with the athlete's data deletion request.
+
+    An inactive athlete has no current ``wellness`` row, so ``add_inactive`` keeps
+    the webhook record itself (#586).
     """
 
     __tablename__ = "wellness_log"
@@ -428,6 +432,7 @@ class WellnessLog(Base):
     )
     date: Mapped[str] = mapped_column(String, nullable=False)  # "YYYY-MM-DD", the day of the wellness row
     # "update": the row changed. "report": the report actor took the slot; it reads the live row after that.
+    # "inactive": a webhook record of an inactive athlete; the values are the payload, not a row.
     event: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
@@ -456,3 +461,40 @@ class WellnessLog(Base):
             )
         )
         session.commit()
+
+    @classmethod
+    @with_sync_session
+    def add_inactive(cls, user_id: int, wellness: WellnessDTO, *, session: Session) -> bool:
+        """Add the webhook record of an inactive athlete. False if nothing was added.
+
+        A record with the same ``updated`` as the last row of the day adds nothing,
+        as for an active athlete. Without ``athlete_id`` nothing is added: the
+        athlete asked for the data deletion while the message was in the queue.
+        """
+        # If an erasure holds the row, this waits for its commit. ``KEY SHARE`` is
+        # the lock that the foreign key takes on INSERT anyway.
+        athlete_id = session.scalar(
+            select(User.athlete_id).where(User.id == user_id).with_for_update(read=True, key_share=True)
+        )
+        if not athlete_id or not wellness.id:
+            return False
+        last = session.execute(
+            select(cls.updated).where(cls.user_id == user_id, cls.date == wellness.id).order_by(cls.id.desc()).limit(1)
+        ).first()
+        if last is not None and last.updated == wellness.updated:
+            return False
+        session.add(
+            cls(
+                user_id=user_id,
+                date=wellness.id,
+                event="inactive",
+                updated=wellness.updated,
+                sleep_secs=wellness.sleep_secs,
+                sleep_score=wellness.sleep_score,
+                sleep_quality=wellness.sleep_quality,
+                hrv=wellness.hrv,
+                resting_hr=wellness.resting_hr,
+            )
+        )
+        session.commit()
+        return True
