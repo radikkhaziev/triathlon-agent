@@ -1,5 +1,4 @@
-import zoneinfo
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import exists, select
@@ -7,10 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.deps import get_data_user_id, is_demo, require_viewer
 from bot.formatter import STATUS_EMOJI
-from config import settings
 from data.db import HrvAnalysis, RhrAnalysis, User, Wellness, get_session
 from data.metrics import recompute_today_loads, recompute_today_ramp, recovery_score_weights
 from data.utils import extract_sport_ctl
+from tasks.dto import local_today
 
 router = APIRouter()
 
@@ -409,8 +408,7 @@ async def wellness_day(
     dt: str = Query(default="", alias="date", description="Date YYYY-MM-DD, default=today"),
     user: User = Depends(require_viewer),
 ) -> dict:
-    tz = zoneinfo.ZoneInfo(settings.TIMEZONE)
-    today = datetime.now(tz).date()
+    today = local_today()
 
     if dt:
         try:
@@ -423,25 +421,19 @@ async def wellness_day(
     if target > today:
         target = today
 
-    target_str = str(target)
     uid = get_data_user_id(user)
     row = await Wellness.get(uid, target)
     has_prev = await _wellness_has_prev(target, uid)
     has_next = target < today
 
-    if row is None:
-        return {
-            "date": target_str,
-            "has_data": False,
-            "is_today": target == today,
-            "has_prev": has_prev,
-            "has_next": has_next,
-        }
-
     # Demo gets English for the deterministic verdict/meaning strings (the
     # owner's row says "ru"); the AI free-text is stubbed out below.
     language = "en" if is_demo(user) else (user.language or "ru")
-    result = await _build_wellness_response(row, target, uid, language=language)
+    # A day without a row has the same shape: empty values and ``updated_at`` None.
+    result = await _build_wellness_response(row or Wellness(), target, uid, language=language)
+    if row is None:
+        # "Less than 14 days of data" is not the reason here: nothing came for this day.
+        result["hrv"]["meaning"] = result["rhr"]["meaning"] = None
     # Intervals.icu bakes today's planned workouts into ctl/atl/rampRate, so the
     # morning view looks as if the day's session is already done. Recompute
     # from yesterday's loads + actually-completed activities; de-plan ramp to match.

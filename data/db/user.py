@@ -23,6 +23,7 @@ from data.db.dto import (  # noqa: F401, E402
     ThresholdTestDTO,
     UserDTO,
 )
+from tasks.dto import local_today
 
 from .common import Base
 from .decorator import dual, with_session
@@ -203,6 +204,9 @@ class User(Base):
     # SportsPicker gate; never `[]` (API enforces min_length=1). See
     # docs/USER_SPORTS_SPEC.md.
     sports: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # IANA name from the Intervals.icu profile, refreshed with the sport settings.
+    # NULL = not synced yet or not usable → ``settings.TIMEZONE``.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     is_silent: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -362,6 +366,22 @@ class User(Base):
 
     @classmethod
     @dual
+    def get_timezone(cls, user_id: int, *, session: Session) -> str | None:
+        return session.scalar(select(cls.timezone).where(cls.id == user_id))
+
+    @classmethod
+    @dual
+    def set_timezone(cls, user_id: int, timezone_name: str | None, *, session: Session) -> None:
+        """Store the time zone of the Intervals.icu profile.
+
+        ``athlete_id`` is empty after a data-deletion request: a sync that was
+        already running then must not bring the value back.
+        """
+        session.execute(update(cls).where(cls.id == user_id, cls.athlete_id.isnot(None)).values(timezone=timezone_name))
+        session.commit()
+
+    @classmethod
+    @dual
     def set_bot_chat_initialized(cls, chat_id: int | str, value: bool, *, session: Session) -> None:
         """Toggle ``bot_chat_initialized`` for the given chat.
 
@@ -392,6 +412,7 @@ class User(Base):
                 display_name=None,
                 age=None,
                 sports=null(),
+                timezone=None,
                 athlete_id=None,
                 mcp_token=None,
                 intervals_access_token_encrypted=None,
@@ -605,7 +626,7 @@ class User(Base):
 
         last_date_str = rows[0][1]
         last_date = date.fromisoformat(last_date_str) if last_date_str else None
-        days_since = (date.today() - last_date).days if last_date else 0
+        days_since = (local_today() - last_date).days if last_date else 0
 
         return ThresholdFreshnessDTO(
             status="stale" if days_since and days_since > 21 else "fresh",

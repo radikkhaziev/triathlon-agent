@@ -8,6 +8,7 @@ from data.db import Activity, ActivityHrv, AthleteSettings, get_session
 from data.utils import hrv_analysis_status, training_load_source
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 
 @mcp.tool()
@@ -21,7 +22,7 @@ async def get_activities(target_date: str = "", days_back: int = 7) -> dict:
     activity_too_short (< 15 min), unsupported_type (not Ride/Run), not_processed (no result stored).
     `training_load_source` is what the TSS is based on: power, hr, pace or unknown (edited by hand or no data).
     """
-    end = date.fromisoformat(target_date) if target_date else date.today()
+    end = date.fromisoformat(target_date) if target_date else local_today()
     start = end - timedelta(days=days_back)
 
     user_id = get_current_user_id()

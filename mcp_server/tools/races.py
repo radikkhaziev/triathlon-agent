@@ -19,6 +19,7 @@ from data.sport_map import resolve_race_sport_type
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 from mcp_server.sentry import sentry_tool
+from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def _fmt_pace(secs_km: float | None) -> str | None:
 async def get_races(days_back: int = 365, sport: str = "") -> dict:
     """Get race history with fitness context, results, and activity metrics."""
     user_id = get_current_user_id()
-    end = date.today()
+    end = local_today()
     start = end - timedelta(days=days_back)
 
     races = await Race.get_range(user_id, str(start), str(end))
@@ -385,7 +386,7 @@ async def suggest_race(
     except ValueError:
         return f"Error: invalid date {dt!r} — must be ISO format YYYY-MM-DD."
 
-    today = date.today()
+    today = local_today()
     if event_date < today:
         return f"Error: race date {dt} is in the past — use tag_race to log past races."
 

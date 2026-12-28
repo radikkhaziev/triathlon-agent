@@ -358,8 +358,8 @@ async def compute_activity_comparison(user_id: int, activity, detail) -> dict:
     if early is not None:
         return early
 
-    since = date.today() - timedelta(days=_CMP_WINDOW_DAYS)
-    activities, _ = await Activity.get_range(user_id, since, date.today())
+    since = local_today() - timedelta(days=_CMP_WINDOW_DAYS)
+    activities, _ = await Activity.get_range(user_id, since, local_today())
     candidates = _comparison_candidates(activity, activities)
     if not candidates:
         return {"available": False, "pool_n": 0, "reason": "no_similar"}
@@ -381,14 +381,14 @@ def compute_activity_comparison_sync(user_id: int, activity, detail) -> dict:
     if early is not None:
         return early
 
-    since = date.today() - timedelta(days=_CMP_WINDOW_DAYS)
+    since = local_today() - timedelta(days=_CMP_WINDOW_DAYS)
     with get_sync_session() as session:
         activities = (
             session.execute(
                 select(Activity).where(
                     Activity.user_id == user_id,
                     Activity.start_date_local >= str(since),
-                    Activity.start_date_local <= str(date.today()),
+                    Activity.start_date_local <= str(local_today()),
                 )
             )
             .scalars()

@@ -14,6 +14,7 @@ from data.intervals.dto import PlannedWorkoutDTO, WorkoutStepDTO
 from data.workout_pages import slugify, workout_page_name
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id, require_owner
+from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ async def compose_workout(
     if sport not in VALID_SPORTS:
         return f"Invalid sport '{sport}'. Must be one of: {', '.join(sorted(VALID_SPORTS))}"
 
-    dt = date.fromisoformat(target_date) if target_date else date.today()
+    dt = date.fromisoformat(target_date) if target_date else local_today()
     date_str = str(dt)
 
     # Validate exercises structure

@@ -32,11 +32,14 @@ from pydantic import validate_call
 from data.db import FitnessProjection, UserDTO, Wellness
 from tasks.dto import local_today
 
+from .common import user_local_day
+
 logger = logging.getLogger(__name__)
 
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_save_fitness_projection(user: UserDTO, records: list[dict]) -> None:
     if not records:
         return

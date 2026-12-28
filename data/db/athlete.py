@@ -25,6 +25,7 @@ from data.db.common import Base, Session
 from data.db.decorator import dual
 from data.db.dto import AthleteGoalDTO, AthleteThresholdsDTO
 from data.sport_map import RACE_SPORT_TYPES
+from tasks.dto import local_today
 
 # Sentinel for partial updates: distinguishes "field not provided" from
 # "explicitly set to None" so a PATCH does not silently clear untouched
@@ -278,10 +279,10 @@ class AthleteGoal(Base):
         the dashboard but the list endpoint would return empty — a misleading
         UX where the tab opens to «No race set».
         """
-        # SQLAlchemy resolves Python's `date.today()` lazily inside the query,
+        # SQLAlchemy resolves Python's `local_today()` lazily inside the query,
         # but @dual sync/async dispatch makes that finicky — pass the value in
         # explicitly via a Python-level filter to keep behaviour deterministic.
-        today = date.today()
+        today = local_today()
         result = session.execute(
             select(cls)
             .where(
@@ -440,7 +441,7 @@ class AthleteGoal(Base):
         ``is_active=True`` row left behind by the sync actor after the
         race date has passed.
         """
-        today = date.today()
+        today = local_today()
         rows = (
             session.execute(
                 select(cls)

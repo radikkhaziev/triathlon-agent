@@ -1,6 +1,6 @@
 """MCP tool for weekly training summary."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -10,7 +10,7 @@ from data.metrics import recompute_today_loads
 from data.utils import extract_sport_ctl
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
-from tasks.dto import local_today
+from tasks.dto import local_now, local_today
 
 # Recovery category thresholds (same as data/metrics.py)
 _RECOVERY_CATEGORIES = {"excellent": "green", "good": "green", "moderate": "yellow", "low": "red"}
@@ -94,9 +94,9 @@ async def get_weekly_summary(week_start_date: str = "") -> dict:
             )
         ).all()
 
-        # Mood check-ins
-        start_dt = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc)
-        end_dt = datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc)
+        # Mood check-ins: the days are local, the timestamps are UTC
+        start_dt = datetime.combine(start, datetime.min.time(), tzinfo=local_now().tzinfo)
+        end_dt = datetime.combine(end, datetime.max.time(), tzinfo=local_now().tzinfo)
         mood_rows = (
             await session.execute(
                 select(MoodCheckin.energy, MoodCheckin.mood, MoodCheckin.anxiety).where(

@@ -30,6 +30,7 @@ def _user(
     sports: list[str] | None = None,
     display_name: str | None = "Radik Khaziev",
     username: str | None = "radik",
+    timezone: str | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=user_id,
@@ -43,6 +44,7 @@ def _user(
         sports=sports,
         display_name=display_name,
         username=username,
+        timezone=timezone,
     )
 
 
@@ -179,9 +181,10 @@ class TestProfilePersonalFields:
             patch("api.routers.auth.Wellness.get_latest_weight", new=AsyncMock(return_value=72.5)),
             patch("api.routers.auth.Wellness.get_latest_vo2max", new=AsyncMock(return_value=48.5)),
         ):
-            result = await auth_me(user=_user())
+            result = await auth_me(user=_user(timezone="Asia/Tokyo"))
         assert result["profile"]["hr_max"] == {"run": 190, "bike": 182, "swim": 170}
         assert result["profile"]["weight"] == 72.5
+        assert result["profile"]["timezone"] == "Asia/Tokyo"
         assert result["profile"]["vo2max"] == 48.5
 
     @pytest.mark.asyncio

@@ -22,7 +22,7 @@ import {
   STATUS_EMOJI,
   type RmssdStatus,
 } from '../utils/recovery'
-import type { RecoveryComponent, WellnessResponse, WellnessResponseData, RecoveryTrendSeries } from '../api/types'
+import type { RecoveryComponent, WellnessResponse, RecoveryTrendSeries } from '../api/types'
 
 const fmtPct = (n: number) => (n >= 0 ? '+' : '') + num(n) + '%'
 const fmtDelta = (n: number) => (n >= 0 ? '+' : '') + num(n)
@@ -163,28 +163,27 @@ export default function Wellness() {
 
         {isToday && data?.has_data && (
           <div className="flex items-center justify-between pb-3 text-xs text-halo-ink-dim">
-            <span>
-              {t('wellness.synced')}{' '}
-              <span className="font-semibold text-halo-ink">{relativeTime(data.updated_at ?? null, i18n.language)}</span>
-              {/* Точное HH:MM после relative — relative неточен для решения
-                  «синкать ли», прототип BWellness:311 «Synced 27 min ago · 07:15» */}
-              {data.updated_at && (
+            {/* No `updated_at` = nothing came for this day yet: only the button. */}
+            {data.updated_at && (
+              <span>
+                {t('wellness.synced')}{' '}
+                <span className="font-semibold text-halo-ink">{relativeTime(data.updated_at, i18n.language)}</span>
+                {/* Точное HH:MM после relative — relative неточен для решения
+                    «синкать ли», прототип BWellness:311 «Synced 27 min ago · 07:15» */}
                 <span className="text-halo-ink-dimmer">
                   {' · '}
                   {new Date(data.updated_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
                 </span>
-              )}
-            </span>
-            <RefreshButton onDone={reload} t={t} />
+              </span>
+            )}
+            <div className="ml-auto">
+              <RefreshButton onDone={reload} t={t} />
+            </div>
           </div>
         )}
 
         {loading && <LoadingSpinner />}
         {error && <ErrorMessage message={t('wellness.load_error')} />}
-
-        {!loading && !error && data && !data.has_data && (
-          <WellnessEmpty onJumpToday={() => goTo(todayMid)} t={t} />
-        )}
 
         {!loading && !error && data?.has_data && (
           /* Mobile: single column (prototype `BWellness`), DOM order
@@ -255,8 +254,8 @@ export default function Wellness() {
             {/* Coach-note teaser → /coach (prototype BWellness, Halo v2 —
                 reverses G3=(b)). Single-line peek at ai_recommendation; the
                 recovery chip+rec stays the authoritative "what to do today".
-                Only when the backend actually produced a note. */}
-            {(isDemo || data.ai_recommendation?.trim()) && (
+                Only when the backend actually produced a note (demo: when the day has data). */}
+            {((isDemo && data.updated_at) || data.ai_recommendation?.trim()) && (
               <Link
                 to={isToday ? '/coach' : `/coach?date=${dateStr}`}
                 aria-label={t('wellness.coach_note')}
@@ -294,15 +293,15 @@ function RecoveryHero({
   onToggle,
   t,
 }: {
-  data: WellnessResponseData
+  data: WellnessResponse
   lang: 'en' | 'ru'
   showBreakdown: boolean
   onToggle: () => void
   t: TFn
 }) {
   const navigate = useNavigate()
-  // `has_data: true` does NOT guarantee a score — cold-start / <14d-HRV rows
-  // exist with recovery_score=null (backend early-returns). Never fabricate a
+  // The score can be null: a day without a wellness row, or a cold-start /
+  // <14d-HRV row (backend early-returns). Never fabricate a
   // verdict from a phantom 0 (gotcha #3): bail to a neutral, honest state.
   const score = data.recovery?.score != null ? Math.round(data.recovery.score) : null
   const hasScore = score != null
@@ -444,7 +443,8 @@ function RecoveryHero({
             </div>
           ) : (
             <div className="rounded-chip bg-halo-surface-2 px-3 py-2.5 text-[13px] text-halo-ink-dim">
-              {t('wellness.score_unavailable')}
+              {/* A day without a wellness row has no `updated_at`. */}
+              {t(data.updated_at ? 'wellness.score_unavailable' : 'wellness.no_data_short')}
             </div>
           )}
 
@@ -507,7 +507,7 @@ function RecoveryHero({
 }
 
 // HRV + RHR — paired compact cards with a mini range gauge each.
-function PairedMetrics({ data, t }: { data: WellnessResponseData; t: TFn }) {
+function PairedMetrics({ data, t }: { data: WellnessResponse; t: TFn }) {
   // Halo-v3 (2026-05-20) drop: delta-строки («+17.6% · 7d» / «−3.8 · 30d»)
   // убраны с плитки по дизайну — дельта + бэйслайн доступны на /wellness/:metric
   // drill-down (MetricDetail hero + Statistics).
@@ -639,7 +639,7 @@ function MetricTrendCard({
   t,
 }: {
   metric: 'hrv' | 'rhr'
-  data: WellnessResponseData
+  data: WellnessResponse
   trend: RecoveryTrendSeries | null
   lang: string
   t: TFn
@@ -706,7 +706,7 @@ function RecoveryTrendMiniCard({
   lang,
   t,
 }: {
-  data: WellnessResponseData
+  data: WellnessResponse
   trend: RecoveryTrendSeries | null
   lang: string
   t: TFn
@@ -753,7 +753,7 @@ function RecoveryTrendMiniCard({
 // score); каждый bar окрашен по своей score-зоне (`sleepZoneOf` — single
 // source of truth, общий со Sleep-trend экраном): today плотным `line`-цветом,
 // прошлые ночи тем же цветом но dimmed. Вся карта — тап на /wellness/sleep.
-function SleepCard({ data, t }: { data: WellnessResponseData; t: TFn }) {
+function SleepCard({ data, t }: { data: WellnessResponse; t: TFn }) {
   const score = data.sleep?.score ?? null
   const nights = data.sleep?.last_7_nights ?? []
   const zone = score != null ? sleepZoneOf(score) : null
@@ -825,7 +825,7 @@ function SleepCard({ data, t }: { data: WellnessResponseData; t: TFn }) {
 // (CTL/ATL/TSB + Fitness/Fatigue/Form + Swim/Ride/Run + «Ramp / sweet spot»)
 // бренд-стандарт триатлонных метрик, читается одинаково в обеих локалях.
 // Тот же де-i18n паттерн, что у Settings chrome (§9.3 / §10.3).
-function TrainingLoadCard({ data }: { data: WellnessResponseData }) {
+function TrainingLoadCard({ data }: { data: WellnessResponse }) {
   const tl = data.training_load
   const sc = tl?.sport_ctl
   const cells = [
@@ -907,7 +907,7 @@ function TrainingLoadCard({ data }: { data: WellnessResponseData }) {
 // direction-b-halo.jsx:573-602). Карта тапается → /wellness/body (Body-trend
 // экран с графиками по каждой метрике). Decorative sub-captions прототипа
 // убраны — реальных trend-данных на /wellness-day нет; тренд живёт на детали.
-function BodyCard({ data, t }: { data: WellnessResponseData; t: TFn }) {
+function BodyCard({ data, t }: { data: WellnessResponse; t: TFn }) {
   const b = data.body
   if (!b || (b.weight == null && b.body_fat == null && b.vo2max == null && b.steps == null)) return null
   const cells = [
@@ -1014,62 +1014,5 @@ function RefreshButton({ onDone, t }: { onDone: () => void; t: TFn }) {
       )}
       {label}
     </button>
-  )
-}
-
-// Empty state (has_data:false) — ghost arc + neutral waiting copy. Drops the
-// prototype's fabricated "yesterday tip" card, the "Garmin syncs by 6:30"
-// line, and the unbacked "Force sync now" button (no such API). Logged as a
-// data-honesty deviation in WEBAPP_HALO_REDESIGN_SPEC.
-function WellnessEmpty({ onJumpToday, t }: { onJumpToday: () => void; t: TFn }) {
-  return (
-    <div className="flex flex-col gap-3.5 pb-4">
-      <div className="overflow-hidden rounded-card border border-halo-border bg-halo-surface text-center shadow-card">
-        <div className="px-5 pb-2 pt-6">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.6px] text-halo-ink-dim">
-            {t('wellness.recovery')}
-          </div>
-          <div className="mt-1 text-[15px] text-halo-ink-dim">{t('wellness.waiting_sync')}</div>
-        </div>
-        <div className="flex justify-center pt-2">
-          <Gauge
-            width={220}
-            height={180}
-            cx={110}
-            cy={110}
-            r={92}
-            strokeWidth={16}
-            value={null}
-            color="var(--color-ink-dimmer)"
-            trackColor="var(--color-surface-2)"
-            center={(cx, cy) => (
-              <>
-                <text x={cx} y={cy - 2} textAnchor="middle" fontSize="48" fontWeight="600" fill="var(--color-ink-dimmer)" letterSpacing="-2">
-                  —
-                </text>
-                <text x={cx} y={cy + 22} textAnchor="middle" fontSize="11" fill="var(--color-ink-dimmer)" style={{ textTransform: 'uppercase' }}>
-                  {t('wellness.no_data_short')}
-                </text>
-              </>
-            )}
-          />
-        </div>
-        <div className="px-6 pb-6 text-center text-[15px] text-halo-ink-dim">{t('wellness.no_data')}</div>
-      </div>
-
-      <button
-        type="button"
-        onClick={onJumpToday}
-        className="rounded-card border-none bg-halo-ink py-3.5 text-[15px] font-semibold text-white"
-      >
-        {t('wellness.jump_today')}
-      </button>
-      <Link
-        to="/calendar"
-        className="py-2.5 text-center text-[13px] font-semibold text-halo-ink-dim no-underline"
-      >
-        {t('wellness.tomorrow_plan')} →
-      </Link>
-    </div>
   )
 }

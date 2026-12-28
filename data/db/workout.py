@@ -28,6 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from data.db.common import Base, Session
 from data.db.decorator import dual, with_session, with_sync_session
 from data.intervals.dto import ScheduledWorkoutDTO
+from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -317,8 +318,8 @@ class AiWorkout(Base):
         session: Session,
     ) -> list[AiWorkout]:
         """Fetch active AI workouts for the upcoming days."""
-        today_str = str(date.today())
-        end_str = str(date.today() + timedelta(days=days_ahead))
+        today_str = str(local_today())
+        end_str = str(local_today() + timedelta(days=days_ahead))
         result = session.execute(
             select(cls)
             .where(cls.user_id == user_id, cls.date >= today_str, cls.date <= end_str, cls.status == "active")
@@ -487,7 +488,7 @@ class TrainingLog(Base):
         session: Session,
     ) -> list[TrainingLog]:
         """Fetch training log entries for the last N days."""
-        from_date = str(date.today() - timedelta(days=days_back - 1))
+        from_date = str(local_today() - timedelta(days=days_back - 1))
         result = session.execute(
             select(cls).where(cls.user_id == user_id, cls.date >= from_date).order_by(cls.date.desc())
         )
@@ -739,7 +740,7 @@ class WorkoutCard(Base):
     @with_session
     async def get_list(cls, user_id: int, days_back: int = 30, *, session: AsyncSession) -> list[WorkoutCard]:
         """Fetch workout cards for the last N days, newest first."""
-        cutoff = str(date.today() - timedelta(days=days_back - 1))
+        cutoff = str(local_today() - timedelta(days=days_back - 1))
         result = await session.execute(
             select(cls).where(cls.user_id == user_id, cls.date >= cutoff).order_by(cls.date.desc(), cls.id.desc())
         )

@@ -8,6 +8,8 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from tasks.dto import local_now, local_today
+
 from .common import Base
 from .decorator import dual, with_session
 
@@ -73,15 +75,15 @@ class MoodCheckin(Base):
         *,
         session: AsyncSession,
     ) -> list[MoodCheckin]:
-        """Get mood check-ins for a date range."""
+        """Get mood check-ins for a date range. The days are local, the timestamps are UTC."""
         if target_date:
             ref_date = _dt.date.fromisoformat(target_date)
         else:
-            ref_date = _dt.date.today()
+            ref_date = local_today()
 
         cutoff_date = ref_date - timedelta(days=days_back - 1)
-        cutoff_dt = datetime.combine(cutoff_date, datetime.min.time(), tzinfo=timezone.utc)
-        end_dt = datetime.combine(ref_date, datetime.max.time(), tzinfo=timezone.utc)
+        cutoff_dt = datetime.combine(cutoff_date, datetime.min.time(), tzinfo=local_now().tzinfo)
+        end_dt = datetime.combine(ref_date, datetime.max.time(), tzinfo=local_now().tzinfo)
 
         result = await session.execute(
             select(cls)
@@ -264,7 +266,7 @@ class IqosDaily(Base):
         session: AsyncSession,
     ) -> IqosDaily:
         """Increment IQOS stick count for the given date (default: today)."""
-        dt = target_date or _dt.date.today()
+        dt = target_date or local_today()
         date_str = str(dt)
 
         stmt = (
@@ -290,7 +292,7 @@ class IqosDaily(Base):
         session: AsyncSession,
     ) -> IqosDaily | None:
         """Get IQOS stick count for a single date (default: today)."""
-        dt = target_date or _dt.date.today()
+        dt = target_date or local_today()
         date_str = str(dt)
 
         result = await session.execute(select(cls).where(cls.user_id == user_id, cls.date == date_str))
@@ -307,7 +309,7 @@ class IqosDaily(Base):
         session: AsyncSession,
     ) -> list[IqosDaily]:
         """Get IQOS stick counts for a date range."""
-        ref = _dt.date.fromisoformat(target_date) if target_date else _dt.date.today()
+        ref = _dt.date.fromisoformat(target_date) if target_date else local_today()
         from_date = ref - timedelta(days=days_back - 1)
 
         result = await session.execute(

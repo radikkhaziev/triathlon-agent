@@ -7,12 +7,13 @@ from sqlalchemy import select
 from data.db import ScheduledWorkout, get_session
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 
 @mcp.tool()
 async def get_scheduled_workouts(target_date: str = "", days_ahead: int = 0) -> dict:
     """Get planned workouts from Intervals.icu calendar with name, sport, duration, and description."""
-    start = date.fromisoformat(target_date) if target_date else date.today()
+    start = date.fromisoformat(target_date) if target_date else local_today()
     end = start + timedelta(days=days_ahead)
 
     user_id = get_current_user_id()

@@ -199,7 +199,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 4. «⚙️ Выборочно» — вторая клавиатура с per-item чекбоксами (можно начать без неё в Phase 2a, добавить в 2b).
 5. Consume-on-read: `pop("pending_facts")` при любом финальном действии.
 
-**Timing.** Cron в локальной TZ юзера (`users.timezone` или fallback `TIMEZONE=Europe/Belgrade`), окно `hour=18..19` — атлет обычно free + evening report уже ушёл. Не в 3 утра. Scheduler читает per-user TZ как `tasks/scheduler.py` для morning report.
+**Timing.** Cron в локальной TZ юзера (`users.timezone` или fallback `TIMEZONE=Europe/Belgrade`), окно `hour=18..19` — атлет обычно free + evening report уже ушёл. Не в 3 утра. Колонка есть с #588, но расписания по поясу юзера ещё нет: все cron-задачи идут по Belgrade, выбор юзеров по локальному часу нужно сделать здесь.
 
 **Concurrent pending.** Если cron видит, что `user_data["pending_facts"]` уже непустой (предыдущий батч без ответа) — **skip** текущий запуск. Юзер отреагирует → флаг очистится → следующий cron подхватит. Объединять батчи не стоит: смешанные свежие + вчерашние кандидаты ломают UX «я подметил в недавних разговорах». Если pending висит >48h — автоматически dismiss через job_queue (см. TTL на undo в §4), чтобы не блокировать пайплайн.
 
