@@ -193,9 +193,9 @@ class TestScopeRevoked:
         client._client = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(handler))
         try:
             with pytest.raises(IntervalsScopeError) as exc:
-                client._execute(client._spec_list_sport_settings())
+                client._execute(client._spec_get_athlete())
             assert exc.value.method == "GET"
-            assert "/athlete/i1/sport-settings" in exc.value.path
+            assert exc.value.path == "/athlete/i1"
         finally:
             client._client.close()
 
@@ -211,7 +211,7 @@ class TestScopeRevoked:
         client._client = httpx.AsyncClient(base_url=BASE_URL, transport=httpx.MockTransport(handler))
         try:
             with pytest.raises(IntervalsScopeError):
-                await client._execute(client._spec_list_sport_settings())
+                await client._execute(client._spec_get_athlete())
         finally:
             await client._client.aclose()
 

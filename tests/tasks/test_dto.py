@@ -1,11 +1,12 @@
 """Tests for tasks/dto.py — DateDTO coercion + local_today helper."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
+import pytest
 from pydantic import TypeAdapter
 
-from tasks.dto import DateDTO, local_today
+from tasks.dto import DateDTO, local_now, local_today, resolve_tz, use_timezone
 
 
 class TestDateDTOCoerce:
@@ -31,8 +32,6 @@ class TestLocalToday:
         # 2026-05-04 22:30 UTC = 2026-05-05 00:30 Europe/Belgrade (DST: UTC+2).
         # `date.today()` here would return 2026-05-04 (UTC); `local_today()`
         # must return 2026-05-05.
-        from datetime import timezone
-
         utc_evening = datetime(2026, 5, 4, 22, 30, tzinfo=timezone.utc)
 
         class _FixedDatetime(datetime):
@@ -42,3 +41,35 @@ class TestLocalToday:
 
         with patch("tasks.dto._dt.datetime", _FixedDatetime):
             assert local_today() == date(2026, 5, 5)
+
+
+class TestUseTimezone:
+    """17:00 UTC is the next day in Tokyo (02:00) and the same day in Belgrade."""
+
+    @pytest.fixture(autouse=True)
+    def _frozen(self):
+        moment = datetime(2026, 12, 28, 17, 0, tzinfo=timezone.utc)
+        with patch("tasks.dto._dt.datetime") as fake:
+            fake.now.side_effect = lambda tz=None: moment.astimezone(tz)
+            yield
+
+    def test_time_zone_ends_with_the_block(self):
+        with use_timezone("Asia/Tokyo"):
+            assert local_today() == date(2026, 12, 29)
+            assert local_now().hour == 2
+        assert local_today() == date(2026, 12, 28)
+
+    def test_time_zone_ends_after_an_error(self):
+        with pytest.raises(RuntimeError), use_timezone("Asia/Tokyo"):
+            raise RuntimeError
+        assert local_today() == date(2026, 12, 28)
+
+    @pytest.mark.parametrize("name", [None, "", "Mars/Base", "Europe", "../etc/passwd"])
+    def test_unusable_name_means_server_time_zone(self, name):
+        assert resolve_tz(name) is None
+        with use_timezone(name):
+            assert local_today() == date(2026, 12, 28)
+
+    def test_block_without_a_name_does_not_inherit(self):
+        with use_timezone("Asia/Tokyo"), use_timezone(None):
+            assert local_today() == date(2026, 12, 28)

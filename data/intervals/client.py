@@ -19,7 +19,14 @@ from pydantic import BaseModel
 
 from data.db import User, UserDTO
 from data.db.common import get_session, get_sync_session
-from data.intervals.dto import ActivityDTO, EventExDTO, ScheduledWorkoutDTO, SportSettingsDTO, WellnessDTO
+from data.intervals.dto import (
+    ActivityDTO,
+    AthleteProfileDTO,
+    EventExDTO,
+    ScheduledWorkoutDTO,
+    SportSettingsDTO,
+    WellnessDTO,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -510,8 +517,8 @@ class IntervalsClientBase:
     def _spec_get_sport_settings(self, sport: str) -> RequestSpec:
         return RequestSpec("GET", f"/athlete/{self._athlete_id}/sport-settings/{sport}", parser=SportSettingsDTO)
 
-    def _spec_list_sport_settings(self) -> RequestSpec:
-        return RequestSpec("GET", f"/athlete/{self._athlete_id}/sport-settings", parser=SportSettingsDTO)
+    def _spec_get_athlete(self) -> RequestSpec:
+        return RequestSpec("GET", f"/athlete/{self._athlete_id}", parser=AthleteProfileDTO)
 
     def _spec_update_sport_settings(self, sport: str, sport_settings: dict) -> RequestSpec:
         return RequestSpec(
@@ -694,8 +701,8 @@ class IntervalsAsyncClient(IntervalsClientBase):
     async def get_sport_settings(self, sport: str) -> SportSettingsDTO:
         return await self._execute(self._spec_get_sport_settings(sport))
 
-    async def list_sport_settings(self) -> list[SportSettingsDTO]:
-        return await self._execute(self._spec_list_sport_settings())
+    async def get_athlete(self) -> AthleteProfileDTO:
+        return await self._execute(self._spec_get_athlete())
 
     async def update_sport_settings(self, sport: str, sport_settings: dict) -> dict:
         return await self._execute(self._spec_update_sport_settings(sport, sport_settings))
@@ -845,8 +852,8 @@ class IntervalsSyncClient(IntervalsClientBase):
     def get_sport_settings(self, sport: str) -> SportSettingsDTO:
         return self._execute(self._spec_get_sport_settings(sport))
 
-    def list_sport_settings(self) -> list[SportSettingsDTO]:
-        return self._execute(self._spec_list_sport_settings())
+    def get_athlete(self) -> AthleteProfileDTO:
+        return self._execute(self._spec_get_athlete())
 
     def update_sport_settings(self, sport: str, sport_settings: dict) -> dict:
         return self._execute(self._spec_update_sport_settings(sport, sport_settings))

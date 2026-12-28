@@ -33,13 +33,8 @@ _FIXED_TODAY = date(2026, 4, 30)
 
 @pytest.fixture(autouse=True)
 def _freeze_today():
-    """Pin the endpoint's notion of "today" so date-window assertions are stable.
-    Two names to patch: legacy `_today_local` (still used by most endpoints) and
-    `local_today` (training-load endpoint switched to the canonical version)."""
-    with (
-        patch("api.routers.dashboard._today_local", return_value=_FIXED_TODAY),
-        patch("api.routers.dashboard.local_today", return_value=_FIXED_TODAY),
-    ):
+    """Pin the endpoint's notion of "today" so date-window assertions are stable."""
+    with patch("api.routers.dashboard.local_today", return_value=_FIXED_TODAY):
         yield
 
 

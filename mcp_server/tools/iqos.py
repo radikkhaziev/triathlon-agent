@@ -5,12 +5,13 @@ from datetime import date, timedelta
 from data.db import IqosDaily
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 
 @mcp.tool()
 async def get_iqos_sticks(target_date: str = "", days_back: int = 0) -> dict:
     """Get IQOS stick count for a single day (days_back=0) or a date range."""
-    ref = date.fromisoformat(target_date) if target_date else date.today()
+    ref = date.fromisoformat(target_date) if target_date else local_today()
 
     user_id = get_current_user_id()
     if days_back == 0:

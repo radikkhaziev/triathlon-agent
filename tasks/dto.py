@@ -18,8 +18,11 @@ To validate outside a model, use TypeAdapter::
     '2026-04-03'
 """
 
+import contextvars
 import datetime as _dt
 import zoneinfo
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from typing import Annotated
 
@@ -43,8 +46,42 @@ DateDTO = Annotated[date, BeforeValidator(_coerce_date)]
 _LOCAL_TZ = zoneinfo.ZoneInfo(settings.TIMEZONE)
 
 
+# Time zone of the user the current request, update or actor message works for.
+# Empty = ``settings.TIMEZONE``: the scheduled jobs run without a user time zone.
+_user_tz: contextvars.ContextVar[zoneinfo.ZoneInfo | None] = contextvars.ContextVar("user_tz", default=None)
+
+
+def resolve_tz(name: str | None) -> zoneinfo.ZoneInfo | None:
+    """Time zone by IANA name. None if the name is empty or not valid."""
+    if not name:
+        return None
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a directory, "Europe"
+        return None
+
+
+def set_request_timezone(name: str | None) -> None:
+    """``use_timezone`` without a reset. Only for code that has its own context for each request."""
+    _user_tz.set(resolve_tz(name))
+
+
+@contextmanager
+def use_timezone(name: str | None) -> Iterator[None]:
+    """Make ``local_today`` and ``local_now`` use this time zone inside the block."""
+    token = _user_tz.set(resolve_tz(name))
+    try:
+        yield
+    finally:
+        _user_tz.reset(token)
+
+
+def local_now() -> _dt.datetime:
+    return _dt.datetime.now(_user_tz.get() or _LOCAL_TZ)
+
+
 def local_today() -> date:
-    return _dt.datetime.now(_LOCAL_TZ).date()
+    return local_now().date()
 
 
 class ORMDTO(BaseModel):

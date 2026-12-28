@@ -98,11 +98,6 @@ export default function MetricDetail() {
             : <Body block={data.rhr} title={title} unit={unit} t={t} kind="rhr" series={series} range={range} setRange={setRange} />
         )}
 
-        {!loading && !error && data && !data.has_data && (
-          <div className="px-4 py-10 text-center text-[15px] text-halo-ink-dim">
-            {t('wellness.no_data')}
-          </div>
-        )}
       </div>
     </Layout>
   )
@@ -303,9 +298,7 @@ function Body({ block, title, unit, t, kind, series, range, setRange }: BodyProp
       {/* «What this means» — server-rendered, pre-localized, rule-based.
           One sentence of factual interpretation (status × streak), not AI
           prose. Lavender-tinted card to read as commentary rather than data;
-          hidden when backend returned null (cold-start with no analysis row
-          AND no status — exceedingly rare since `insufficient_data` produces
-          its own message). */}
+          hidden when backend returned null (a day without a wellness row). */}
       {block.meaning && (
         <div className="rounded-card border border-halo-border bg-halo-brand-light p-[18px]">
           <div className="text-[11px] font-semibold uppercase tracking-[0.6px] text-halo-brand-dark">

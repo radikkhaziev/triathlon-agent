@@ -344,6 +344,7 @@ async def test_personal_fields_are_cleared_and_the_row_stays():
             display_name="Name",
             age=40,
             sports=["run"],
+            timezone="Asia/Tokyo",
             athlete_id="i2",
             mcp_token="token",
             intervals_access_token_encrypted="secret",
@@ -355,12 +356,23 @@ async def test_personal_fields_are_cleared_and_the_row_stays():
     await User.erase_personal_data(2)
 
     user = await User.get_by_id(2)
-    cleared = ("username", "display_name", "age", "sports", "athlete_id", "mcp_token")
+    cleared = ("username", "display_name", "age", "sports", "timezone", "athlete_id", "mcp_token")
     assert [getattr(user, name) for name in cleared] == [None] * len(cleared)
     assert user.intervals_access_token_encrypted is None and user.intervals_oauth_scope is None
     assert (user.is_active, user.bot_chat_initialized) == (False, False)
     assert user.data_erasure_requested_at is not None
     assert (user.chat_id, user.role, user.language) == ("222", "athlete", "en")
+
+
+async def test_settings_sync_that_was_running_does_not_bring_the_time_zone_back():
+    _add(User(id=2, chat_id="222", role="athlete", athlete_id="i2"))
+    await User.set_timezone(2, "Asia/Tokyo")
+    assert await User.get_timezone(2) == "Asia/Tokyo"
+    await User.erase_personal_data(2)
+
+    await User.set_timezone(2, "Asia/Tokyo")
+
+    assert await User.get_timezone(2) is None
 
 
 async def test_mini_app_request_does_not_bring_the_name_back():

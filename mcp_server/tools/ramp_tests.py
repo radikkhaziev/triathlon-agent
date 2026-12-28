@@ -9,6 +9,7 @@ from data.intervals.dto import PlannedWorkoutDTO
 from data.ramp_tests import create_ramp_test
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 
 @mcp.tool()
@@ -39,7 +40,7 @@ async def create_ramp_test_tool(
     if sport not in ("Ride", "Run"):
         return f"Ramp test not supported for {sport}. Only Ride and Run."
 
-    dt = date.fromisoformat(target_date) if target_date else date.today()
+    dt = date.fromisoformat(target_date) if target_date else local_today()
 
     freshness: ThresholdFreshnessDTO = await User.get_threshold_freshness(
         user_id, sport=sport

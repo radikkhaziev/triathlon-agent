@@ -45,7 +45,7 @@ from tasks.formatter import build_evening_message, build_morning_message, build_
 from tasks.tools import MCPTool, TelegramTool
 
 from ._constants import MORNING_REPORT_DELAY_SEC
-from .common import is_user_dormant, log_wellness, night_data_ready
+from .common import is_user_dormant, log_wellness, night_data_ready, user_local_day
 from .workout import actor_enrich_humango_workout
 
 logger = logging.getLogger(__name__)
@@ -118,6 +118,7 @@ def actor_echo(message: str) -> str:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_user_scheduled_workouts(user: UserDTO, force_inactive: bool = False):
     # Webhook-driven (CALENDAR_UPDATED) — Intervals.icu keeps pushing for
     # dormant users; skip API quota burn until they reactivate. CLI / admin
@@ -168,6 +169,7 @@ def actor_user_scheduled_workouts(user: UserDTO, force_inactive: bool = False):
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def _actor_send_user_morning_report(
     user: UserDTO,
     wellness: WellnessPostDTO,
@@ -303,6 +305,7 @@ def _clear_sentinel(user_id: int, dt: str) -> None:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_compose_user_morning_report(
     user: UserDTO,
 ):
@@ -485,7 +488,9 @@ def generate_and_save_weekly_report(user: UserDTO) -> tuple[str, date] | None:
     if not _user_orm.is_active:
         logger.info("Weekly report skipped: user %d is inactive", user.id)
         return None
-    mcp = MCPTool(token=_user_orm.mcp_token, user_id=user.id, language=user.language)
+    # ``week_start`` below is a date of the server time zone. The MCP tools must
+    # count the same week, not the week in the time zone of the user.
+    mcp = MCPTool(token=_user_orm.mcp_token, user_id=user.id, language=user.language, timezone=settings.TIMEZONE)
     text = mcp.generate_weekly_report_via_mcp()
 
     if not text:

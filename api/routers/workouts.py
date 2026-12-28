@@ -1,13 +1,12 @@
-import zoneinfo
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 
 from api.deps import get_data_user_id, require_viewer
-from config import settings
 from data.db import Activity, AthleteSettings, ScheduledWorkout, User, get_session
 from data.utils import format_duration
+from tasks.dto import local_today
 
 router = APIRouter()
 
@@ -19,8 +18,7 @@ async def scheduled_workouts(
     week_offset: int = Query(default=0, ge=-52, le=52),
     user: User = Depends(require_viewer),
 ) -> dict:
-    tz = zoneinfo.ZoneInfo(settings.TIMEZONE)
-    today = datetime.now(tz).date()
+    today = local_today()
 
     monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
     sunday = monday + timedelta(days=6)

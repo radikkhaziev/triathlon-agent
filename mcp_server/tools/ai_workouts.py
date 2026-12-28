@@ -14,6 +14,7 @@ from data.intervals.dto import PlannedWorkoutDTO, WorkoutStepDTO
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
 from mcp_server.sentry import sentry_tool
+from tasks.dto import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ async def suggest_workout(
     will be rejected as a unit-mismatch (common failure mode: passing minutes where seconds are expected).
     """
 
-    dt = date.fromisoformat(target_date) if target_date else date.today()
+    dt = date.fromisoformat(target_date) if target_date else local_today()
 
     workout = PlannedWorkoutDTO(
         sport=sport,

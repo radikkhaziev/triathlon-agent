@@ -32,7 +32,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from data.db.common import Base
 from data.intervals.dto import ActivityDTO
-from tasks.dto import ORMDTO, DateDTO
+from tasks.dto import ORMDTO, DateDTO, local_today
 
 from .common import Session
 from .decorator import dual, with_session, with_sync_session
@@ -246,7 +246,7 @@ class Activity(Base):
         a wide safety margin. Callers needing reliable CTL/ATL EMAs (τ=42 / τ=7)
         should pass `days=200` — see `data/metrics.py:calculate_sport_ctl`.
         """
-        ref = as_of or date.today()
+        ref = as_of or local_today()
 
         cutoff = (ref - timedelta(days=days)).isoformat()
         newest = ref.isoformat()

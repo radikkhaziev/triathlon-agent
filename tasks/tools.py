@@ -639,6 +639,7 @@ class MCPTool:
     token: str = field(default_factory=lambda: settings.MCP_AUTH_TOKEN.get_secret_value())
     user_id: int = 1
     language: str = "ru"
+    timezone: str | None = None  # None = the server uses the time zone of the user
     headers: dict = field(init=False)
     _session_id: str | None = field(init=False, default=None)
     _request_id: int = field(init=False, default=0)
@@ -649,6 +650,8 @@ class MCPTool:
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
+        if self.timezone:
+            self.headers["X-Timezone"] = self.timezone
 
     def _next_id(self) -> int:
         self._request_id += 1

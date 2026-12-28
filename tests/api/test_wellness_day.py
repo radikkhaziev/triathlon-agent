@@ -28,6 +28,7 @@ from httpx import ASGITransport, AsyncClient
 from api.deps import require_viewer
 from api.routers.wellness import router as wellness_router
 from data.db import HrvAnalysis, RhrAnalysis, Wellness, get_session
+from tasks.dto import local_today
 
 # A clearly-past date so the endpoint's `target > today → today` clamp never
 # fires regardless of the real wall clock.
@@ -172,9 +173,9 @@ async def _seed_streak_history(
         await session.commit()
 
 
-async def _get(client) -> dict:
+async def _get(client, dt: str = _SEED_DATE) -> dict:
     async with client as c:
-        resp = await c.get(f"/api/wellness-day?date={_SEED_DATE}")
+        resp = await c.get(f"/api/wellness-day?date={dt}")
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -512,6 +513,51 @@ class TestStreakCounts:
         # today + day-1 above, day-2 breaks → streak == 2
         assert data["hrv"]["streak_above_baseline"] == 2
         assert "2 утра подряд" in data["hrv"]["meaning"]
+
+
+class TestDayWithoutRow:
+    """No wellness row: the full response with empty values, not a separate shape (#588)."""
+
+    async def _seed_day_before(self, dt: date) -> None:
+        async with get_session() as session:
+            session.add(
+                Wellness(
+                    user_id=1, date=(dt - timedelta(days=1)).isoformat(), ctl=60.0, atl=50.0, weight=72.5, vo2max=48
+                )
+            )
+            await session.commit()
+
+    @staticmethod
+    def _assert_empty_day(data: dict) -> None:
+        assert (data["has_data"], data["updated_at"]) == (True, None)
+        assert data["recovery"] == {"score": None, "weights": None}
+        for name in ("hrv", "rhr"):
+            assert (data[name]["status"], data[name]["meaning"]) == ("insufficient_data", None)
+        assert (data["sleep"]["score"], data["sleep"]["duration"]) == (None, None)
+        assert data["ai_recommendation"] is None
+        # Sporadic values stay the last known ones, as on a day with a row.
+        assert (data["body"]["weight"], data["body"]["vo2max"]) == (72.5, 48)
+
+    async def test_today_has_the_load_from_yesterday(self, client):
+        today = local_today()
+        await self._seed_day_before(today)
+
+        data = await _get(client, dt=today.isoformat())
+
+        self._assert_empty_day(data)
+        assert (data["is_today"], data["has_prev"], data["has_next"]) == (True, True, False)
+        load = data["training_load"]
+        assert 0 < load["ctl"] < 60 and 0 < load["atl"] < 50
+        assert load["tsb"] == pytest.approx(load["ctl"] - load["atl"], abs=0.11)
+
+    async def test_past_day_has_no_load(self, client):
+        await self._seed_day_before(date.fromisoformat(_SEED_DATE))
+
+        data = await _get(client)
+
+        self._assert_empty_day(data)
+        assert (data["is_today"], data["has_next"]) == (False, True)
+        assert [data["training_load"][k] for k in ("ctl", "atl", "tsb", "ramp_rate")] == [None] * 4
 
 
 class TestDemoStub:

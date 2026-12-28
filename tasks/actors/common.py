@@ -1,7 +1,10 @@
 """Shared constants for actor modules."""
 
+import functools
+import inspect
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Literal
 
@@ -25,7 +28,7 @@ from data.db import (
 from data.intervals.dto import WellnessDTO
 from data.metrics import calculate_banister_for_date, calculate_sport_load_series
 from log_redaction import describe_error
-from tasks.dto import DateDTO, local_today
+from tasks.dto import DateDTO, local_today, use_timezone
 
 from ._constants import NIGHT_DATA_LOOKBACK_DAYS
 from .training_log import actor_fill_training_log, actor_fill_training_log_post
@@ -46,6 +49,25 @@ SPORT_LOAD_WINDOW_DAYS = 200
 # First key of the per-user advisory lock in ``actor_recalc_sport_load``. Advisory
 # keys are shared by the whole database, see also ``_FACTS_LOCK_NAMESPACE``.
 _SPORT_LOAD_LOCK_NAMESPACE = 486
+
+
+def user_local_day(fn: Callable) -> Callable:
+    """Decorator for actors: ``local_today`` is the day in the time zone of ``user``.
+
+    For the actors that a webhook or the user starts. The scheduled actors stay
+    without it and count the day in ``settings.TIMEZONE``. Goes under
+    ``@validate_call``. The row is read for each message, because ``UserDTO`` is a
+    snapshot and forbids extra fields (a rollback would reject the queued messages).
+    """
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        user: UserDTO = signature.bind(*args, **kwargs).arguments["user"]
+        with use_timezone(User.get_timezone(user.id)):
+            return fn(*args, **kwargs)
+
+    return wrapper
 
 
 def is_user_dormant(user_id: int, actor_name: str) -> bool:
@@ -141,6 +163,7 @@ def log_inactive_wellness(user_id: int, wellness: WellnessDTO) -> None:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_recalc_sport_load(
     user: UserDTO,
     from_dt: DateDTO,

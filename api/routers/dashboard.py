@@ -9,14 +9,12 @@ all dashboard endpoints now live here.
 import asyncio
 import logging
 import time
-import zoneinfo
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 
 from api.deps import get_data_user_id, require_athlete, require_viewer
-from config import settings
 from data.db import (
     Activity,
     ActivityDetail,
@@ -38,7 +36,7 @@ from data.training_strain_service import load_training_strain, to_card_payload
 from data.utils import extract_sport_atl, extract_sport_ctl, normalize_sport
 from mcp_server.tools.progress import compute_efficiency_trend
 from tasks.actors import actor_user_wellness
-from tasks.dto import local_today
+from tasks.dto import local_today, use_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +72,6 @@ _SPORT_MAP = {
 # LoadDetail taper overlay renders only when the race is within that horizon,
 # and race day must land on the chart axis even with zero planned workouts.
 _FORECAST_FALLBACK_DAYS = 28
-
-
-def _today_local() -> date:
-    return datetime.now(zoneinfo.ZoneInfo(settings.TIMEZONE)).date()
 
 
 @router.get("/api/training-load")
@@ -475,7 +469,7 @@ async def goal(user: User = Depends(require_viewer)) -> dict:
     Goal tab now mirrors Settings' all-goals view.
     """
     uid = get_data_user_id(user)
-    today = _today_local()
+    today = local_today()
     goals = await AthleteGoal.get_goals_for_settings(uid, today)
     if not goals:
         return {"has_goals": False, "goals": []}
@@ -537,7 +531,7 @@ async def recovery_trend(
     Wellness "Recovery trend" detail screen (``days`` up to 180 — the 6m
     range pill).
     """
-    today = _today_local()
+    today = local_today()
     start = today - timedelta(days=days - 1)
 
     uid = get_data_user_id(user)
@@ -587,7 +581,7 @@ async def sleep_trend(
     against an 8h = 480-min goal line). ``days`` covers the 1m/3m/6m range
     pills (30/90/180).
     """
-    today = _today_local()
+    today = local_today()
     start = today - timedelta(days=days - 1)
 
     uid = get_data_user_id(user)
@@ -626,7 +620,7 @@ async def body_trend(
 ) -> dict:
     """Weight / body-fat / VO₂max / steps trend for the Wellness "Body trend"
     detail screen. ``days`` covers the 1m/3m/6m range pills (30/90/180)."""
-    today = _today_local()
+    today = local_today()
     start = today - timedelta(days=days - 1)
 
     uid = get_data_user_id(user)
@@ -718,7 +712,7 @@ async def marathon_shape(
     CLIENT-side from ``distance_km ** 1.23`` — endpoint returns only the
     absolute shape %.
     """
-    today = _today_local()
+    today = local_today()
     # Most recent Sunday on/before today. weekday(): Mon=0..Sun=6.
     days_since_sunday = (today.weekday() + 1) % 7
     window_end = today - timedelta(days=days_since_sunday)
@@ -847,7 +841,9 @@ async def endurance_score(
     ``components`` JSONB. Schema matches the Phase-1 response so the
     frontend doesn't need adjustment.
     """
-    today = _today_local()
+    # `actor_snapshot_endurance_scores` writes the row of the server day, not of the user's day.
+    with use_timezone(None):
+        today = local_today()
     uid = get_data_user_id(user)
     days = _ENDURANCE_PERIOD_DAYS[period]
     window_start = today - timedelta(days=days - 1)
@@ -973,7 +969,7 @@ async def bike_readiness(
     are computed CLIENT-side — endpoint returns absolute values only
     (spec §3, §5).
     """
-    today = _today_local()
+    today = local_today()
     days_since_sunday = (today.weekday() + 1) % 7
     window_end = today - timedelta(days=days_since_sunday)
     window_start = window_end - timedelta(weeks=weeks - 1, days=6)
@@ -1122,7 +1118,7 @@ async def job_refresh_wellness(user: User = Depends(require_athlete)) -> dict:
     _refresh_last[user.id] = now
 
     user_dto = UserDTO.model_validate(user)
-    today = _today_local().isoformat()
+    today = local_today().isoformat()
     actor_user_wellness.send(user=user_dto, dt=today, force=True)
     logger.info("Wellness refresh dispatched for user %s (dt=%s)", user.id, today)
     return {"status": "accepted", "job": "refresh-wellness", "dt": today}
