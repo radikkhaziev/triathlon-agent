@@ -1,6 +1,6 @@
 """MCP tools for post-activity HRV analysis (DFA alpha 1) — Level 2 pipeline."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select
 
@@ -8,6 +8,7 @@ from data.db import Activity, ActivityHrv, get_session
 from data.utils import hrv_analysis_status
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 _SPORT_FILTER = {"bike": "Ride", "run": "Run"}
 
@@ -87,7 +88,7 @@ async def get_activity_hrv(activity_id: str) -> dict:
 @mcp.tool()
 async def get_thresholds_history(sport: str = "", days_back: int = 90) -> dict:
     """Get HRVT1/HRVT2 threshold trend over time. Tracks aerobic/anaerobic threshold progression."""
-    cutoff = str(date.today() - timedelta(days=days_back))
+    cutoff = str(local_today() - timedelta(days=days_back))
 
     user_id = get_current_user_id()
     async with get_session() as session:
@@ -144,7 +145,7 @@ async def get_thresholds_history(sport: str = "", days_back: int = 90) -> dict:
 @mcp.tool()
 async def get_readiness_history(sport: str = "", days_back: int = 30) -> dict:
     """Get Readiness (Ra %) trend over recent activities. Pre-workout fatigue indicator."""
-    cutoff = str(date.today() - timedelta(days=days_back))
+    cutoff = str(local_today() - timedelta(days=days_back))
 
     user_id = get_current_user_id()
     async with get_session() as session:

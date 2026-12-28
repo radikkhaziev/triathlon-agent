@@ -99,6 +99,15 @@ class SportSettingsDTO(BaseModel):
     mmp_model: MmpModelDTO | None = None
 
 
+class AthleteProfileDTO(BaseModel):
+    """Athlete profile with the settings of all sports (GET /athlete/{id})."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    timezone: str | None = None  # IANA name
+    sport_settings: list[SportSettingsDTO] = Field(alias="sportSettings")
+
+
 class EventExDTO(BaseModel):
     """Input DTO for Intervals.icu POST/PUT /events (EventEx schema)."""
 

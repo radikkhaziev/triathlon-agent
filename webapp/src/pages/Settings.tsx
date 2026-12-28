@@ -114,6 +114,7 @@ export default function Settings() {
     lthr_bike?: number | null
     ftp?: number | null
     css?: number | null
+    timezone?: string | null
     weight?: number | null
     vo2max?: number | null
     hr_max?: { run?: number | null; bike?: number | null; swim?: number | null } | null
@@ -562,6 +563,7 @@ export default function Settings() {
           <PersonalCard
             age={profile.age ?? null}
             weight={profile.weight ?? null}
+            timezone={profile.timezone ?? null}
             hrMax={profile.hr_max ?? null}
             disabled={isDemo}
             saveError={profileSaveError}

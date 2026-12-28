@@ -58,6 +58,7 @@ from data.db import Activity, ApiUsageDaily, IqosDaily, StarTransaction, User, U
 from data.redis_client import close_redis, get_redis, init_redis
 from sentry_config import init_sentry
 from tasks.actors import actor_update_zones
+from tasks.dto import local_now, local_today
 from tasks.formatter import rpe_label_with_emoji
 from tasks.utils import RampTrainingSuggestion
 
@@ -66,8 +67,6 @@ logger = logging.getLogger(__name__)
 init_sentry()
 
 agent = ClaudeAgent()
-
-TZ = zoneinfo.ZoneInfo(settings.TIMEZONE)
 
 
 # Telegram's chat-action expires after a few seconds server-side, so a single
@@ -382,7 +381,7 @@ async def stick(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) 
         await update.message.reply_text("Нет доступа.")
         return
 
-    dt = datetime.now(TZ).date()
+    dt = local_today()
     row = await IqosDaily.increment(user_id=user.id, target_date=dt)
     await update.message.reply_text(f"🚬 Стик #{row.count} за {dt.strftime('%d.%m')}")
 
@@ -455,7 +454,7 @@ async def health(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User)
             )
 
             # Today's token usage per user
-            today_str = datetime.now(TZ).strftime("%Y-%m-%d")
+            today_str = datetime.now(zoneinfo.ZoneInfo(settings.TIMEZONE)).strftime("%Y-%m-%d")
             usage_rows = (
                 await session.execute(
                     text(
@@ -1146,7 +1145,7 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data["workout_sport"] = sport
     context.user_data["workout_messages"] = []
 
-    now_local = datetime.now(TZ)
+    now_local = local_now()
     target_date = now_local.date() + timedelta(days=1) if now_local.hour >= 19 else now_local.date()
     target_date_iso = target_date.isoformat()
     day_label = "завтра" if target_date != now_local.date() else "сегодня"

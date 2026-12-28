@@ -5,17 +5,25 @@ from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
-from data.db import AthleteGoal
+from data.db import AthleteGoal, User, get_sync_session
 from data.db.dto import DriftAlertDTO, ThresholdDriftDTO
 from data.db.user import UserDTO
 from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError
-from data.intervals.dto import ScheduledWorkoutDTO, SportSettingsDTO
-from tasks.actors.athlets import actor_sync_athlete_goals
+from data.intervals.dto import AthleteProfileDTO, ScheduledWorkoutDTO, SportSettingsDTO
+from tasks.actors.athlets import actor_sync_athlete_goals, actor_sync_athlete_settings
 from tasks.dto import local_today
 
 
 def _user(id: int = 1, chat_id: str = "test_user") -> UserDTO:
     return UserDTO(id=id, chat_id=chat_id, athlete_id="i123")
+
+
+def _set_user_1(**values) -> None:
+    with get_sync_session() as session:
+        user = session.get(User, 1)
+        for name, value in values.items():
+            setattr(user, name, value)
+        session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -221,8 +229,6 @@ class TestActorUpdateZones:
 
 class TestActorSyncAthleteSettings:
     def test_syncs_ride_run_swim(self):
-        from tasks.actors.athlets import actor_sync_athlete_settings
-
         settings = [
             SportSettingsDTO(
                 id=1, types=["Ride", "VirtualRide"], lthr=148, max_hr=179, ftp=250, load_order="HR_POWER_PACE"
@@ -239,7 +245,7 @@ class TestActorSyncAthleteSettings:
         ]
 
         mock_client = MagicMock()
-        mock_client.list_sport_settings.return_value = settings
+        mock_client.get_athlete.return_value = AthleteProfileDTO(sport_settings=settings)
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -270,15 +276,13 @@ class TestActorSyncAthleteSettings:
         assert swim_call.kwargs["threshold_pace"] == round(100 / 1.5, 1)
 
     def test_skips_non_primary_sports(self):
-        from tasks.actors.athlets import actor_sync_athlete_settings
-
         settings = [
             SportSettingsDTO(id=10, types=["WeightTraining"], lthr=None),
             SportSettingsDTO(id=11, types=["Yoga"], lthr=None),
         ]
 
         mock_client = MagicMock()
-        mock_client.list_sport_settings.return_value = settings
+        mock_client.get_athlete.return_value = AthleteProfileDTO(sport_settings=settings)
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -293,14 +297,12 @@ class TestActorSyncAthleteSettings:
 
     def test_zero_pace_not_converted(self):
         """threshold_pace=0 should pass through without division (no div-by-zero)."""
-        from tasks.actors.athlets import actor_sync_athlete_settings
-
         settings = [
             SportSettingsDTO(id=20, types=["Run"], lthr=160, threshold_pace=0),
         ]
 
         mock_client = MagicMock()
-        mock_client.list_sport_settings.return_value = settings
+        mock_client.get_athlete.return_value = AthleteProfileDTO(sport_settings=settings)
 
         with (
             patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc,
@@ -313,6 +315,29 @@ class TestActorSyncAthleteSettings:
 
         run_call = mock_as.upsert.call_args_list[0]
         assert run_call.kwargs["threshold_pace"] == 0
+
+    @pytest.mark.parametrize(
+        "from_profile, stored",
+        [("Asia/Tokyo", "Asia/Tokyo"), (None, None), ("", None), ("GMT+3", None), ("Europe", None)],
+    )
+    def test_time_zone_of_the_profile(self, from_profile, stored):
+        _set_user_1(athlete_id="i123", timezone="America/New_York")
+        profile = AthleteProfileDTO.model_validate({"timezone": from_profile, "sportSettings": []})
+
+        with patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc:
+            mock_isc.for_user.return_value.__enter__.return_value.get_athlete.return_value = profile
+            actor_sync_athlete_settings(_user())
+
+        assert User.get_timezone(1) == stored
+
+    def test_webhook_settings_keep_the_time_zone(self):
+        _set_user_1(athlete_id="i123", timezone="America/New_York")
+
+        with patch("tasks.actors.athlets.IntervalsSyncClient") as mock_isc:
+            actor_sync_athlete_settings(_user(), sport_settings=[SportSettingsDTO(id=1, types=["Ride"], ftp=250)])
+
+        mock_isc.for_user.assert_not_called()
+        assert User.get_timezone(1) == "America/New_York"
 
 
 # ---------------------------------------------------------------------------

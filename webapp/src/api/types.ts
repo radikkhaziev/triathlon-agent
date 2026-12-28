@@ -191,30 +191,14 @@ export interface StressData {
   banister_recovery: number | null
 }
 
-// Wellness / Report response — discriminated union on `has_data`. The backend
-// (`api/routers/wellness.py`) omits every metric block when the day's wellness
-// row hasn't synced yet, so a flat interface would be lying about which fields
-// are present. Splitting on `has_data` lets `data.has_data` narrow the type:
-// inside a `data.has_data` guard the metric blocks are guaranteed.
-
-// Nav / identity fields present regardless of `has_data`. `is_today` /
-// `has_prev` / `has_next` come only from `/api/wellness-day` (not `/api/report`),
-// hence optional.
-interface WellnessResponseBase {
+// Response of `/api/wellness-day`. A day without a wellness row has the same
+// shape: the values of the day and `updated_at` are null. Then `has_data` is
+// still true; it stays for the bundles that are already open.
+export interface WellnessResponse {
   date: string
   is_today?: boolean
   has_prev?: boolean
   has_next?: boolean
-}
-
-// `has_data: false` — the wellness row for this day hasn't synced. Only the
-// nav/identity fields exist; every metric block is absent.
-export interface WellnessResponseEmpty extends WellnessResponseBase {
-  has_data: false
-}
-
-// `has_data: true` — full metric payload (`_build_wellness_response`).
-export interface WellnessResponseData extends WellnessResponseBase {
   has_data: true
   recovery: RecoveryData
   hrv: HRVBlock
@@ -229,8 +213,6 @@ export interface WellnessResponseData extends WellnessResponseBase {
   demo_stub?: boolean
   updated_at?: string | null
 }
-
-export type WellnessResponse = WellnessResponseEmpty | WellnessResponseData
 
 // Scheduled Workouts
 export interface ScheduledWorkout {

@@ -307,6 +307,8 @@ async def auth_me(user: User | None = Depends(get_current_user)) -> dict:
         "sports": user.sports,
         "profile": {
             "age": t.age,
+            # Read-only, from the Intervals.icu profile. None = the server time zone is used.
+            "timezone": user.timezone,
             "lthr_run": t.lthr_run,
             "lthr_bike": t.lthr_bike,
             "ftp": t.ftp,

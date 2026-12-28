@@ -41,7 +41,7 @@ Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any e
 ## API Endpoints
 
 ```
-GET  /api/wellness-day?date=YYYY-MM-DD  — wellness for any date (today by default; navigable)
+GET  /api/wellness-day?date=YYYY-MM-DD  — wellness for any date (today by default; navigable). A day without a `wellness` row: same shape, the values of the day and `updated_at` are null
 GET  /api/scheduled-workouts?week_offset=0 — weekly plan (Mon-Sun)
 GET  /api/scheduled-workout/{id}        — one planned workout + per-sport thresholds (`%` → absolute targets, drives `/workout/:id`)
 GET  /api/activities-week?week_offset=0 — weekly activities
@@ -65,7 +65,7 @@ POST /api/auth/verify-code              — verify one-time code → JWT
 POST /api/auth/telegram-widget          — Telegram Login Widget callback (HMAC-SHA256, `auth_date` < 24h) → JWT; creates a `viewer` for a new user
 GET  /api/auth/telegram-widget-config   — bot username for the Login Widget (public)
 POST /api/auth/demo                     — passwordless demo mint (gated by DEMO_ENABLED, 24h TTL) → JWT with role=demo (read-only owner data)
-GET  /api/auth/me                       — auth status + language + intervals connection + profile/goal
+GET  /api/auth/me                       — auth status + language + intervals connection + profile (incl. `timezone`, null = server time zone)/goal
 GET  /api/auth/mcp-config                — per-user MCP config (rate-limited, audit-logged)
 PUT  /api/auth/language                 — update user language (ru/en)
 PUT  /api/auth/sports                   — save the sport selection (`swim` / `ride` / `run`, at least one); releases the SportsPicker gate

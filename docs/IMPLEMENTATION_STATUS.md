@@ -11,6 +11,22 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Time zone of the user (#588, 2026-12-28)
+
+- **Problem** — "today" was the Belgrade day for all users. A user in the east got no morning report until midnight in Belgrade: the gate compares the date of the wellness row with "today".
+- **Source** — only the Intervals.icu profile. `actor_sync_athlete_settings` calls `GET /athlete/{id}` in place of `GET /athlete/{id}/sport-settings`: the same number of requests, and the answer has `timezone`. It runs after the OAuth connect and in the daily settings sync. An empty or unknown name is stored as NULL with a warning in the log.
+- **Storage** — `users.timezone` (migration `b5c6d7e8f9a0`), NULL = `settings.TIMEZONE`. A data-deletion request clears it, and `User.set_timezone` writes nothing without `athlete_id`, so a sync that was already running cannot bring it back.
+- **"Today"** — `local_today()` has the same signature and reads a contextvar. Four entry points set it: `MCPAuthMiddleware`, `get_current_user`, `athlete_required` / `user_required`, `@user_local_day` on 13 actors. `UserDTO` did not change, so a rollback does not reject queued messages.
+- **Rejected** — `local_today(user)`: the time zone would go as an argument through `data/metrics.py`, `data/taper_service.py`, `tasks/utils.py` and the ORM methods, which have only `user_id`.
+- **Not changed** — the schedule. The evening and weekly reports, the Endurance Score snapshot, the onboarding nudge and the pre-race push run at Belgrade time with the Belgrade day. The weekly report reads its data through MCP, so `MCPTool` sends `X-Timezone: settings.TIMEZONE` and the tools count the same week as the actor. `GET /api/endurance-score` also reads the Belgrade day, because the snapshot is written on that day.
+- **Mood check-ins** — `MoodCheckin.get_range` and `get_weekly_summary` compared the local days with UTC bounds. The bounds are now local, also for a user without a time zone.
+- **Settings** — `profile.timezone` in `GET /api/auth/me`, a read-only row in the Personal card, hidden when NULL.
+- **Wellness screen of a day without a row** — the usual cards with `--` replace the "Waiting for sync" screen, for today and for a past day. `GET /api/wellness-day` gives the full response with null values and `updated_at: null`; `has_data` is always true. The load of today comes from the row of yesterday.
+- **Known limits** — the first sync after the OAuth connect asks for the UTC day (`api/routers/intervals/oauth.py`, not changed), and "today" is the Belgrade day until the settings sync stores the time zone. A change of the profile arrives with the next daily settings sync, and each `SPORT_SETTINGS_UPDATED` webhook moves that sync 24 h later. Until then the old value is used. The browser counts "today" with its own clock.
+- **Tests** — `tests/test_user_timezone.py` (each entry point on the day boundary), `tests/tasks/test_dto.py`, `tests/tasks/test_athlete_actors.py`, `tests/api/test_wellness_day.py::TestDayWithoutRow`.
+
+---
+
 ## Night data of inactive athletes in `wellness_log` (#586, 2026-12-28)
 
 - **Problem** — on 2026-12-28, `wellness_log` had no rows for users 59 (Huawei) and 48 (Suunto). They are inactive from 2026-12-19, and `actor_user_wellness` stops for an inactive athlete before it saves the record. So the cause of the partial night could not be found for these watches.

@@ -163,7 +163,6 @@
   "wellness": {
     "desktop_subtitle": "Recovery, sleep & training load — refreshed every morning",
     "load_error": "Could not load data.",
-    "no_data": "No data for this date",
     "how_score": "How this score is built",
     "skip_override": "HRV red — skip today regardless of score",
     "score_unavailable": "Recovery score not available yet",
@@ -189,10 +188,7 @@
     "breakdown_note": "Weighted sum of the inputs. If the sleep score or the Banister value is missing, the other inputs share its weight. Modifier: HRV CV > 15% → −5pts.",
     "hrv_override_title": "HRV override",
     "vs_baseline": "vs baseline",
-    "waiting_sync": "Waiting for sync from Intervals.icu",
     "no_data_short": "no data",
-    "jump_today": "Jump to today",
-    "tomorrow_plan": "Tomorrow's plan",
     "sleep_score": "Score {{score}} / 100",
     "coach_note": "Coach note · this morning",
     "todays_workout": "Workout",
@@ -398,6 +394,8 @@
       "hr_max": "HR max",
       "age_sub": "18–90, used for HR zones",
       "weight_sub": "from latest wellness sample",
+      "timezone": "Time zone",
+      "timezone_sub": "change it in your Intervals.icu profile",
       "hr_max_sub": "per sport, from Intervals",
       "age_sub_edit": "for Karvonen HR zones",
       "src_intervals": "Intervals.icu",
@@ -635,7 +633,7 @@
   },
   "privacy": {
     "title": "Privacy policy",
-    "updated": "Updated December 19, 2026",
+    "updated": "Updated December 28, 2026",
     "back": "Home",
     "link": "Privacy policy",
     "contact_label": "Contact:",
@@ -651,7 +649,7 @@
         "title": "What data we store",
         "items": [
           "Account: your Telegram ID, name, username, profile photo, language, and your age and sports if you set them.",
-          "From Intervals.icu: workouts with their FIT files, your plan, races and goals, zones and thresholds, and wellness data: HRV, resting heart rate, sleep, weight.",
+          "From Intervals.icu: workouts with their FIT files, your plan, races and goals, zones and thresholds, the time zone of your profile, and wellness data: HRV, resting heart rate, sleep, weight.",
           "From the bot chat: mood check-ins, facts that the bot remembers about you (for example an injury or a schedule), race notes, and the photos that you send.",
           "What we calculate: recovery and fitness scores, reports, recommendations, race plans.",
           "Service data: the time of your last action, counters of AI requests, and server logs. The logs include notifications from Intervals.icu with workout and wellness data."
@@ -693,7 +691,7 @@
       {
         "title": "How to delete your data",
         "items": [
-          "Open Settings and press “Delete my data”. We disconnect Intervals.icu and erase your workouts, wellness data, plans, reports, mood check-ins, remembered facts, FIT files, profile photo, name and username.",
+          "Open Settings and press “Delete my data”. We disconnect Intervals.icu and erase your workouts, wellness data, plans, reports, mood check-ins, remembered facts, FIT files, profile photo, name, username and time zone.",
           "What stays: the account record with your Telegram ID, language and dates, the donation history, the counters of AI requests, and GitHub issues.",
           "The button does not delete photos that you sent to the chat. These files are not linked to your account and open by a random link. To delete them, write to us with the date and time when you sent them.",
           "The button also does not erase server logs, error records in Sentry, data already sent to Anthropic, or data that Intervals.icu and Telegram store themselves."

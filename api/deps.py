@@ -12,6 +12,7 @@ from fastapi import Depends, Header, HTTPException
 from api.auth import secrets_match, verify_jwt
 from config import settings
 from data.db import User
+from tasks.dto import set_request_timezone
 
 
 async def get_current_user(authorization: str | None = Header(default=None)) -> User | None:
@@ -88,6 +89,8 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
         user = await User.get_by_chat_id(chat_id, include_inactive=True)
 
     if user:
+        # Each request runs in its own context, so there is nothing to reset.
+        set_request_timezone(user.timezone)
         if is_demo_token:
             # Demo tokens grant read-only access to owner's data.
             # Set a virtual role that frontend and deps can check.

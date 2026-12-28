@@ -1,11 +1,9 @@
-import zoneinfo
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import exists, select
 
 from api.deps import get_data_user_id, require_viewer
-from config import settings
 from data.db import (
     Activity,
     ActivityDetail,
@@ -38,8 +36,7 @@ async def activities_week(
     week_offset: int = Query(default=0, ge=-52, le=52),
     user: User = Depends(require_viewer),
 ) -> dict:
-    tz = zoneinfo.ZoneInfo(settings.TIMEZONE)
-    today = datetime.now(tz).date()
+    today = local_today()
 
     monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
     sunday = monday + timedelta(days=6)

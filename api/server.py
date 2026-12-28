@@ -23,6 +23,7 @@ from data.db import User
 from data.redis_client import close_redis, init_redis
 from mcp_server.context import set_current_user_id
 from sentry_config import init_sentry
+from tasks.dto import resolve_tz, use_timezone
 
 init_sentry()
 
@@ -38,7 +39,9 @@ class MCPAuthMiddleware:
     """Pure ASGI middleware for Bearer token auth on /mcp endpoints.
 
     Resolves the user by mcp_token from the DB and sets the user_id
-    in contextvars for downstream MCP tools.
+    and the time zone in contextvars for downstream MCP tools. The header
+    ``X-Timezone`` replaces the time zone of the user: the weekly report runs on
+    the server schedule and must count the same week as its actor.
 
     Uses raw ASGI instead of BaseHTTPMiddleware to support streaming.
     """
@@ -65,6 +68,10 @@ class MCPAuthMiddleware:
                 return
 
             set_current_user_id(user.id, athlete_id=user.athlete_id)
+            requested_tz = headers.get(b"x-timezone", b"").decode("latin-1")
+            with use_timezone(requested_tz if resolve_tz(requested_tz) else user.timezone):
+                await self.app(scope, receive, send)
+            return
 
         await self.app(scope, receive, send)
 

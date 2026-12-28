@@ -5,6 +5,7 @@ from pydantic import TypeAdapter
 
 from bot.i18n import _, set_language
 from data.db import User, UserDTO
+from tasks.dto import use_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,8 @@ def athlete_required(fn):
             return
         await _wake_user(user)
         await User.touch_last_action(user.id)
-        return await fn(update, context, *args, user=user, **kwargs)
+        with use_timezone(user.timezone):
+            return await fn(update, context, *args, user=user, **kwargs)
 
     return wrapper
 
@@ -104,6 +106,7 @@ def user_required(fn):
             return
         await _wake_user(user)
         await User.touch_last_action(user.id)
-        return await fn(update, context, *args, user=user, **kwargs)
+        with use_timezone(user.timezone):
+            return await fn(update, context, *args, user=user, **kwargs)
 
     return wrapper

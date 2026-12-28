@@ -25,6 +25,7 @@ from .common import (
     log_wellness,
     night_data_ready,
     today_vitals_missing,
+    user_local_day,
 )
 from .endurance import actor_snapshot_endurance_scores
 from .reports import actor_compose_user_morning_report
@@ -144,6 +145,7 @@ def _actor_update_hrv_analysis(
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def _actor_update_recovery_score(
     user: UserDTO,
     dt: DateDTO,
@@ -232,6 +234,7 @@ def process_wellness_analysis_sync(user: UserDTO, wellness: WellnessDTO) -> None
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_user_wellness(
     user: UserDTO,
     dt: DateDTO | None = None,
@@ -390,6 +393,7 @@ def _dispatch_morning_report_if_ready(user: UserDTO, dt: date, *, wait_for_vital
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def _actor_dispatch_morning_report_after_wait(user: UserDTO, dt: DateDTO) -> None:
     """Schedule the report of ``dt`` without HRV or resting HR, if it is not scheduled yet."""
     _dispatch_morning_report_if_ready(user, dt, wait_for_vitals=False)

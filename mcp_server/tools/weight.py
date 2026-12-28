@@ -7,13 +7,14 @@ from sqlalchemy import select
 from data.db import GarminBioMetrics, Wellness, get_session
 from mcp_server.app import mcp
 from mcp_server.context import get_current_user_id
+from tasks.dto import local_today
 
 
 @mcp.tool()
 async def get_weight_trend(days_back: int = 30, target_kg: float = 0) -> dict:
     """Get weight trend: current, average, slope (kg/week), direction, and estimated target date."""
     user_id = get_current_user_id()
-    ref = date.today()
+    ref = local_today()
     start = ref - timedelta(days=days_back - 1)
     start_str, end_str = str(start), str(ref)
 

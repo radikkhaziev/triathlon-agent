@@ -11,11 +11,11 @@ from data.db import AthleteGoal, AthleteSettings, User, UserDTO
 from data.intervals.client import IntervalsAccessError, IntervalsSyncClient
 from data.intervals.dto import ScheduledWorkoutDTO, SportSettingsDTO
 from data.sport_map import resolve_race_sport_type
-from tasks.dto import DateDTO, local_today
+from tasks.dto import DateDTO, local_today, resolve_tz
 from tasks.formatter import format_pace
 
 from ..tools import TelegramTool
-from .common import is_user_dormant
+from .common import is_user_dormant, user_local_day
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +42,13 @@ def actor_sync_athlete_settings(
     """Sync sport settings from Intervals.icu → athlete_settings table.
 
     If ``sport_settings`` is provided (e.g. from webhook payload), skips the API call.
+    Otherwise the request also brings the time zone of the profile: Intervals.icu
+    has no webhook for it.
     """
     if sport_settings is None:
         try:
             with IntervalsSyncClient.for_user(user) as client:
-                all_settings = client.list_sport_settings()
+                profile = client.get_athlete()
         except IntervalsAccessError as e:
             # 401 (token revoked) / 403 (scope revoked) / missing-creds — any of
             # them means we can't sync. Skip cleanly so Dramatiq doesn't
@@ -54,6 +56,11 @@ def actor_sync_athlete_settings(
             # missing-creds raises *before* the context manager body runs.
             logger.info("Skipping settings sync for user %d: %s", user.id, e)
             return
+        all_settings = profile.sport_settings
+        is_valid_tz = resolve_tz(profile.timezone) is not None
+        if not is_valid_tz:
+            logger.warning("No usable time zone in the profile of user %d", user.id)
+        User.set_timezone(user.id, profile.timezone if is_valid_tz else None)
     else:
         all_settings = sport_settings
 
@@ -113,6 +120,7 @@ def _actor_send_goal_notification(
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_sync_athlete_goals(user: UserDTO, force_inactive: bool = False):
     """Sync RACE_A/B/C events from Intervals.icu → athlete_goals table.
 

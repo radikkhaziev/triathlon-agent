@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 export interface PersonalCardProps {
   age: number | null
   weight: number | null
+  timezone: string | null
   hrMax: { run?: number | null; bike?: number | null; swim?: number | null } | null
   disabled: boolean
   saveError: string | null
@@ -54,6 +55,7 @@ function BpSource({ kind, label }: { kind: 'wellness' | 'intervals'; label: stri
 export default function PersonalCard({
   age,
   weight,
+  timezone,
   hrMax,
   disabled,
   saveError,
@@ -185,6 +187,19 @@ export default function PersonalCard({
               {weight.toFixed(1)}
               <span className="ml-1 text-[11px] font-medium text-halo-ink-dim">kg</span>
             </span>
+          </div>
+        </div>
+      )}
+
+      {timezone && (
+        <div className="flex items-center justify-between gap-4 border-b border-halo-border py-3.5">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold tracking-[-0.1px] text-halo-ink">{t('settings.profile.timezone')}</div>
+            <div className="mt-px text-[12px] text-halo-ink-dim">{t('settings.profile.timezone_sub')}</div>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <BpSource kind="intervals" label={t('settings.profile.src_intervals')} />
+            <span className="text-[15px] font-semibold tracking-[-0.1px] text-halo-ink">{timezone}</span>
           </div>
         </div>
       )}

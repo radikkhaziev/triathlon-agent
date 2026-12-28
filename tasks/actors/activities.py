@@ -61,7 +61,7 @@ from tasks.formatter import (
 )
 from tasks.tools import TelegramTool
 
-from .common import actor_after_activity_update, actor_recalc_sport_load, is_user_dormant
+from .common import actor_after_activity_update, actor_recalc_sport_load, is_user_dormant, user_local_day
 from .training_log import actor_fill_training_log_post
 
 logger = logging.getLogger(__name__)
@@ -496,6 +496,7 @@ def _actor_update_analityc_tables(
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def _actor_send_activity_notification(
     resultDTO: FitProcessingResultDTO | None,
     user: UserDTO,
@@ -752,6 +753,7 @@ def _is_hidden_in_intervals(client: IntervalsSyncClient, activity_id: str, remot
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_delete_activity(user: UserDTO, activity_id: str) -> None:
     """Drop an activity that is gone from Intervals.icu and recompute its day (issues #519, #554).
 
@@ -791,6 +793,7 @@ def actor_delete_activity(user: UserDTO, activity_id: str) -> None:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_fetch_user_activities(
     user: UserDTO,
     oldest: DateDTO | None = None,
@@ -1079,6 +1082,7 @@ def _parse_signature_json(text: str) -> dict:
 
 @dramatiq.actor(queue_name="default")
 @validate_call
+@user_local_day
 def actor_rename_activity(user: UserDTO, activity_id: str) -> None:
     """Rename activity with AI-generated promo title/description.
 

@@ -5,12 +5,12 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from tasks.dto import DateDTO
-
     from .user import UserDTO
 
 from sqlalchemy import Float, ForeignKey, Integer, String, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, mapped_column
+
+from tasks.dto import DateDTO, local_today
 
 from .common import Base, Session
 from .decorator import dual, with_sync_session
@@ -128,7 +128,7 @@ class PaBaseline(Base):
         user_id = user if isinstance(user, int) else user.id
 
         if as_of is None:
-            ref = _dt.date.today()
+            ref = local_today()
         elif isinstance(as_of, str):
             ref = _dt.date.fromisoformat(as_of)
         else:
