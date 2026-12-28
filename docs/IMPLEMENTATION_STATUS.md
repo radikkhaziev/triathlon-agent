@@ -11,6 +11,34 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Night data of inactive athletes in `wellness_log` (#586, 2026-12-28)
+
+- **Problem** — on 2026-12-28, `wellness_log` had no rows for users 59 (Huawei) and 48 (Suunto). They are inactive from 2026-12-19, and `actor_user_wellness` stops for an inactive athlete before it saves the record. So the cause of the partial night could not be found for these watches.
+- **`event='inactive'`** — for an inactive athlete, `actor_user_wellness` now adds the webhook record to `wellness_log` and does nothing else: no `wellness` row, no calculation, no API request. A record with the same `updated` as the last row of the day adds nothing. The values are the payload: a value that the record does not have is empty.
+- **No `report` row** — an inactive athlete gets no report. For the analysis, the report would start 10 minutes after the first row that has a sleep score, plus the wait of #564.
+- **Only webhooks** — a call without a record (the refresh button, the OAuth callback) adds nothing, because it needs an API request.
+- **Data deletion** — without `athlete_id` nothing is added: `User.erase_personal_data` clears it, so a message that was in the queue adds no row. `WellnessLog.add_inactive` takes the `KEY SHARE` lock of the `users` row, as `UserFact.save_with_cap` does. The table is in `ERASED_BY_USER`.
+- **A failed insert does not stop the actor** — `tasks/actors/common.py:log_inactive_wellness`, the same rule as `log_wellness`.
+- **Privacy policy** — its text did not change. It says that the reports pause after 30 days and the data stays.
+- **Found on 2026-12-28 without these rows** (production, the nights of 2026-12-25 to 2026-12-28):
+  - 7 Garmin users, 26 nights: the report row is 10 minutes after the first sleep score in each night. The duration in the report is the final duration in 24 nights. This is the base for «a Garmin user gets the report at the same time as before».
+  - User 80 (Garmin fenix 8): the first record has only the sleep score. The full record came 5, 16, 98 and 114 minutes later. In 2 of 4 mornings the report started before it: 311 minutes in the report and 476 in the final row, and no duration in the report and 489 in the final row. The duration grew by 165 minutes in 99 minutes, so the provider sent a partial value. The 30 minutes of `VITALS_WAIT_SEC` were not enough on these mornings.
+  - The time zone of an athlete is in the Intervals.icu profile: `GET /athlete/{id}` answers with our scopes. The client has no method for it.
+- **Not changed** — `night_data_ready`, `VITALS_WAIT_SEC` and the time of the reports.
+- **Next** — after 7 full days with `inactive` rows of users 59 and 48, run the query of the section «History of the night data in `wellness_log`» with `user_id IN (59, 48, 80)` and the query below. Write the cause and the decision in #586.
+- **Tests** — `tests/tasks/test_wellness_log.py::TestInactive`.
+
+Each changed record, in the order of arrival. The night values can be the same in two rows, because a record also changes with the load or the weight. If the duration grows more than the time that passed, the provider sent a partial value.
+
+```sql
+SELECT user_id, date, event, created_at, updated, sleep_secs / 60 AS sleep_min, sleep_score, hrv, resting_hr
+FROM wellness_log
+WHERE user_id IN (59, 48, 80)
+ORDER BY user_id, date, id;
+```
+
+---
+
 ## Removal of the activities that Intervals.icu no longer lists, inactive athletes (#585, 2026-12-28)
 
 - **Problem** — 13 inactive athletes had 188 stored activities that are not in the Intervals.icu activity list. Before #519 (2026-12-18), the webhook did not process `ACTIVITY_DELETED`. Without `--user-id`, `prune-deleted-activities` reads only active athletes, so the cleanup of 2026-12-24 did not include these rows.
@@ -41,7 +69,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **All active athletes** — the Garmin users are the comparison, and the `report` rows are the base for «a Garmin user gets the report at the same time as before».
 - **Retention** — no limit. The table is in `ERASED_BY_USER`. The privacy policy already names this data, its text did not change.
 - **Not changed** — `night_data_ready` and the time of the reports.
-- **Next** — after 7 full days of data in production, run the query, write the cause and the decision in #580, and decide if the table stays. The holidays can make the first days unusual: extend to 14 days if the result is not clear.
+- **Next** — see «Night data of inactive athletes in `wellness_log`» (#586) above: users 59 and 48 were inactive, so the first days have no rows for them. The holidays can make the first days unusual: extend to 14 days if the result is not clear.
 - **Tests** — `tests/tasks/test_wellness_log.py`, `tests/db/test_wellness.py::TestWellnessLog`, `tests/db/test_account_deletion.py`.
 
 One line per night: the first score, the report, the last change of the duration, the final value, and if the text of the report was saved.

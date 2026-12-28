@@ -21,6 +21,7 @@ from .common import (
     _actor_update_banister_ess,
     actor_after_activity_update,
     is_user_dormant,
+    log_inactive_wellness,
     log_wellness,
     night_data_ready,
     today_vitals_missing,
@@ -252,6 +253,9 @@ def actor_user_wellness(
     # ``force_inactive=True`` is the admin override (CLI sync-wellness) — operator
     # can backfill data for a stale-deactivated user without reactivating them first.
     if not force_inactive and is_user_dormant(user.id, "actor_user_wellness"):
+        # Only a webhook brings the record. The other callers would need an API request.
+        if wellness is not None:
+            log_inactive_wellness(user.id, wellness)
         return
 
     today = local_today()
