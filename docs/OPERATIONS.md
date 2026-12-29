@@ -5,7 +5,22 @@
 
 ---
 
-## Bot Commands (`bot/main.py`)
+## Bot Commands (`bot/handlers/`)
+
+`bot/main.py` builds the application and registers the handlers. Each handler lives in a module of `bot/handlers/`:
+
+| Module | Contents |
+|---|---|
+| `account.py` | `/start`, `/dashboard`, `/lang`, `/web`, `/silent`, `whoami`, block / unblock (`my_chat_member`) |
+| `chat.py` | free-form text and photo chat, the daily message cap |
+| `workout.py` | the `/workout` dialog, the adapt / ramp-test / zone-update buttons |
+| `race.py` | `/race`, the send / cancel buttons of a race preview |
+| `facts.py` | the undo button of `save_fact` / `deactivate_fact` |
+| `buttons.py` | `_PREVIEWABLE_TOOLS`, `_UNDOABLE_TOOLS`, drafts in `user_data`, `_sync_keyboard` |
+| `activity.py` | the RPE scale of the post-activity notification |
+| `donate.py` | `/donate`, pre-checkout, the payment record |
+| `admin.py` | `/stick`, `/health` (owner) |
+| `common.py` | the `ClaudeAgent` instance, `keep_typing` |
 
 Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any existing user, `athlete_id` not needed) decorator — resolves `User` from Telegram `chat_id`. Both reactivate a dormant `is_active=False` user on interaction.
 
@@ -30,7 +45,7 @@ Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any e
 
 **Ramp test post-activity flow:** `_actor_send_activity_notification` detects ramp-test activities via `_is_ramp_test_activity` (matches a `ScheduledWorkout` with `"Ramp Test"` in name on same date/sport) and routes to `build_ramp_test_message` (`tasks/formatter.py`) instead of the generic message. HRVT regression in `detect_hrv_thresholds` filters by WORK-segments from `activity_details.intervals` to exclude WU/CD/recovery noise. On detection failure `diagnose_hrv_thresholds` returns a structured `{code, ...}` dict localized in the formatter. The inline `Обновить зоны` button is shown when drift exceeds the per-metric absolute gate (`DRIFT_LTHR_BPM=3` / `DRIFT_PACE_SEC_PER_KM=5` / `DRIFT_FTP_WATTS=5`) AND `R²` lands in the medium tier (`0.70 ≤ R² < 0.85`). At `R² ≥ 0.85` (high tier) the actor auto-fires `actor_update_zones` without a button; at `R² < 0.70` (low tier) only a soft hint surfaces. Mirrors `User.detect_threshold_drift` so UI and backend never disagree. See `docs/ADAPTIVE_TRAINING_PLAN_SPEC.md` Фаза 4 + `docs/RAMP_TEST_BIKE_SPEC.md` §8 for the full protocol.
 
-**`/workout` two-phase flow:** generation calls `suggest_workout` (or `compose_workout` for fitness) with `dry_run=True` / `push_to_intervals=False`. `bot/agent.py:chat()` returns `ChatResult(text, tool_calls, nudge_boundary, request_count)` — `tool_calls` holds every tool_use block Claude emitted (deep-copied), filtered via the `tool_calls_filter` param to `set(_PREVIEWABLE_TOOLS.keys())` to avoid copying unrelated large inputs. The handler stashes the last previewable call in `context.user_data["pending_workout"]`. On "✅ Отправить в Intervals" tap, `workout_push` pops the draft, flips the preview flag, and calls `MCPClient.call_tool` directly **without** re-invoking Claude — so what lands in Intervals.icu is bit-for-bit identical to the preview. Prevents prompt-injection on the state-mutating step and saves one inference round per push. See `bot/main.py:_PREVIEWABLE_TOOLS` for the flag-name mapping.
+**`/workout` two-phase flow:** generation calls `suggest_workout` (or `compose_workout` for fitness) with `dry_run=True` / `push_to_intervals=False`. `bot/agent.py:chat()` returns `ChatResult(text, tool_calls, nudge_boundary, request_count)` — `tool_calls` holds every tool_use block Claude emitted (deep-copied), filtered via the `tool_calls_filter` param to `set(_PREVIEWABLE_TOOLS.keys())` to avoid copying unrelated large inputs. The handler stashes the last previewable call in `context.user_data["pending_workout"]`. On "✅ Отправить в Intervals" tap, `workout_push` pops the draft, flips the preview flag, and calls `MCPClient.call_tool` directly **without** re-invoking Claude — so what lands in Intervals.icu is bit-for-bit identical to the preview. Prevents prompt-injection on the state-mutating step and saves one inference round per push. See `bot/handlers/buttons.py:_PREVIEWABLE_TOOLS` for the flag-name mapping.
 
 **Race creation via chat:** same preview/confirm pattern as workouts, for future races. In free-form chat (`handle_chat_message` / `handle_photo_message`) `tool_calls_filter=_RACE_TOOLS` catches `suggest_race(dry_run=True)`, renders a confirm button, and `race_push` replays with `dry_run=False` via direct MCP call — no re-inference, bit-for-bit same event goes to Intervals.icu. Idempotency by `(user_id, category)` — one active RACE_A/B/C per athlete; new date on same category triggers `update_event`, not create. `ctl_target` is local-only (Intervals doesn't store it) — written via `AthleteGoal.set_ctl_target`, which `upsert_from_intervals` deliberately leaves alone so the 30-min sync actor can't overwrite user input. Editable also via Settings UI: `PATCH /api/athlete/goal/{goal_id}` with `ctl_target` / `per_sport_targets` (local-only fields), sentinel-based partial update — see `api/routers/athlete.py`. Deletion via `delete_race_goal(category)` MCP tool (removes event from Intervals + soft-deletes local row).
 

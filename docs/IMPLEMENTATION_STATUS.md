@@ -11,6 +11,25 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## `bot/main.py` split into `bot/handlers/` (2026-12-29)
+
+- **What moved** — the 1903 lines of `bot/main.py` are now 10 modules in `bot/handlers/` (the table is in `docs/OPERATIONS.md` «Bot Commands»). `bot/main.py` keeps `build_application`, the scheduler start and stop, and the polling entry point.
+- **No change in behaviour** — the function bodies were copied by line range, and `build_application` registers the same handlers in the same order.
+- **One line changed** — the photo upload directory in `handle_photo_message` is counted from `__file__`. The module is one directory deeper now, so the path has one more `dirname`. `TestHandlersShowTurnUndo::test_photo_lands_in_project_static` checks it.
+- **Logger names** — the handler log lines come from `bot.handlers.<module>`, not from `bot.main`.
+- **Tests** — the patch targets follow the handlers: a test patches `agent`, `MCPClient` or `User` in the module of the handler that it calls.
+
+---
+
+## Deploy builds the images before it stops the services (2026-12-29)
+
+- **Before** — `.github/workflows/deploy.yml` stopped `api` and `worker`, then ran `docker compose up --build`. The bot, the API and the webhooks were down for the whole build.
+- **Now** — `docker compose build` runs first, while the old containers serve. Then the workflow stops the services and starts the new ones. The downtime is the migration plus the restart.
+- **Failed build** — the job stops before the «Stop services» step, and the old containers keep running.
+- **Not changed** — `api` and `worker` still stop before `migrate`, so the old code never runs against the new schema.
+
+---
+
 ## Strain forecast from the planned workouts (2026-12-29)
 
 - **Chart** — the trend chart on `/wellness/strain` continues after today: a dashed line in the colour of the zone, a tint and a «today» line, as on `/wellness/load`. A line under the title gives the end date of the plan. The scrubber marks a forecast point with «planned».

@@ -20,7 +20,7 @@ from api.routers.dashboard import endurance_score
 from api.routers.wellness import router as wellness_router
 from api.server import MCPAuthMiddleware
 from bot.agent import ChatResult
-from bot.main import workout_sport_chosen
+from bot.handlers.workout import workout_sport_chosen
 from data.db import (
     Activity,
     AiWorkout,
@@ -177,7 +177,7 @@ class TestBot:
     )
     async def test_workout_date(self, monkeypatch, chat_id, target):
         chat = AsyncMock(return_value=ChatResult(text="ok", tool_calls=[]))
-        monkeypatch.setattr("bot.main.agent", MagicMock(chat=chat))
+        monkeypatch.setattr("bot.handlers.workout.agent", MagicMock(chat=chat))
         message = MagicMock(chat_id=100)
         message.chat.send_action = AsyncMock()
         message.reply_text = AsyncMock(return_value=SimpleNamespace(chat_id=100, message_id=55))

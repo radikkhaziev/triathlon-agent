@@ -77,7 +77,7 @@ Schema: 40 tables, 35 with `user_id` FK (начато миграциями `2686
 #### T5. Bot Command Injection (Tampering)
 
 - **Что:** Чужой Telegram user отправляет `/dashboard` → видит чужие данные.
-- **Где:** `bot/main.py` handlers.
+- **Где:** `bot/handlers/`.
 - **Severity:** Medium → Critical в multi-tenant.
 - **Mitigation:** `@athlete_required` / `@user_required` декораторы резолвят `User` через `chat_id` (`bot/decorator.py:41-109`). Фильтра по `is_active` нет: неактивный пользователь находится и включается обратно (`_wake_user`), отказ получает только отсутствующая строка или (для `@athlete_required`) пользователь без `athlete_id`. Реализовано.
 
@@ -138,7 +138,7 @@ Schema: 40 tables, 35 with `user_id` FK (начато миграциями `2686
 #### T13. RPE Callback Cross-Tenant Write (Tampering)
 
 - **Что:** Подделка `callback_data` `rpe:{activity_id}:{value}` → запись RPE на чужую activity.
-- **Где:** `bot/main.py:handle_rpe_callback`.
+- **Где:** `bot/handlers/activity.py:handle_rpe_callback`.
 - **Severity:** Low (callback_data приходит от Telegram-клиента, авторизованного как bot chat; forward/share inline-button между юзерами Telegram'ом ограничен).
 - **Mitigation:**
   - `@athlete_required` резолвит `User` из `chat_id`.
@@ -154,7 +154,7 @@ Schema: 40 tables, 35 with `user_id` FK (начато миграциями `2686
 - **Severity:** Medium (availability + auth policy leak, не data disclosure).
 - **Mitigation:**
   - `get_or_create_from_telegram` ищет через `include_inactive=True` (предотвращает `IntegrityError` на UNIQUE), но **реактивацию не делает**.
-  - Реактивация (`set_active_by_chat_id`) **только** через бот-side сигналы: `bot/main.py:start`, `handle_my_chat_member` MEMBER-transition, или `bot/decorator.py:_wake_user` (любая команда / сообщение / callback от dormant юзера). Все три = доказательство, что Telegram-канал жив (юзер реально дотянулся до бота).
+  - Реактивация (`set_active_by_chat_id`) **только** через бот-side сигналы: `bot/handlers/account.py:start`, `handle_my_chat_member` MEMBER-transition, или `bot/decorator.py:_wake_user` (любая команда / сообщение / callback от dormant юзера). Все три = доказательство, что Telegram-канал жив (юзер реально дотянулся до бота).
   - Webapp / initData / Login Widget / JWT-Bearer пути читают через `get_by_chat_id(include_inactive=True)` (нужно чтобы deactivated юзер видел "account paused" банер вместо 401-loop), **но `is_active` не флипают**. Открытая webapp-вкладка после блокировки бота не доказывает доступность канала — `require_athlete`/`require_owner` бьют 403, чёрная страница с банером.
   - **Семантика `is_active`:** перегружена через две причины — «stale-deactivation cron» (`User.deactivate_stale`, recoverable) и «Telegram-канал недоступен» (403/BANNED handler). Webapp wake-up не различает эти случаи → намеренно не реактивирует ни одну, чтобы избежать ping-pong для bot-blocked юзеров.
 - **Edge:** webapp-вкладка после блокировки → 401 → `apiFetch` clear JWT + редирект на `/login` + `<BotChatBanner/>` deep-link на бота.
@@ -199,7 +199,7 @@ Schema: 40 tables, 35 with `user_id` FK (начато миграциями `2686
 - **Severity:** Medium (op noise + secret leakage в issue tracker; не cross-tenant).
 - **Mitigation:**
   - **Колонка `users.bot_chat_initialized`** (migration `t0a1b2c3d4e5`, default False для новых).
-  - **Set `True`** только в `bot/main.py:start` или `handle_my_chat_member` MEMBER-transition.
+  - **Set `True`** только в `bot/handlers/account.py:start` или `handle_my_chat_member` MEMBER-transition.
   - **OAuth-init gate** → 412 `bot_chat_not_initialized` **до** rate-limit'а.
   - **Defensive `_suppress`** в `TelegramTool` — `send_*` no-op при `bot_chat_initialized=False`.
   - **Self-healing**: 400 `chat not found / user is deactivated / peer_id_invalid` → `set_bot_chat_initialized(chat_id, False)`. Под guard'ом `str(self.user.chat_id) == chat_id` — защита от cross-tenant flag wipe.

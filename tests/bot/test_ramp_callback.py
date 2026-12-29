@@ -1,4 +1,4 @@
-"""Tests for handle_ramp_callback in bot/main.py.
+"""Tests for handle_ramp_callback in bot/handlers/workout.py.
 
 Issue #277: ``plan_ramp`` calls @dual ORM methods that detect a running event
 loop and return coroutines. Inside the bot handler there *is* a loop, so a
@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.main import handle_ramp_callback
+from bot.handlers.workout import handle_ramp_callback
 
 
 def _update(sport: str = "Run"):
@@ -75,7 +75,7 @@ class TestHandleRampCallback:
         ramp_instance = MagicMock()
         ramp_instance.plan_ramp = MagicMock(side_effect=_dual_like_plan_ramp)
 
-        with patch("bot.main.RampTrainingSuggestion", return_value=ramp_instance):
+        with patch("bot.handlers.workout.RampTrainingSuggestion", return_value=ramp_instance):
             await handle_ramp_callback.__wrapped__(update, ctx, user=_user())
 
         ramp_instance.plan_ramp.assert_called_once_with(sport="Run")
@@ -93,7 +93,7 @@ class TestHandleRampCallback:
         ramp_instance = MagicMock()
         ramp_instance.plan_ramp = MagicMock(return_value="ok")
 
-        with patch("bot.main.RampTrainingSuggestion", return_value=ramp_instance):
+        with patch("bot.handlers.workout.RampTrainingSuggestion", return_value=ramp_instance):
             await handle_ramp_callback.__wrapped__(update, ctx, user=_user())
 
         ramp_instance.plan_ramp.assert_called_once_with(sport="Run")
