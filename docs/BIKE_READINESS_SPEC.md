@@ -1,6 +1,6 @@
 # Bike Readiness — durability-aware bike-leg readiness widget
 
-> Status: 🟢 **Phase 1 live**, Phase 1.5 (ML predicted power) cancelled 2026-12 — webapp widget. No MCP tool yet (Phase 2, [#594](https://github.com/radikkhaziev/triathlon-agent/issues/594)), no morning report, no schema changes.
+> Status: 🟢 **Phase 1 live**, Phase 1.5 (ML predicted power) cancelled 2026-12 — webapp widget + MCP tool `get_bike_readiness` for the chat ([#594](https://github.com/radikkhaziev/triathlon-agent/issues/594)). No morning report, no schema changes.
 >
 > Companion to [`MARATHON_SHAPE_SPEC.md`](MARATHON_SHAPE_SPEC.md) — the bike side of «am I ready for the race-leg».
 
@@ -126,7 +126,7 @@ long_ride_ratio = longest_ride_hours / target_long_ride_hours(distance)
 
 ### 3.3 Durability — median decoupling из последних 5 валидных rides
 
-**Переиспользуем** `compute_efficiency_trend(user_id, sport='bike', days_back=84, strict_filter=True)` из `mcp_server/tools/progress.py`. Эта функция уже возвращает `decoupling_trend` с фиксированной агрегацией:
+**Переиспользуем** `compute_efficiency_trend(user_id, sport='bike', days_back=84, strict_filter=True)` из `data/progress_service.py`. Эта функция уже возвращает `decoupling_trend` с фиксированной агрегацией:
 
 ```python
 # Из существующего output:
@@ -210,7 +210,7 @@ Inconsistency между long-ride 28d и durability 84d сознательна�
 ## 5. API endpoint
 
 ```python
-# api/routers/dashboard.py — рядом с marathon_shape endpoint
+# api/routers/dashboard.py — тонкая обёртка над data/bike_readiness_service.py
 
 @router.get("/api/bike-readiness")
 async def bike_readiness(
@@ -384,13 +384,12 @@ async def test_ef_trend_pct_null_when_insufficient(client):
     """A single weekly EF sample → ef_trend_pct: null."""
 ```
 
-Pure-формул в этой спеке нет (всё распадается на DB-запросы + filter helpers), поэтому unit-тесты идут на API integration layer. Если в Phase 2 появится `data/bike_readiness.py` модуль — добавятся unit-тесты на pure helpers (target_ctl_for_distance, verdict logic).
+Endpoint отдаёт сырые числа (DB-запросы + filter helpers), поэтому его тесты идут на API integration layer. Для чата (#594) есть чистый модуль `data/bike_readiness.py`: его тесты — `tests/data/test_bike_readiness.py` (границы сигналов, все вердикты, совпадение констант с карточкой). Тесты инструмента — `tests/mcp/test_bike_readiness_tool.py` (те же числа, что у endpoint'а; изоляция атлетов).
 
 ---
 
 ## 9. Out of scope
 
-- **MCP tool `get_bike_readiness`** — viewer-only widget, AI не использует. Если в Phase 2 захочется отвечать «хватит ли мне ножек на 70.3» в чате — обёртка над тем же endpoint'ом, copy-paste из marathon_shape MCP wrapper.
 - **Интеграция в утренний отчёт / prompt enrichment** — после валидации виджета.
 - **Bike Shape % (single synthetic number)** — отвергнут, см. §14.
 - **5K bike / 100mi / Sprint** — picker сужен до Olympic/70.3/IM. Sprint bike-leg = 20 км, Olympic покрывает с запасом. 100mi gravel — out of scope для триатлета.
@@ -406,11 +405,12 @@ Pure-формул в этой спеке нет (всё распадается �
 |---|---|---|
 | **1** | `GET /api/bike-readiness` endpoint + `BikeReadinessCard` (verdict + chart + 3 signal rows + EF trend sub-line) + integration-тесты | ✅ done — BR-1…BR-4 landed 2026-05-15 |
 | **1.5** | ML Predicted Power block (`predict_splits_with_ci(sport='ride')` integration + Redis cache + uncertainty-aware UI) | ❌ cancelled 2026-12 — ML race projection removed |
+| **2 (MCP tool)** | `get_bike_readiness(distance)` для чата: общий с endpoint'ом сервис `data/bike_readiness_service.py`, цели и вердикт в `data/bike_readiness.py` | ✅ done — #594, 2026-12-29 |
 
 **Ordering:** Phase 1 ships first (core 3-signal readiness widget). Phase 1.5 добавляет Predicted Power block поверх — mirror MS Phase 1 → 1.5 history. Если 1.5 запустить до 1.5 — predicted без verdict не имеет actionable context.
 
-Phase 2 — только если явный запрос:
-- MCP tool wrapper для chat-/morning-доступа.
+Остальное из Phase 2 — только если явный запрос:
+- Строка в утреннем отчёте.
 - FTP-parameterised target_ctl (если table drift'ит на elite/beginner brackets).
 - Synthetic Bike Shape % (если виджет провалидируется и появится явная потребность в одной цифре для chart-trend'а — see §14, currently rejected).
 - Sport-Specific Readiness combo на одной странице (`BikeReadiness` + `MarathonShape` + (потенциально) `SwimReadiness` рядом).
@@ -619,6 +619,8 @@ Combo-widget из 14.1 плюс одна цифра Bike Shape % из 14.2 на�
 | **B7** | **EF trend surface as supplementary, not signal** | 2026-05-14 | EF trend (от `compute_efficiency_trend`) — долгосрочное aerobic improvement. **Не** включать в traffic-light decision (durability — durability сегодня, EF — несколько месяцев). Render как sub-line под Durability card, не дублирует pipeline. |
 | **B8** | **Race-effort excluded from all signals** | 2026-05-14 | Race ≠ training base. Осознанное расхождение с Marathon Shape, который с Phase 1.6 гонки включает (D1.A). Bike-races редкие, инфлюенс на 28d/84d медиану марginal. Причина D1.A — mirror Runalyze, а для bike upstream'а нет, поэтому decision stays. Можем пересмотреть если найдём industry argument. |
 | **B9** | **Phase 1.5 ML Predicted Power** | 2026-05-14 | Symmetric MS Phase 1.5. `predict_splits_with_ci(sport='ride')` уже в pipeline, copy pattern. Actionable: race-day pacing band «target watts CI». Single value-add над industry baseline. |
+| **B10** | **Targets and verdict have a Python mirror** | 2026-12-29 | Endpoint отдаёт только сырые числа, вердикт считает клиент, а чату нужен готовый вердикт (#594). `data/bike_readiness.py` повторяет `BR_TARGETS`, пороги и логику §3.4; ответ endpoint'а не изменился. Константы сверяет `test_constants_match_the_webapp_card`; логику вердикта менять в обоих местах вручную. |
+| **B11** | **The tool uses the table CTL target** | 2026-12-29 | Те же числа, что на карточке. Личная цель CTL остаётся в `get_goal_progress`. CTL — на последнее воскресенье, как на карточке, поэтому может отличаться от `get_training_load`; дату даёт поле `ctl_date`. |
 
 **Когда возвращаться к этому разделу:**
 - New PR хочет изменить thresholds (5%/10% decoupling, 0.80 ratio) → проверить B-row, документировать new decision если меняется.
@@ -634,6 +636,9 @@ Combo-widget из 14.1 плюс одна цифра Bike Shape % из 14.2 на�
 - `webapp/src/pages/DashboardLoadTab.tsx` — `BikeReadinessCard`, таблица целей `BR_TARGETS`, `TargetLineChart`, `SignalRow`.
 - `data/utils.py` — `extract_sport_ctl(sport_info)` per-sport CTL extractor.
 - `data/metrics.py` — `is_valid_for_decoupling(...)` filter contract.
-- `mcp_server/tools/progress.py` — `compute_efficiency_trend(user_id, sport, ...)` reusable helper для `ef_trend`.
+- `data/progress_service.py` — `compute_efficiency_trend(user_id, sport, ...)` reusable helper для `ef_trend`.
+- `data/bike_readiness_service.py` — запросы и два ответа: `to_card_payload` (endpoint) и `to_tool_payload` (MCP tool).
+- `data/bike_readiness.py` — цели, сигналы и вердикт для чата, без БД.
+- `mcp_server/tools/bike_readiness.py` — `get_bike_readiness`.
 - `api/routers/dashboard.py` — `bike_readiness` (`/api/bike-readiness`) и `marathon_shape` (`/api/marathon-shape`, референс для week-bucket pattern).
 - `data/db/activity.py` — `ActivityDetail.variability_index`, `efficiency_factor`, `decoupling`, `hr_zone_times`.

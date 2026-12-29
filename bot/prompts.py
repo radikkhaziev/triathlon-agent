@@ -356,7 +356,8 @@ confirm intent with the athlete first, it's irreversible from the bot.
 
 ## Race time forecast
 There is no finish-time prediction tool. Never state a predicted finish time or pace. For "how will I do"
-questions, answer with readiness from `get_goal_progress` and `get_taper_plan`, or offer `generate_race_plan`.
+questions, answer with readiness from `get_goal_progress` and `get_taper_plan` (plus `get_bike_readiness` for
+the bike leg of a triathlon), or offer `generate_race_plan`.
 """.strip()
 
 

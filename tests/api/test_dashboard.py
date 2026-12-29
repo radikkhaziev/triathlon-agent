@@ -1495,7 +1495,7 @@ async def _seed_wellness_sport_info(
     """Insert a wellness row with `sport_info` populated. The endpoint reads
     CTL_bike via `extract_sport_ctl(sport_info)["ride"]`, which expects a list
     of `{"type": <sport>, "ctl": <float>}` dicts (the format Intervals.icu
-    returns enriched with our pipeline's `ctl` field, see `data/utils.py:81`).
+    returns enriched with our pipeline's `ctl` field).
     """
     sport_info: list[dict] = []
     if ctl_bike is not None:
@@ -1561,16 +1561,16 @@ async def _seed_bike_thresholds(user_id: int = 1) -> None:
 
 
 class TestBikeReadiness:
-    """Spec BIKE_READINESS_SPEC §8 — 12 integration tests for /api/bike-readiness."""
+    """Spec BIKE_READINESS_SPEC §8 — 14 integration tests for /api/bike-readiness."""
 
     @pytest.fixture(autouse=True)
     def _freeze_progress_today(self):
-        """`compute_efficiency_trend` (mcp_server/tools/progress.py) has its own
+        """`compute_efficiency_trend` (data/progress_service.py) has its own
         `local_today` for the 84-day window. The module-level `_freeze_today`
         only pins the dashboard endpoint's notion of today — without this extra
         patch, the helper's window drifts with wall-clock time and the
         decoupling / EF-trend assertions become date-fragile."""
-        with patch("mcp_server.tools.progress.local_today", return_value=_FIXED_TODAY):
+        with patch("data.progress_service.local_today", return_value=_FIXED_TODAY):
             yield
 
     async def test_returns_12_weeks_newest_first(self, client):
@@ -1836,7 +1836,7 @@ class TestBikeReadiness:
         """Single weekly EF sample → `_trend_pct` returns
         `direction=insufficient_data`, and the endpoint maps that to
         `ef_trend_pct: None`. The widget hides the sub-line on null
-        (Progress.tsx EF-trend conditional render). Spec §3.3."""
+        (`BikeReadinessCard` EF-trend conditional render). Spec §3.3."""
         await _seed_bike_thresholds()
         # Single ride → only one ISO week populated → trend insufficient.
         await _seed_valid_bike_ride("lone", dt=_BR_WINDOW_END - timedelta(days=2), decoupling=4.0)

@@ -36,7 +36,7 @@ EF = Speed (m/min) / Average HR
 
 ## How the project calculates the EF trend
 
-Code: `mcp_server/tools/progress.py:compute_efficiency_trend`, `data/db/activity.py:ActivityDetail.save`.
+Code: `data/progress_service.py:compute_efficiency_trend`, `data/db/activity.py:ActivityDetail.save`.
 
 ### Where EF comes from
 
@@ -83,7 +83,7 @@ The Z2 bounds are constants in the code (`_Z2_BIKE`, `_Z2_RUN`), not the athlete
 
 ## Swim — Pace and SWOLF
 
-> **Implementation status:** SWOLF + pace trend are live (`mcp_server/tools/progress.py:_calc_swolf` / `get_efficiency_trend` Swim branch). CSS value is stored as `athlete_settings.threshold_pace` for Swim (exposed as `css` in `AthleteThresholdsDTO`, `data/db/athlete.py:get_thresholds`) and updated manually. **Automated CSS test protocol** (400 m + 200 m all-out → derived CSS, drift detection, zone push to Intervals) is pending `RAMP_TEST_SWIM_SPEC` Phase 2.
+> **Implementation status:** SWOLF + pace trend are live (`data/progress_service.py:_calc_swolf` / `get_efficiency_trend` Swim branch). CSS value is stored as `athlete_settings.threshold_pace` for Swim (exposed as `css` in `AthleteThresholdsDTO`, `data/db/athlete.py:get_thresholds`) and updated manually. **Automated CSS test protocol** (400 m + 200 m all-out → derived CSS, drift detection, zone push to Intervals) is pending `RAMP_TEST_SWIM_SPEC` Phase 2.
 
 HR in water is unreliable (even with a chest strap under a wetsuit), and there is no power meter, so EF is not applicable. Instead we track stroke economy and raw pace.
 
