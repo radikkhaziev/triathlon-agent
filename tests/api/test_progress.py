@@ -3,7 +3,7 @@
 from datetime import date
 from types import SimpleNamespace
 
-from mcp_server.tools.progress import _calc_swolf, _is_z2, _trend_pct, _week_key
+from data.progress_service import _calc_swolf, _is_z2, _trend_pct, _week_key
 
 # Mock thresholds matching the test expectations: LTHR=153 for both bike and run
 _MOCK_THRESHOLDS = SimpleNamespace(lthr_run=153, lthr_bike=153)

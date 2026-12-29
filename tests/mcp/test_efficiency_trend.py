@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from data.db import Activity, ActivityDetail, AthleteSettings, get_session
 from data.intervals.dto import ActivityDTO
-from mcp_server.tools.progress import compute_efficiency_trend
+from data.progress_service import compute_efficiency_trend
 from tasks.dto import local_today
 
 

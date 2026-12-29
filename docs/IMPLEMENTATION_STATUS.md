@@ -11,6 +11,21 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## MCP tool `get_bike_readiness` (#594, 2026-12-29)
+
+- **Tool** — `get_bike_readiness(distance)` answers «am I ready for the bike leg» in the chat. `distance` is `Olympic`, `70.3` (default) or `IM`. The answer has the current numbers, the targets, the status of each signal and the verdict.
+- **One service** — `data/bike_readiness_service.py` reads the data for the tool and for `GET /api/bike-readiness`. The response of the endpoint did not change.
+- **Targets and verdict** — `data/bike_readiness.py` is a Python mirror of `BikeReadinessCard`. A test compares the targets and the thresholds with the TypeScript source. The verdict logic has no common test.
+- **CTL target** — the table value, as on the card. The CTL target of the athlete stays in `get_goal_progress`.
+- **CTL date** — the bike CTL is the value of the last Sunday, as on the card. It can differ from `get_training_load`, so the answer has `ctl_date`.
+- **Moved** — `compute_efficiency_trend` and `compute_activity_comparison` (with its sync twin) are now in `data/progress_service.py`. The code did not change. `mcp_server/tools/progress.py` keeps only the tool.
+- **Chat** — the tool is in the `analysis` group, which the chat always gets. The «Race time forecast» section of the chat prompt names it.
+- **Not changed** — the morning and weekly reports, the webapp card.
+- **Spec** — `docs/BIKE_READINESS_SPEC.md` agrees with the code after the Halo redesign: `/trends`, `BikeReadinessCard`, a new §6.
+- **Tests** — `tests/data/test_bike_readiness.py`, `tests/mcp/test_bike_readiness_tool.py`, `tests/api/test_dashboard.py::TestBikeReadiness`.
+
+---
+
 ## `bot/main.py` split into `bot/handlers/` (2026-12-29)
 
 - **What moved** — the 1903 lines of `bot/main.py` are now 10 modules in `bot/handlers/` (the table is in `docs/OPERATIONS.md` «Bot Commands»). `bot/main.py` keeps `build_application`, the scheduler start and stop, and the polling entry point.

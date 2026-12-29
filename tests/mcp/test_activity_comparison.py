@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from data.db import Activity, ActivityDetail, get_session
 from data.intervals.dto import ActivityDTO
-from mcp_server.tools.progress import compute_activity_comparison, compute_activity_comparison_sync
+from data.progress_service import compute_activity_comparison, compute_activity_comparison_sync
 
 
 async def _seed_run(

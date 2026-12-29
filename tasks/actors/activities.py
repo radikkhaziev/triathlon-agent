@@ -47,8 +47,8 @@ from data.hrv_activity import (
 from data.intervals.client import IntervalsAccessError, IntervalsRateLimitError, IntervalsSyncClient
 from data.intervals.dto import ActivityDTO
 from data.metrics import recompute_today_loads_sync
+from data.progress_service import compute_activity_comparison_sync
 from data.utils import HRV_ELIGIBLE_TYPES, HRV_MIN_MOVING_TIME_SEC
-from mcp_server.tools.progress import compute_activity_comparison_sync
 from tasks.actors.athlets import actor_update_zones
 from tasks.actors.endurance import actor_snapshot_endurance_scores
 from tasks.dto import ORMDTO, DateDTO, FitProcessingResultDTO, PaBaselineDTO, local_today
