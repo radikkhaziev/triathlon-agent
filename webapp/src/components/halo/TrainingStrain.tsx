@@ -4,7 +4,7 @@
 //
 // Lives on Wellness home (under Training load), with a detail route at
 // `/wellness/strain`. Backend: data/training_strain.py, GET /api/training-strain.
-import { useState } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import LoadingSpinner from '../LoadingSpinner'
@@ -31,6 +31,7 @@ export const ACWR_STATUS_COLOR: Record<AcwrStatus, string> = {
 }
 
 const CARD = 'rounded-card border border-halo-border bg-halo-surface p-[18px] shadow-card'
+const LINK_CARD = 'cursor-pointer transition-colors hover:bg-halo-surface-2'
 const EYEBROW = 'text-[11px] font-semibold uppercase tracking-[0.6px] text-halo-ink-dim'
 
 // Monotony fallback scale (when there isn't enough history for percentile
@@ -107,11 +108,30 @@ export function TrainingStrainCard() {
   const { current } = data
   const zoneColor = STRAIN_ZONE_COLOR[current.zone]
   const goDetail = () => navigate('/wellness/strain')
+  const linkProps = {
+    onClick: goDetail,
+    role: 'link',
+    tabIndex: 0,
+    'aria-label': t('load.strain.title'),
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      // role="link" → activate on Enter only; Space is button semantics and
+      // should keep its default page-scroll behaviour.
+      if (e.key === 'Enter' && e.target === e.currentTarget) {
+        e.preventDefault()
+        goDetail()
+      }
+    },
+  }
 
   if (current.insufficient_data) {
+    // No current values, but the detail screen still has the forecast of a plan.
+    const hasForecast = data.forecast.length > 0
     return (
-      <div className={CARD}>
-        <div className={EYEBROW}>{t('load.strain.title')}</div>
+      <div className={hasForecast ? `${CARD} ${LINK_CARD}` : CARD} {...(hasForecast ? linkProps : {})}>
+        <div className="flex items-center">
+          <span className={EYEBROW}>{t('load.strain.title')}</span>
+          {hasForecast && <span aria-hidden="true" className="ml-auto text-[15px] leading-none text-halo-ink-dimmer">›</span>}
+        </div>
         <div className="mt-4 px-2 py-8 text-center text-[13px] text-halo-ink-dim">
           {t('load.strain.insufficient')}
         </div>
@@ -132,19 +152,8 @@ export function TrainingStrainCard() {
 
   return (
     <div
-      className={`${CARD} cursor-pointer pt-[14px] transition-colors hover:bg-halo-surface-2`}
-      onClick={goDetail}
-      role="link"
-      tabIndex={0}
-      aria-label={t('load.strain.title')}
-      onKeyDown={e => {
-        // role="link" → activate on Enter only; Space is button semantics and
-        // should keep its default page-scroll behaviour.
-        if (e.key === 'Enter' && e.target === e.currentTarget) {
-          e.preventDefault()
-          goDetail()
-        }
-      }}
+      className={`${CARD} ${LINK_CARD} pt-[14px]`}
+      {...linkProps}
     >
       <div className="flex items-center">
         <span className={EYEBROW}>{t('load.strain.title')}</span>

@@ -106,16 +106,16 @@ function DetailBody({
   const [openTip, setOpenTip] = useState<TipId | null>(null)
   const toggleTip = (k: TipId) => setOpenTip(v => (v === k ? null : k))
 
-  if (current.insufficient_data) {
-    return (
-      <div className="flex flex-col gap-3.5 pb-6">
-        <Card>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.6px] text-halo-ink-dim">{t('load.strain.title')}</div>
-          <div className="mt-4 px-2 py-8 text-center text-[13px] text-halo-ink-dim">{t('load.strain.insufficient')}</div>
-        </Card>
-      </div>
-    )
-  }
+  const noLoad = current.insufficient_data
+  const noLoadCard = (
+    <Card>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.6px] text-halo-ink-dim">{t('load.strain.title')}</div>
+      <div className="mt-4 px-2 py-8 text-center text-[13px] text-halo-ink-dim">{t('load.strain.insufficient')}</div>
+    </Card>
+  )
+  // Without load in the last week there are no current values, but a plan still
+  // has a forecast: then only the summary and the daily bars are left out.
+  if (noLoad && data.forecast.length === 0) return <div className="flex flex-col gap-3.5 pb-6">{noLoadCard}</div>
 
   const zoneColor = STRAIN_ZONE_COLOR[current.zone]
   const percentile = current.bands.source === 'percentile'
@@ -128,41 +128,45 @@ function DetailBody({
 
   return (
     <div className="flex flex-col gap-3.5 pb-6 md:gap-[18px]">
-      {/* Summary */}
-      <Card>
-        <div className="flex items-baseline justify-between">
-          <span className="text-[26px] font-semibold leading-none" style={{ color: zoneColor }}>
-            {t(`load.strain.zone.${current.zone}`)}
-          </span>
-          <span className="text-[14px] text-halo-ink-dim">
-            {t('load.strain.strain_label')} <span className="font-semibold text-halo-ink">{Math.round(current.strain)}</span>
-          </span>
-        </div>
-        <BandGauge {...gauge} tickColor={zoneColor} />
-        {!percentile && <div className="mt-0.5 text-[10px] text-halo-ink-dimmer">{t('load.strain.baseline_note')}</div>}
-        {/* Mobile: content-sized columns, so that a long label («Монотонность»)
-            does not run into the next one. Below 360px three do not fit, so ACWR
-            goes to the second row. */}
-        <div className="mt-4 grid grid-cols-[auto_auto_auto] gap-3 border-t border-halo-border pt-[14px] max-[359px]:grid-cols-[auto_auto] md:grid-cols-3">
-          <Metric label={t('load.strain.week_load')} value={String(Math.round(current.weekly_load))}
-            sub={t('load.strain.week_delta', { sign: deltaSign, delta: Math.round(current.weekly_load_delta) })}
-            tipOpen={openTip === 'week_load'} onTip={() => toggleTip('week_load')} />
-          <Metric label={t('load.strain.monotony')} value={current.monotony.toFixed(2)}
-            tipOpen={openTip === 'monotony'} onTip={() => toggleTip('monotony')} />
-          {current.acwr != null && (
-            <Metric label={t('load.strain.acwr')} value={current.acwr.toFixed(2)} valueColor={acwrColor}
-              sub={current.acwr_status ? t(`load.strain.acwr_status.${current.acwr_status}`) : undefined}
-              tipOpen={openTip === 'acwr'} onTip={() => toggleTip('acwr')} />
-          )}
-        </div>
-        {openTip && <InfoPanel>{t(`load.strain.tip.${openTip}`)}</InfoPanel>}
-      </Card>
+      {noLoad ? noLoadCard : (
+        <>
+          {/* Summary */}
+          <Card>
+            <div className="flex items-baseline justify-between">
+              <span className="text-[26px] font-semibold leading-none" style={{ color: zoneColor }}>
+                {t(`load.strain.zone.${current.zone}`)}
+              </span>
+              <span className="text-[14px] text-halo-ink-dim">
+                {t('load.strain.strain_label')} <span className="font-semibold text-halo-ink">{Math.round(current.strain)}</span>
+              </span>
+            </div>
+            <BandGauge {...gauge} tickColor={zoneColor} />
+            {!percentile && <div className="mt-0.5 text-[10px] text-halo-ink-dimmer">{t('load.strain.baseline_note')}</div>}
+            {/* Mobile: content-sized columns, so that a long label («Монотонность»)
+                does not run into the next one. Below 360px three do not fit, so ACWR
+                goes to the second row. */}
+            <div className="mt-4 grid grid-cols-[auto_auto_auto] gap-3 border-t border-halo-border pt-[14px] max-[359px]:grid-cols-[auto_auto] md:grid-cols-3">
+              <Metric label={t('load.strain.week_load')} value={String(Math.round(current.weekly_load))}
+                sub={t('load.strain.week_delta', { sign: deltaSign, delta: Math.round(current.weekly_load_delta) })}
+                tipOpen={openTip === 'week_load'} onTip={() => toggleTip('week_load')} />
+              <Metric label={t('load.strain.monotony')} value={current.monotony.toFixed(2)}
+                tipOpen={openTip === 'monotony'} onTip={() => toggleTip('monotony')} />
+              {current.acwr != null && (
+                <Metric label={t('load.strain.acwr')} value={current.acwr.toFixed(2)} valueColor={acwrColor}
+                  sub={current.acwr_status ? t(`load.strain.acwr_status.${current.acwr_status}`) : undefined}
+                  tipOpen={openTip === 'acwr'} onTip={() => toggleTip('acwr')} />
+              )}
+            </div>
+            {openTip && <InfoPanel>{t(`load.strain.tip.${openTip}`)}</InfoPanel>}
+          </Card>
 
-      {/* Daily load bars — the shape that explains monotony. */}
-      <Card>
-        <div className="text-[15px] font-semibold tracking-[-0.2px]">{t('load.strain.daily_load_title')}</div>
-        <DailyLoadBars data={data} lang={lang} />
-      </Card>
+          {/* Daily load bars — the shape that explains monotony. */}
+          <Card>
+            <div className="text-[15px] font-semibold tracking-[-0.2px]">{t('load.strain.daily_load_title')}</div>
+            <DailyLoadBars data={data} lang={lang} />
+          </Card>
+        </>
+      )}
 
       {/* Trend with zone bands: strain, or monotony in baseline mode. */}
       <Card>
@@ -191,7 +195,7 @@ function DetailBody({
         </div>
         <div className="mt-3 flex flex-col gap-1.5">
           {ZONE_ORDER.map(zid => {
-            const isCurrent = zid === current.zone
+            const isCurrent = !noLoad && zid === current.zone
             const color = STRAIN_ZONE_COLOR[zid]
             return (
               <div
@@ -338,6 +342,8 @@ function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: 
   }
 
   const { bands } = data.current
+  // Without load the zone is formally «calm», which is not worth a highlight.
+  const labelZone = data.current.insufficient_data ? null : data.current.zone
   const percentile = bands.source === 'percentile'
   const vals = points.map(p => (percentile ? p.strain : p.monotony))
   const lo = percentile ? bands.calm_max : MONOTONY_CAUTION
@@ -401,9 +407,9 @@ function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: 
               x={8}
               y={b.top + 12}
               fontSize="10"
-              fontWeight={b.id === data.current.zone ? 700 : 600}
+              fontWeight={b.id === labelZone ? 700 : 600}
               fill={STRAIN_ZONE_COLOR[b.id]}
-              opacity={b.id === data.current.zone ? 0.95 : 0.6}
+              opacity={b.id === labelZone ? 0.95 : 0.6}
             >
               {t(`load.strain.zone.${b.id}`)}
             </text>

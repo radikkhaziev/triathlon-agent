@@ -18,11 +18,12 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Today** — only completed activities count. In the morning today is 0 TSS, and this zero is in the first 6 forecast points until the session is done.
 - **Workout without a TSS** — it counts as 0 and does not move the horizon, the same as in `GET /api/training-load`.
 - **Zones** — the forecast points use the personal bands of the past year. The plan does not change the bands.
+- **No load in the last 7 days** — with a plan, the page shows the «no load» text, the chart with the forecast and the zone legend without a current zone. The card on the home screen shows the same text and opens the page. Without a plan both look as before.
 - **API** — `GET /api/training-strain` has a new field, `forecast`. It is separate from `trend`, because `to_compact_block` reads `trend` from the end and takes the last item as today.
 - **One selection rule** — `ScheduledWorkout.get_planned_tss_after` gives the plan to both forecasts. `GET /api/training-load` had its own two queries before; its answer did not change.
 - **Removed** — `ScheduledWorkout.get_last_scheduled_date`: only its tests called it.
 - **Known limits** — athletes complete about two thirds of the plan, so the forecast is usually higher than the later fact. With a period of 6 months or 1 year, a plan of 5–14 days is only a few percent of the width.
-- **Not changed** — the `strain` block of `get_training_load`, the reports, the iPhone widget and the card on the home screen.
+- **Not changed** — the `strain` block of `get_training_load`, the reports and the iPhone widget.
 - **Tests** — `tests/data/test_training_strain_service.py::TestForecast`, `tests/db/test_scheduled_workouts.py::TestGetPlannedTssAfter`, `tests/api/test_dashboard.py::TestTrainingStrain`, `webapp/src/utils/strain.test.ts`. The chart geometry has no automatic test.
 
 ---
