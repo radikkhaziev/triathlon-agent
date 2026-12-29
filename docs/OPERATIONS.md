@@ -48,7 +48,7 @@ GET  /api/activities-week?week_offset=0 — weekly activities
 GET  /api/activity/{id}/details         — full activity stats + zones + DFA
 GET  /api/progress?sport=bike&days=90   — aerobic efficiency trend (EF/SWOLF/pace)
 GET  /api/polarization?sport=run&days=28 — zone distribution (Low/Mid/High) + multi-window + signals
-GET  /api/training-strain?period=3m     — Foster strain/monotony + ACWR (1m/3m/6m/1y trend; zone always from a full year). ACWR excludes today's planned workouts. Same numbers as the `strain` block of `get_training_load`
+GET  /api/training-strain?period=3m     — Foster strain/monotony + ACWR (1m/3m/6m/1y trend; zone always from a full year). ACWR excludes today's planned workouts. Same numbers as the `strain` block of `get_training_load`. `forecast`: points in the shape of `trend`, from tomorrow to the last planned workout with a TSS, `[]` without a plan
 GET  /api/endurance-score?period=3m     — Endurance Score (0..8000) + daily trend (1m/3m/6m/1y). Computed on the fly if today's snapshot is missing. See `docs/ENDURANCE_SCORE_SPEC.md`
 GET  /api/taper-plan                    — deterministic taper plan for the LoadDetail overlay, same envelope as the `get_taper_plan` MCP tool; `{available: false, reason}` without a future race or data
 GET  /api/marathon-shape?weeks=12       — weekly Marathon Shape %, Trends → Load (1-24 weeks)

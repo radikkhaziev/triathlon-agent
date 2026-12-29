@@ -993,5 +993,6 @@ export interface TrainingStrainResponse {
   current: TrainingStrainCurrent
   daily_load_7d: StrainDailyLoad[]
   trend: StrainTrendPoint[]
+  forecast: StrainTrendPoint[]  // tomorrow → last planned workout with a TSS; [] without a plan
   period: EndurancePeriod
 }

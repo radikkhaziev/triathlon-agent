@@ -109,6 +109,8 @@
       "daily_load_title": "Daily load (last 7d)",
       "trend_title": "Strain trend",
       "trend_title_monotony": "Monotony trend",
+      "forecast_note": "Dashed line — forecast from your plan to {{date}}",
+      "forecast_scrub": "planned",
       "baseline_note": "Building baseline — zones use monotony for now.",
       "insufficient": "No load in the last week — check back after training.",
       "tip": {

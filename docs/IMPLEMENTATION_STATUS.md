@@ -11,6 +11,22 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Strain forecast from the planned workouts (2026-12-29)
+
+- **Chart** — the trend chart on `/wellness/strain` continues after today: a dashed line in the colour of the zone, a tint and a «today» line, as on `/wellness/load`. A line under the title gives the end date of the plan. The scrubber marks a forecast point with «planned».
+- **Calculation** — the same Foster formulas over the completed activities up to today plus `scheduled_workouts.icu_training_load` after today. The horizon is the last planned workout with a TSS. Without such a workout there is no forecast, and the chart looks as before.
+- **Today** — only completed activities count. In the morning today is 0 TSS, and this zero is in the first 6 forecast points until the session is done.
+- **Workout without a TSS** — it counts as 0 and does not move the horizon, the same as in `GET /api/training-load`.
+- **Zones** — the forecast points use the personal bands of the past year. The plan does not change the bands.
+- **API** — `GET /api/training-strain` has a new field, `forecast`. It is separate from `trend`, because `to_compact_block` reads `trend` from the end and takes the last item as today.
+- **One selection rule** — `ScheduledWorkout.get_planned_tss_after` gives the plan to both forecasts. `GET /api/training-load` had its own two queries before; its answer did not change.
+- **Removed** — `ScheduledWorkout.get_last_scheduled_date`: only its tests called it.
+- **Known limits** — athletes complete about two thirds of the plan, so the forecast is usually higher than the later fact. With a period of 6 months or 1 year, a plan of 5–14 days is only a few percent of the width.
+- **Not changed** — the `strain` block of `get_training_load`, the reports, the iPhone widget and the card on the home screen.
+- **Tests** — `tests/data/test_training_strain_service.py::TestForecast`, `tests/db/test_scheduled_workouts.py::TestGetPlannedTssAfter`, `tests/api/test_dashboard.py::TestTrainingStrain`, `webapp/src/utils/strain.test.ts`. The chart geometry has no automatic test.
+
+---
+
 ## Time zone of the user (#588, 2026-12-28)
 
 - **Problem** — "today" was the Belgrade day for all users. A user in the east got no morning report until midnight in Belgrade: the gate compares the date of the wellness row with "today".

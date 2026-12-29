@@ -35,6 +35,7 @@ def _make_workout(
     moving_time: int | None = 5400,
     # 45 km in METERS — Intervals.icu native unit (see ScheduledWorkout.distance comment).
     distance: float | None = 45_000.0,
+    tss: int | None = None,
 ) -> ScheduledWorkoutDTO:
     if id == 0:
         id = _uid()
@@ -47,6 +48,7 @@ def _make_workout(
         description=description,
         moving_time=moving_time,
         distance=distance,
+        icu_training_load=tss,
     )
 
 
@@ -281,34 +283,52 @@ class TestGetScheduledWorkoutsRange:
 
 
 # ---------------------------------------------------------------------------
-# get_last_scheduled_date — fitness-projection chart upper bound
+# get_planned_tss_after — input of the load and strain forecasts
 # ---------------------------------------------------------------------------
 
 
-class TestGetLastScheduledDate:
-    async def test_returns_max_start_date(self):
+class TestGetPlannedTssAfter:
+    TODAY = date(2026, 5, 10)
+
+    async def test_sums_by_day_and_sport_oldest_first(self):
         base = _uid(50)
         ScheduledWorkout.save_bulk(
             1,
             [
-                _make_workout(id=base, dt=date(2026, 5, 10)),
-                _make_workout(id=base + 1, dt=date(2026, 5, 29)),  # latest
-                _make_workout(id=base + 2, dt=date(2026, 5, 18)),
+                _make_workout(id=base, dt=date(2026, 5, 14), type="Run", tss=40),
+                _make_workout(id=base + 1, dt=date(2026, 5, 11), type="Ride", tss=50),
+                _make_workout(id=base + 2, dt=date(2026, 5, 11), type="Ride", tss=25),
+                _make_workout(id=base + 3, dt=date(2026, 5, 11), type="Other", tss=10),
             ],
         )
 
-        assert await ScheduledWorkout.get_last_scheduled_date(1) == "2026-05-29"
+        planned = await ScheduledWorkout.get_planned_tss_after(1, self.TODAY)
+        assert sorted(planned) == [
+            (date(2026, 5, 11), "Other", 10.0),
+            (date(2026, 5, 11), "Ride", 75.0),
+            (date(2026, 5, 14), "Run", 40.0),
+        ]
+        assert planned[-1][0] == date(2026, 5, 14)
 
-    async def test_returns_none_when_no_workouts(self):
-        assert await ScheduledWorkout.get_last_scheduled_date(_uid(55)) is None
+    async def test_skips_today_the_past_and_rows_without_tss(self):
+        base = _uid(55)
+        ScheduledWorkout.save_bulk(
+            1,
+            [
+                _make_workout(id=base, dt=date(2026, 5, 9), tss=30),
+                _make_workout(id=base + 1, dt=self.TODAY, tss=60),
+                _make_workout(id=base + 2, dt=date(2026, 5, 20), type="Other", tss=None),
+            ],
+        )
+
+        assert await ScheduledWorkout.get_planned_tss_after(1, self.TODAY) == []
 
     async def test_scoped_per_user(self):
-        """A later workout owned by another user must not leak into the max."""
         await _ensure_user(2)
-        ScheduledWorkout.save_bulk(2, [_make_workout(id=_uid(60), dt=date(2027, 1, 1))])
-        ScheduledWorkout.save_bulk(1, [_make_workout(id=_uid(61), dt=date(2026, 5, 5))])
+        ScheduledWorkout.save_bulk(2, [_make_workout(id=_uid(60), dt=date(2027, 1, 1), tss=99)])
+        ScheduledWorkout.save_bulk(1, [_make_workout(id=_uid(61), dt=date(2026, 5, 12), tss=20)])
 
-        assert await ScheduledWorkout.get_last_scheduled_date(1) == "2026-05-05"
+        assert await ScheduledWorkout.get_planned_tss_after(1, self.TODAY) == [(date(2026, 5, 12), "Ride", 20.0)]
 
 
 # ---------------------------------------------------------------------------

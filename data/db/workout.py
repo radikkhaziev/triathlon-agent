@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 class ScheduledWorkout(Base):
     __tablename__ = "scheduled_workouts"
     # Composite index for dashboard hot paths that filter by both columns
-    # (e.g. `/api/training-load` forecast, `get_last_scheduled_date`). The
+    # (e.g. `get_planned_tss_after`, the load and strain forecasts). The
     # single-column `index=True` on `user_id` below is kept for FK joins.
     __table_args__ = (Index("ix_scheduled_workouts_user_date", "user_id", "start_date_local"),)
 
@@ -199,15 +199,25 @@ class ScheduledWorkout(Base):
 
     @classmethod
     @with_session
-    async def get_last_scheduled_date(cls, user_id: int, *, session: AsyncSession) -> str | None:
-        """Latest planned-workout date (``start_date_local``) for the user, or None.
+    async def get_planned_tss_after(
+        cls,
+        user_id: int,
+        dt: date,
+        *,
+        session: AsyncSession,
+    ) -> list[tuple[date, str | None, float]]:
+        """Planned TSS after `dt` as (date, sport type, TSS sum), oldest first.
 
-        Used as the fitness-projection chart's upper bound: past the last
-        planned workout the Intervals curve is pure zero-load decay, so there
-        is nothing meaningful to show beyond it.
+        Shared by the load and strain forecasts, so both use the same plan: all sports
+        and categories, only rows with a TSS. The last date is the forecast horizon.
         """
-        result = await session.execute(select(func.max(cls.start_date_local)).where(cls.user_id == user_id))
-        return result.scalar_one_or_none()
+        result = await session.execute(
+            select(cls.start_date_local, cls.type, func.sum(cls.icu_training_load))
+            .where(cls.user_id == user_id, cls.start_date_local > str(dt), cls.icu_training_load.isnot(None))
+            .group_by(cls.start_date_local, cls.type)
+            .order_by(cls.start_date_local)
+        )
+        return [(date.fromisoformat(day), sport_type, float(tss)) for day, sport_type, tss in result.all()]
 
 
 class AiWorkout(Base):
