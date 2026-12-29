@@ -2074,3 +2074,25 @@ class TestEnduranceScore:
         assert data["current"]["components"]["recovery"] == 180
         assert data["current"]["badge"]["id"] == "best_90d"
         assert data["current"]["badge"]["label"] == "Лучший за 3 месяца"
+
+
+# ---------------------------------------------------------------------------
+# /api/training-strain — the calculation is tested in
+# tests/data/test_training_strain_service.py
+# ---------------------------------------------------------------------------
+
+
+class TestTrainingStrain:
+    async def test_forecast_continues_the_trend_to_the_last_planned_day(self, client):
+        await _seed_scheduled_workout(1, 7001, _FIXED_TODAY + timedelta(days=2), "Run", 60)
+
+        async with client as c:
+            resp = await c.get("/api/training-strain?period=1m")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["trend"][-1]["date"] == _FIXED_TODAY.isoformat()
+        assert [(p["date"], p["weekly_load"]) for p in data["forecast"]] == [
+            ((_FIXED_TODAY + timedelta(days=1)).isoformat(), 0.0),
+            ((_FIXED_TODAY + timedelta(days=2)).isoformat(), 60.0),
+        ]

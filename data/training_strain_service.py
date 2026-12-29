@@ -12,16 +12,19 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from data.db import Activity, Wellness, get_session
+from data.db import Activity, ScheduledWorkout, Wellness, get_session
 from data.metrics import recompute_today_loads
 from data.training_strain import (
     ACUTE_WINDOW_DAYS,
     STRAIN_HISTORY_DAYS,
+    StrainBands,
+    TrainingStrainPoint,
     TrainingStrainResult,
     acwr,
     acwr_status,
     classify_strain,
     compute_training_strain,
+    strain_series,
 )
 
 
@@ -31,9 +34,10 @@ class TrainingStrainSnapshot:
 
     today: date
     result: TrainingStrainResult
-    daily_tss: dict[date, float]
+    daily_tss: dict[date, float]  # completed activities only, never the plan
     ctl: float | None
     atl: float | None
+    forecast: tuple[TrainingStrainPoint, ...] = ()
 
 
 async def _resolve_loads(user_id: int, today: date) -> tuple[float | None, float | None]:
@@ -58,17 +62,35 @@ async def _resolve_loads(user_id: int, today: date) -> tuple[float | None, float
     return (float(row.ctl), float(row.atl)) if row else (None, None)
 
 
+async def _load_forecast(user_id: int, today: date, daily_tss: dict[date, float]) -> tuple[TrainingStrainPoint, ...]:
+    """Strain from tomorrow to the last planned workout with a TSS; empty without a plan.
+
+    Today counts only what is done: a planned session of today is not included.
+    """
+    planned = await ScheduledWorkout.get_planned_tss_after(user_id, today)
+    if not planned:
+        return ()
+    # The plan starts after today, so its days never overlap the completed ones.
+    combined = dict(daily_tss)
+    for day, _, tss in planned:
+        combined[day] = combined.get(day, 0.0) + tss
+    series = strain_series(combined, start=today + timedelta(days=1), end=planned[-1][0])
+    return tuple(TrainingStrainPoint(dt=d, strain=s, monotony=mono, weekly_load=wl) for d, s, mono, wl in series)
+
+
 async def load_training_strain(
     user_id: int,
     *,
     today: date,
     trend_days: int,
     loads: tuple[float | None, float | None] | None = None,
+    with_forecast: bool = False,
 ) -> TrainingStrainSnapshot:
     """Fetch daily TSS and compute strain as of `today`.
 
     `trend_days` sets only the visible trend: the zone always uses a full year.
-    Pass `loads` (CTL, ATL) when the caller already has them.
+    Pass `loads` (CTL, ATL) when the caller already has them. `with_forecast` adds
+    the points of the planned days; they change neither `result` nor the zone bands.
     """
     ctl, atl = loads if loads is not None else await _resolve_loads(user_id, today)
 
@@ -101,7 +123,14 @@ async def load_training_strain(
         trend_start=today - timedelta(days=trend_days - 1),
         history_start=history_start,
     )
-    return TrainingStrainSnapshot(today=today, result=result, daily_tss=daily_tss, ctl=ctl, atl=atl)
+    return TrainingStrainSnapshot(
+        today=today,
+        result=result,
+        daily_tss=daily_tss,
+        ctl=ctl,
+        atl=atl,
+        forecast=await _load_forecast(user_id, today, daily_tss) if with_forecast else (),
+    )
 
 
 def _week_delta(result: TrainingStrainResult) -> float:
@@ -112,6 +141,18 @@ def _daily_load_7d(snapshot: TrainingStrainSnapshot) -> list[tuple[date, float]]
     """(date, TSS) of the last 7 days, oldest first, rest days as 0."""
     days = [snapshot.today - timedelta(days=i) for i in range(ACUTE_WINDOW_DAYS - 1, -1, -1)]
     return [(day, round(snapshot.daily_tss.get(day, 0.0), 1)) for day in days]
+
+
+def _point_payload(point: TrainingStrainPoint, bands: StrainBands) -> dict:
+    return {
+        "date": point.dt.isoformat(),
+        "strain": round(point.strain, 1),
+        "monotony": round(point.monotony, 2),
+        "weekly_load": round(point.weekly_load, 1),
+        # From the UNrounded values, for the same reason as acwr_status:
+        # monotony 1.996 is shown as 2.00 but is still "building".
+        "zone": classify_strain(point.strain, point.monotony, bands),
+    }
 
 
 def to_card_payload(snapshot: TrainingStrainSnapshot) -> dict:
@@ -137,18 +178,9 @@ def to_card_payload(snapshot: TrainingStrainSnapshot) -> dict:
             "insufficient_data": res.insufficient_data,
         },
         "daily_load_7d": [{"date": day.isoformat(), "tss": tss} for day, tss in _daily_load_7d(snapshot)],
-        "trend": [
-            {
-                "date": p.dt.isoformat(),
-                "strain": round(p.strain, 1),
-                "monotony": round(p.monotony, 2),
-                "weekly_load": round(p.weekly_load, 1),
-                # From the UNrounded values, for the same reason as acwr_status:
-                # monotony 1.996 is shown as 2.00 but is still "building".
-                "zone": classify_strain(p.strain, p.monotony, res.bands),
-            }
-            for p in res.trend
-        ],
+        "trend": [_point_payload(p, res.bands) for p in res.trend],
+        # Separate from `trend`: its readers take the last item as today.
+        "forecast": [_point_payload(p, res.bands) for p in snapshot.forecast],
     }
 
 

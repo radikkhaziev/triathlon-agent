@@ -2,9 +2,10 @@
 //
 // Single-column stack: summary (state word + band gauge + chips) → daily-load
 // bar chart (the 7 bars that *explain* the monotony number) → trend with zone
-// bands → zone legend with the range of each zone. The trend and the legend use
-// strain with personal percentile bands, or monotony with the literature
-// thresholds (1.5 / 2.0) while there is not enough history for percentiles.
+// bands and a forecast from the planned workouts → zone legend with the range of
+// each zone. The trend and the legend use strain with personal percentile bands,
+// or monotony with the literature thresholds (1.5 / 2.0) while there is not enough
+// history for percentiles.
 //
 // Backend: GET /api/training-strain?period=. See data/training_strain.py.
 import { useState } from 'react'
@@ -34,7 +35,7 @@ import {
 } from '../components/halo/TrainingStrain'
 import { useApi } from '../hooks/useApi'
 import { useMeasuredWidth } from '../hooks/useMeasuredWidth'
-import { strainZoneRanges } from '../utils/strain'
+import { strainLineRuns, strainZoneRanges } from '../utils/strain'
 import type { StrainZoneId, TrainingStrainResponse } from '../api/types'
 
 const ZONE_ORDER: StrainZoneId[] = ['overload', 'building', 'calm']
@@ -168,6 +169,11 @@ function DetailBody({
         <div className="text-[15px] font-semibold tracking-[-0.2px]">
           {t(percentile ? 'load.strain.trend_title' : 'load.strain.trend_title_monotony')}
         </div>
+        {data.forecast.length > 0 && (
+          <div className="mt-0.5 text-[12px] text-halo-ink-dim">
+            {t('load.strain.forecast_note', { date: fmtMD(data.forecast[data.forecast.length - 1].date, lang) })}
+          </div>
+        )}
         <div className="mt-2.5"><PeriodFilter value={range} onChange={onRangeChange} /></div>
         {loading ? (
           <div className="mt-3 flex h-[240px] items-center justify-center"><LoadingSpinner /></div>
@@ -309,27 +315,31 @@ function DailyLoadBars({ data, lang }: { data: TrainingStrainResponse; lang: str
 // width, the line recoloured per-zone run (Sleep-score pattern), and a
 // hover/touch scrubber (crosshair + strain/monotony callout). There is no y-axis:
 // the zone legend below shows the boundary values. In baseline mode the line and
-// the bands use monotony, because the zones come from it.
+// the bands use monotony, because the zones come from it. After today the line is
+// dashed: the forecast from the planned workouts, in the LoadDetail style.
 function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: string }) {
   const { t } = useTranslation()
-  const trend = data.trend
-  const N = trend.length
+  const points = [...data.trend, ...data.forecast]
+  const N = points.length
+  const todayIdx = data.trend.length - 1
+  const hasForecast = data.forecast.length > 0
   const [wrapRef, W] = useMeasuredWidth<HTMLDivElement>(360)
   const H = 240
   const pad = { t: 14, b: 26 }
   // The bands span the full width; the line is inset so that the last-point
   // marker stays inside them.
   const INSET = 6
+  const MIN_LABEL_GAP = 48
   const lineW = Math.max(40, W - 2 * INSET)
   const innerH = H - pad.t - pad.b
 
-  if (N === 0) {
+  if (data.trend.length === 0) {
     return <div className="py-12 text-center text-[13px] text-halo-ink-dim">{t('load.strain.insufficient')}</div>
   }
 
   const { bands } = data.current
   const percentile = bands.source === 'percentile'
-  const vals = trend.map(p => (percentile ? p.strain : p.monotony))
+  const vals = points.map(p => (percentile ? p.strain : p.monotony))
   const lo = percentile ? bands.calm_max : MONOTONY_CAUTION
   const hi = percentile ? bands.hard_min : MONOTONY_DANGER
   // Monotony is capped at MONOTONY_MAX; 4% leaves room for the line width.
@@ -338,32 +348,26 @@ function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: 
   const x = (i: number) => INSET + (N === 1 ? lineW / 2 : (i / (N - 1)) * lineW)
   const y = (v: number) => pad.t + innerH - ((v - yMin) / (yMax - yMin)) * innerH
 
-  // Per-zone line runs (overlap by one point so segments join), like the Sleep
-  // score chart.
-  const runs: { zone: StrainZoneId; from: number; to: number }[] = []
-  let cur: (typeof runs)[number] | null = null
-  for (let i = 0; i < N; i++) {
-    const z = trend[i].zone
-    if (!cur) cur = { zone: z, from: i, to: i }
-    else if (cur.zone === z) cur.to = i
-    else {
-      runs.push(cur)
-      cur = { zone: z, from: i - 1, to: i }
-    }
-  }
-  if (cur) runs.push(cur)
+  const runs = strainLineRuns(points, todayIdx)
   const pathOf = (from: number, to: number) => {
     let d = ''
     for (let i = from; i <= to; i++) d += (i === from ? 'M ' : ' L ') + x(i).toFixed(1) + ' ' + y(vals[i]).toFixed(1)
     return d
   }
 
-  const labelIdx = N > 2 ? [0, Math.floor((N - 1) / 2), N - 1] : N === 2 ? [0, 1] : [0]
+  // Dates of both ends plus today (the middle without a forecast). Today is left
+  // out when it would run into the date of an end.
+  const midIdx = hasForecast ? todayIdx : Math.floor((N - 1) / 2)
+  const midFits = N > 2 && x(midIdx) >= MIN_LABEL_GAP && W - x(midIdx) >= MIN_LABEL_GAP
+  const labelIdx = N === 1 ? [0] : midFits ? [0, midIdx, N - 1] : [0, N - 1]
+  // A short forecast has no room for the badge, so it goes to the left of the line.
+  const badgeLeft = W - x(todayIdx) < 64
 
   // Hover/touch scrubber — vertical rule + strain + monotony callout. The plotted
   // metric goes first, in the zone colour.
   const { svgRef, idx: scrubIdx, handlers } = useChartScrubber(N, INSET, lineW)
-  const sp = scrubIdx == null ? null : trend[scrubIdx]
+  const sp = scrubIdx == null ? null : points[scrubIdx]
+  const scrubDate = fmtScrubDate(sp?.date)
   let scrubItems: ScrubItem[] = []
   if (sp) {
     const zoneColor = STRAIN_ZONE_COLOR[sp.zone]
@@ -405,6 +409,9 @@ function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: 
             </text>
           ) : null,
         )}
+        {hasForecast && (
+          <rect x={x(todayIdx)} y={pad.t} width={W - x(todayIdx)} height={innerH} fill="var(--color-ink)" opacity="0.04" />
+        )}
         {runs.map((r, ri) => (
           <path
             key={`r${ri}`}
@@ -413,19 +420,30 @@ function StrainTrendChart({ data, lang }: { data: TrainingStrainResponse; lang: 
             stroke={STRAIN_ZONE_COLOR[r.zone]}
             strokeWidth="2.2"
             strokeLinejoin="round"
-            strokeLinecap="round"
+            // Round caps at this width would fill the gaps between the dashes.
+            strokeLinecap={r.forecast ? 'butt' : 'round'}
+            strokeDasharray={r.forecast ? '4 3' : undefined}
+            opacity={r.forecast ? 0.9 : 1}
           />
         ))}
-        <circle cx={x(N - 1)} cy={y(vals[N - 1])} r="4" fill={STRAIN_ZONE_COLOR[data.current.zone]} stroke="#fff" strokeWidth="1.8" />
+        {hasForecast && (
+          <>
+            <line x1={x(todayIdx)} y1={pad.t} x2={x(todayIdx)} y2={H - pad.b} stroke="var(--color-ink-dim)" strokeWidth="1" strokeDasharray="3 3" opacity="0.55" />
+            <text x={x(todayIdx) + (badgeLeft ? -4 : 4)} y={pad.t + 8} fontSize="9" fontWeight="600" letterSpacing="0.6" fill="var(--color-ink-dim)" textAnchor={badgeLeft ? 'end' : 'start'}>
+              {t('common.today_badge')}
+            </text>
+          </>
+        )}
+        <circle cx={x(todayIdx)} cy={y(vals[todayIdx])} r="4" fill={STRAIN_ZONE_COLOR[data.current.zone]} stroke="#fff" strokeWidth="1.8" />
         {labelIdx.map(i => (
           <text key={`x${i}`} x={N === 1 ? x(i) : i === 0 ? 0 : i === N - 1 ? W : x(i)} y={H - 8} fontSize="10" fill="var(--color-ink-dim)" textAnchor={i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle'} fontWeight="500">
-            {fmtMD(trend[i].date, lang)}
+            {fmtMD(points[i].date, lang)}
           </text>
         ))}
         <rect x={0} y={pad.t} width={W} height={innerH} fill="transparent" style={{ cursor: 'crosshair' }} />
         <ChartScrubLine
           idx={scrubIdx}
-          dateLabel={fmtScrubDate(trend[scrubIdx ?? 0]?.date)}
+          dateLabel={scrubIdx != null && scrubIdx > todayIdx ? `${scrubDate} · ${t('load.strain.forecast_scrub')}` : scrubDate}
           items={scrubItems}
           x={x}
           padT={pad.t}

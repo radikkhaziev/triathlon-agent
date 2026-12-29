@@ -12,7 +12,7 @@ import time
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from api.deps import get_data_user_id, require_athlete, require_viewer
 from data.db import (
@@ -113,56 +113,31 @@ async def training_load(
         )
         rows = result.all()
 
-        # Horizon ignores sport — any planned workout extends the chart axis.
-        # If the athlete plans a strength session 10 days after their last Run,
-        # the overall TSB forecast must reach it (strength still drives fatigue).
-        horizon_row = await session.execute(
-            select(func.max(ScheduledWorkout.start_date_local)).where(
-                ScheduledWorkout.user_id == uid,
-                ScheduledWorkout.start_date_local > today_iso,
-                ScheduledWorkout.icu_training_load.isnot(None),
-            )
-        )
-        planned_horizon_iso: str | None = horizon_row.scalar()
+    planned = await ScheduledWorkout.get_planned_tss_after(uid, today)
 
-        # Forecast horizon: either the last scheduled workout (plan-aware) or a
-        # 28-day window (zero-load decay fallback — "what happens if I stop").
-        # 28d ≈ one mesocycle; covers full ATL collapse (4×τ_ATL) and ~half a
-        # CTL half-life so the decay is visible without being a wall of noise.
-        fallback_horizon = today + timedelta(days=_FORECAST_FALLBACK_DAYS)
-        horizon_iso = planned_horizon_iso or fallback_horizon.isoformat()
+    # Forecast horizon: either the last scheduled workout (plan-aware) or a
+    # 28-day window (zero-load decay fallback — "what happens if I stop").
+    # 28d ≈ one mesocycle; covers full ATL collapse (4×τ_ATL) and ~half a
+    # CTL half-life so the decay is visible without being a wall of noise.
+    # Horizon ignores sport — any planned workout extends the chart axis.
+    # If the athlete plans a strength session 10 days after their last Run,
+    # the overall TSB forecast must reach it (strength still drives fatigue).
+    horizon_dt = planned[-1][0] if planned else today + timedelta(days=_FORECAST_FALLBACK_DAYS)
 
-        # Per-sport planned TSS — gated to Swim/Ride/Run only because per-sport
-        # CTL/ATL is only defined for those three (`extract_sport_*`).
-        planned_by_sport: dict[str, dict[date, float]] = {"swim": {}, "ride": {}, "run": {}}
-        # Overall planned TSS — INCLUDES every sport (WeightTraining, Hike,
-        # Yoga, …) with non-null TSS. Past CTL/ATL from Intervals.icu sums all
-        # sports; the forecast must mirror that scope or it'll underestimate
-        # fatigue for athletes with a regular strength block (code-review W2,
-        # 2026-05-24).
-        planned_overall: dict[date, float] = {}
-        if planned_horizon_iso is not None:
-            planned_rows = await session.execute(
-                select(
-                    ScheduledWorkout.start_date_local,
-                    ScheduledWorkout.type,
-                    func.sum(ScheduledWorkout.icu_training_load),
-                )
-                .where(
-                    ScheduledWorkout.user_id == uid,
-                    ScheduledWorkout.start_date_local > today_iso,
-                    ScheduledWorkout.start_date_local <= planned_horizon_iso,
-                    ScheduledWorkout.icu_training_load.isnot(None),
-                )
-                .group_by(ScheduledWorkout.start_date_local, ScheduledWorkout.type)
-            )
-            for date_str, sport_type, tss_sum in planned_rows.all():
-                dt_key = date.fromisoformat(date_str)
-                tss = float(tss_sum)
-                planned_overall[dt_key] = planned_overall.get(dt_key, 0.0) + tss
-                sport_key = (sport_type or "").lower()
-                if sport_key in planned_by_sport:
-                    planned_by_sport[sport_key][dt_key] = tss
+    # Per-sport planned TSS — gated to Swim/Ride/Run only because per-sport
+    # CTL/ATL is only defined for those three (`extract_sport_*`).
+    planned_by_sport: dict[str, dict[date, float]] = {"swim": {}, "ride": {}, "run": {}}
+    # Overall planned TSS — INCLUDES every sport (WeightTraining, Hike,
+    # Yoga, …) with non-null TSS. Past CTL/ATL from Intervals.icu sums all
+    # sports; the forecast must mirror that scope or it'll underestimate
+    # fatigue for athletes with a regular strength block (code-review W2,
+    # 2026-05-24).
+    planned_overall: dict[date, float] = {}
+    for dt_key, sport_type, tss in planned:
+        planned_overall[dt_key] = planned_overall.get(dt_key, 0.0) + tss
+        sport_key = (sport_type or "").lower()
+        if sport_key in planned_by_sport:
+            planned_by_sport[sport_key][dt_key] = tss
 
     dates: list[str] = []
     # Past values are concrete floats; the forecast extension below pads with
@@ -216,7 +191,6 @@ async def training_load(
         "ride": (ctl_ride, atl_ride),
         "run": (ctl_run, atl_run),
     }
-    horizon_dt = date.fromisoformat(horizon_iso)
     anchor_dt = date.fromisoformat(today_date_iso)
     if horizon_dt > anchor_dt:
         # Extend dates axis to horizon (one entry per calendar day).
@@ -942,11 +916,15 @@ async def training_strain(
     are always derived from the full year so the zone doesn't flip when the user
     switches the chart range. Detail screen also gets the last-7-day daily TSS
     bars (which explain the monotony value visually).
+
+    ``forecast`` continues ``trend`` from tomorrow to the last planned workout
+    with a TSS, from completed activities plus the plan; empty without a plan.
     """
     snapshot = await load_training_strain(
         get_data_user_id(user),
         today=local_today(),
         trend_days=_ENDURANCE_PERIOD_DAYS[period],
+        with_forecast=True,
     )
     return {**to_card_payload(snapshot), "period": period}
 
