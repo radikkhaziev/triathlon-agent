@@ -1,4 +1,4 @@
-"""Tests for the inline undo of user_facts mutations in bot/main.py.
+"""Tests for the inline undo of user_facts mutations in bot/handlers/.
 
 One chat turn gets one button. The tap reverses every ``save_fact`` /
 ``deactivate_fact`` of the turn, last mutation first.
@@ -15,8 +15,7 @@ from telegram import InlineKeyboardMarkup
 from telegram.error import TelegramError
 
 from bot.agent import ChatResult
-from bot.i18n import get_language, set_language
-from bot.main import (
+from bot.handlers.buttons import (
     _LAST_UNDO_MSG_ID_KEY,
     _LAST_UNDOABLE_KEY,
     _UNDO_CALLBACK_DATA,
@@ -25,19 +24,19 @@ from bot.main import (
     _expire_undo_button,
     _extract_turn_undoables,
     _stash_undo,
-    _undo_reply,
     _undo_row,
-    fact_undo,
-    handle_chat_message,
-    handle_photo_message,
-    race_cancel,
-    race_push,
+)
+from bot.handlers.chat import handle_chat_message, handle_photo_message
+from bot.handlers.facts import _undo_reply, fact_undo
+from bot.handlers.race import race_cancel, race_push
+from bot.handlers.workout import (
     workout_cancel,
     workout_cancel_command,
     workout_dialog_text,
     workout_push,
     workout_sport_chosen,
 )
+from bot.i18n import get_language, set_language
 
 SAVED_1 = {"fact_id": 1, "tool": "save_fact"}
 SAVED_2 = {"fact_id": 2, "tool": "save_fact"}
@@ -271,7 +270,10 @@ class TestPreviewButtonsKeepUndo:
     async def _tap(handler, ctx, monkeypatch, edit=None):
         """Tap a preview button of message 55. Returns (callbacks left, MCP call mock, reply mock)."""
         call_tool = AsyncMock(return_value={"text": "ok"})
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=MagicMock(call_tool=call_tool)))
+        for module in ("workout", "race"):
+            monkeypatch.setattr(
+                f"bot.handlers.{module}.MCPClient", MagicMock(return_value=MagicMock(call_tool=call_tool))
+            )
         ctx.bot.edit_message_reply_markup = edit = edit or AsyncMock()
         query = MagicMock(answer=AsyncMock())
         query.message.chat_id = 100
@@ -478,9 +480,11 @@ class TestHandlersShowTurnUndo:
     @staticmethod
     async def _run_turn(handler, ctx, tool_calls, monkeypatch, tmp_path):
         """Run one chat turn. Returns (agent.chat mock, incoming message mock)."""
-        monkeypatch.setattr("bot.main.__file__", str(tmp_path / "bot" / "main.py"))  # photo upload dir
+        # photo upload dir
+        monkeypatch.setattr("bot.handlers.chat.__file__", str(tmp_path / "bot" / "handlers" / "chat.py"))
         chat = AsyncMock(return_value=ChatResult(text="ok", tool_calls=tool_calls))
-        monkeypatch.setattr("bot.main.agent", MagicMock(chat=chat))
+        for module in ("chat", "workout"):
+            monkeypatch.setattr(f"bot.handlers.{module}.agent", MagicMock(chat=chat))
 
         message = MagicMock(text="hi", caption="hi", reply_to_message=None)
         message.chat_id = 100
@@ -542,6 +546,12 @@ class TestHandlersShowTurnUndo:
         assert _callbacks(message.reply_text.await_args.kwargs["reply_markup"]) == [_UNDO_CALLBACK_DATA]
         assert "pending_race" not in ctx.user_data
 
+    async def test_photo_lands_in_project_static(self, monkeypatch, tmp_path):
+        """The upload directory is ``static/uploads`` at the project root: the API serves it from there."""
+        await self._run_turn(handle_photo_message, MagicMock(user_data={}), [], monkeypatch, tmp_path)
+
+        assert [p.suffix for p in (tmp_path / "static" / "uploads").iterdir()] == [".jpg"]
+
     @pytest.mark.parametrize("handler", HANDLERS)
     async def test_next_turn_replaces_prior_button(self, handler, monkeypatch, tmp_path):
         ctx = MagicMock(user_data={_LAST_UNDOABLE_KEY: [SAVED_1], _LAST_UNDO_MSG_ID_KEY: 40})
@@ -588,7 +598,7 @@ class TestFactUndo:
         Returns (MCP calls in order, reply text).
         """
         client = MagicMock(call_tool=AsyncMock(side_effect=outcomes))
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client))
+        monkeypatch.setattr("bot.handlers.facts.MCPClient", MagicMock(return_value=client))
         query = MagicMock()
         query.answer = AsyncMock()
         ctx.bot.edit_message_reply_markup = edit = AsyncMock()
@@ -686,7 +696,7 @@ class TestFactUndo:
             return OK
 
         client = MagicMock(call_tool=AsyncMock(side_effect=yield_to_loop))
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client))
+        monkeypatch.setattr("bot.handlers.facts.MCPClient", MagicMock(return_value=client))
         query = MagicMock(answer=AsyncMock(side_effect=yield_to_loop))
         query.message.reply_text = AsyncMock()
         update = MagicMock(callback_query=query)

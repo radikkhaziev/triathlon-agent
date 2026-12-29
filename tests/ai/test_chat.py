@@ -235,14 +235,14 @@ class TestHandleChatMessage:
 
     @pytest.mark.asyncio
     async def test_owner_gets_response(self):
-        from bot.main import handle_chat_message
+        from bot.handlers.chat import handle_chat_message
 
         update = self._make_update("12345", "Как дела?")
         mock_db_user = _mock_user("12345")
 
         with (
             patch("bot.decorator.User.get_by_chat_id", new=AsyncMock(return_value=mock_db_user)),
-            patch("bot.main.agent") as mock_agent,
+            patch("bot.handlers.chat.agent") as mock_agent,
         ):
             from bot.agent import ChatResult
 
@@ -256,7 +256,7 @@ class TestHandleChatMessage:
     @pytest.mark.asyncio
     async def test_non_owner_no_access(self):
         """User not in DB or not active → 'Нет доступа.'"""
-        from bot.main import handle_chat_message
+        from bot.handlers.chat import handle_chat_message
 
         update = self._make_update("99999", "Как дела?")
 
@@ -269,7 +269,7 @@ class TestHandleChatMessage:
     @pytest.mark.asyncio
     async def test_markdown_fallback(self):
         """If Markdown send fails, falls back to plain text."""
-        from bot.main import handle_chat_message
+        from bot.handlers.chat import handle_chat_message
 
         update = self._make_update("12345", "Вопрос")
         mock_db_user = _mock_user("12345")
@@ -278,7 +278,7 @@ class TestHandleChatMessage:
 
         with (
             patch("bot.decorator.User.get_by_chat_id", new=AsyncMock(return_value=mock_db_user)),
-            patch("bot.main.agent") as mock_agent,
+            patch("bot.handlers.chat.agent") as mock_agent,
         ):
             from bot.agent import ChatResult
 
@@ -293,14 +293,14 @@ class TestHandleChatMessage:
     @pytest.mark.asyncio
     async def test_error_handling(self):
         """Claude error → user-friendly error message."""
-        from bot.main import handle_chat_message
+        from bot.handlers.chat import handle_chat_message
 
         update = self._make_update("12345", "Вопрос")
         mock_db_user = _mock_user("12345")
 
         with (
             patch("bot.decorator.User.get_by_chat_id", new=AsyncMock(return_value=mock_db_user)),
-            patch("bot.main.agent") as mock_agent,
+            patch("bot.handlers.chat.agent") as mock_agent,
         ):
             mock_agent.chat = AsyncMock(side_effect=RuntimeError("API down"))
             await handle_chat_message(update, self._make_context())

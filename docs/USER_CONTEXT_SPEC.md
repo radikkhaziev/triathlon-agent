@@ -13,7 +13,7 @@
 | MCP tools | `mcp_server/tools/user_facts.py` (`save_fact` / `list_facts` / `deactivate_fact` / `reactivate_fact` / `get_fact_metrics`) |
 | Static prompt + render | `bot/prompts.py:get_static_system_prompt`, `render_athlete_block`, `_facts_block` |
 | Two-segment cache | `bot/agent.py:_run_tool_use_loop` (system: list[dict] с двумя `cache_control`) |
-| Undo registry | `bot/main.py:_UNDOABLE_TOOLS`, `_extract_turn_undoables`, `_undo_row`, `_stash_undo`, `fact_undo` callback |
+| Undo registry | `bot/handlers/buttons.py:_UNDOABLE_TOOLS`, `_extract_turn_undoables`, `_undo_row`, `_stash_undo`; `bot/handlers/facts.py:fact_undo` callback |
 | Tool filter inclusion | `bot/tool_filter.py` (tracking group, ALWAYS_INCLUDE) |
 
 **Related:**
@@ -174,7 +174,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 В обеих мерах сама запись в БД не меняется — undo только закрывается. Явная отмена через Settings (Phase 3) по-прежнему возможна.
 
-**Registry:** `_UNDOABLE_TOOLS: dict[str, UndoableTool]` в `bot/main.py` — отдельная структура от `_PREVIEWABLE_TOOLS` (preview-фазы нет, только пост-коммит-undo). Готовая почва для расширения: если появятся другие «committed with undo» tool'ы — регистрируются сюда.
+**Registry:** `_UNDOABLE_TOOLS: dict[str, UndoableTool]` в `bot/handlers/buttons.py` — отдельная структура от `_PREVIEWABLE_TOOLS` (preview-фазы нет, только пост-коммит-undo). Готовая почва для расширения: если появятся другие «committed with undo» tool'ы — регистрируются сюда.
 
 **Edge case — `save_fact` внутри `/workout` flow.** Workout-handler'ы (`workout_sport_chosen` / `workout_dialog_text`) расширены до `tool_calls_filter = set(_PREVIEWABLE_TOOLS) | _UNDOABLE_TOOL_NAMES` — стоимость один лишний deep-copy `save_fact` input'а (≤300 char + topic), приемлемо. Handler рисует две группы кнопок если обе секции заполнены: основной `[✅ Отправить в Intervals] [❌ Отмена]` + undo от fact (3-я строка). Группы независимы: тап по undo снимает только свою строку, «Отправить» и «Отмена» — только строки превью. Строка остаётся, только пока работает (черновик или stash принадлежит этому сообщению). Кнопки старого превью новый черновик не отправляют и не отменяют. То же для превью гонки в чате (#540).
 
@@ -216,7 +216,7 @@ async def reactivate_fact(fact_id: int) -> dict   # not in docstrings, only via 
 
 **Риски extractor'а:** false positives, стоимость (отдельный Claude-pass на каждого активного юзера). Phase 2 включаем только если Phase 1 tool-based подход покажет пропуски (см. §11.3 trigger + §10 метрики).
 
-**Референс-реализация:** `bot/main.py:_PREVIEWABLE_TOOLS`, `_extract_pending_preview`, `_apply_push_flag`, `workout_push` — паттерн один-в-один, только вместо `dry_run` флага — список id'ов фактов для батч-записи.
+**Референс-реализация:** `bot/handlers/buttons.py:_PREVIEWABLE_TOOLS`, `_extract_pending_preview`, `_apply_push_flag`, `bot/handlers/workout.py:workout_push` — паттерн один-в-один, только вместо `dry_run` флага — список id'ов фактов для батч-записи.
 
 ---
 

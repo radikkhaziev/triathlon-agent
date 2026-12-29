@@ -1,4 +1,4 @@
-"""Tests for ``bot.main._enforce_chat_daily_cap`` — chat daily-cap gate.
+"""Tests for ``bot.handlers.chat._enforce_chat_daily_cap`` — chat daily-cap gate.
 
 Pure logic + a mocked ``ApiUsageDaily.get_today_request_count`` and
 ``update.message.reply_text``. We don't go through Telegram or hit DB.
@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from bot.main import _enforce_chat_daily_cap, _is_donor
+from bot.handlers.chat import _enforce_chat_daily_cap, _is_donor
 
 
 def _user(
@@ -38,7 +38,7 @@ class TestChatDailyCap:
         reply = AsyncMock()
         # ``get_today_request_count`` must NOT be called when the gate is
         # disabled — the early-out saves a DB round-trip per message.
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock()) as mock_count:
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock()) as mock_count:
             allowed = await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         assert allowed is True
@@ -49,7 +49,7 @@ class TestChatDailyCap:
     async def test_allows_when_under_cap(self, monkeypatch):
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=39)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=39)):
             allowed = await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         assert allowed is True
@@ -60,7 +60,7 @@ class TestChatDailyCap:
         """39 used + cap=40 still allows. 40 used = the 41st request → blocked."""
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
             allowed = await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         assert allowed is False
@@ -72,7 +72,7 @@ class TestChatDailyCap:
     async def test_blocks_above_cap(self, monkeypatch):
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=120)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=120)):
             allowed = await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         assert allowed is False
@@ -86,7 +86,7 @@ class TestChatDailyCap:
         re-introduce abuse-by-owner-account during testing."""
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
             allowed = await _enforce_chat_daily_cap(_update_with_reply(reply), _user(role="owner"))
 
         assert allowed is False
@@ -98,7 +98,7 @@ class TestChatDailyCap:
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT_DONOR", 100)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
             await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         msg = reply.call_args.args[0]
@@ -112,7 +112,7 @@ class TestChatDailyCap:
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT", 40)
         monkeypatch.setattr("config.settings.CHAT_DAILY_LIMIT_DONOR", 0)
         reply = AsyncMock()
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=40)):
             await _enforce_chat_daily_cap(_update_with_reply(reply), _user())
 
         msg = reply.call_args.args[0]
@@ -134,7 +134,7 @@ class TestDonorTier:
         monkeypatch.setattr("config.settings.CHAT_DONOR_WINDOW_DAYS", 7)
         reply = AsyncMock()
         recent = datetime.now(timezone.utc) - timedelta(days=3)
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=60)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=60)):
             allowed = await _enforce_chat_daily_cap(
                 _update_with_reply(reply),
                 _user(last_donation_at=recent),
@@ -152,7 +152,7 @@ class TestDonorTier:
         monkeypatch.setattr("config.settings.CHAT_DONOR_WINDOW_DAYS", 7)
         reply = AsyncMock()
         recent = datetime.now(timezone.utc) - timedelta(days=3)
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=100)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=100)):
             allowed = await _enforce_chat_daily_cap(
                 _update_with_reply(reply),
                 _user(last_donation_at=recent),
@@ -171,7 +171,7 @@ class TestDonorTier:
         monkeypatch.setattr("config.settings.CHAT_DONOR_WINDOW_DAYS", 7)
         reply = AsyncMock()
         stale = datetime.now(timezone.utc) - timedelta(days=10)
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=41)):
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock(return_value=41)):
             allowed = await _enforce_chat_daily_cap(
                 _update_with_reply(reply),
                 _user(last_donation_at=stale),
@@ -191,7 +191,7 @@ class TestDonorTier:
         recent = datetime.now(timezone.utc) - timedelta(days=1)
         # ``get_today_request_count`` must NOT be called when the tier is
         # unlimited — DB round-trip skipped on every donor message.
-        with patch("bot.main.ApiUsageDaily.get_today_request_count", new=AsyncMock()) as mock_count:
+        with patch("bot.handlers.chat.ApiUsageDaily.get_today_request_count", new=AsyncMock()) as mock_count:
             allowed = await _enforce_chat_daily_cap(
                 _update_with_reply(reply),
                 _user(last_donation_at=recent),

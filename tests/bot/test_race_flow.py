@@ -1,4 +1,4 @@
-"""Tests for race-creation flow in bot/main.py.
+"""Tests for race-creation flow in bot/handlers/race.py.
 
 Covers:
 - _extract_pending_preview with tool_filter (race vs workout)
@@ -15,16 +15,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from bot.main import (
+from bot.handlers.buttons import (
     _PREVIEWABLE_TOOLS,
     _RACE_TOOLS,
     _WORKOUT_TOOLS,
     _apply_push_flag,
     _extract_pending_preview,
-    race_cancel,
-    race_command,
-    race_push,
 )
+from bot.handlers.race import race_cancel, race_command, race_push
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -150,7 +148,7 @@ class TestRacePush:
         call_tool = AsyncMock(return_value={"text": "✅ RACE_A created"})
         client_instance = MagicMock()
         client_instance.call_tool = call_tool
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client_instance))
+        monkeypatch.setattr("bot.handlers.race.MCPClient", MagicMock(return_value=client_instance))
 
         await race_push.__wrapped__(update, ctx, user=_user())
 
@@ -190,7 +188,7 @@ class TestRacePush:
 
         client_instance = MagicMock()
         client_instance.call_tool = AsyncMock(return_value={"error": "401 Unauthorized"})
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client_instance))
+        monkeypatch.setattr("bot.handlers.race.MCPClient", MagicMock(return_value=client_instance))
 
         await race_push.__wrapped__(update, ctx, user=_user())
 
@@ -208,7 +206,7 @@ class TestRacePush:
 
         client_instance = MagicMock()
         client_instance.call_tool = AsyncMock(side_effect=RuntimeError("network down"))
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client_instance))
+        monkeypatch.setattr("bot.handlers.race.MCPClient", MagicMock(return_value=client_instance))
 
         await race_push.__wrapped__(update, ctx, user=_user())
 
@@ -226,7 +224,7 @@ class TestRacePush:
 
         client_instance = MagicMock()
         client_instance.call_tool = AsyncMock(return_value={"text": "ok"})
-        monkeypatch.setattr("bot.main.MCPClient", MagicMock(return_value=client_instance))
+        monkeypatch.setattr("bot.handlers.race.MCPClient", MagicMock(return_value=client_instance))
 
         # First tap — should push
         await race_push.__wrapped__(update, ctx, user=_user())

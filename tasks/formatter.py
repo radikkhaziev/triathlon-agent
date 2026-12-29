@@ -877,7 +877,7 @@ def build_rpe_keyboard(activity_id: str) -> dict:
     be passed directly to :meth:`tasks.tools.TelegramTool.send_message`.
 
     Callback data: ``rpe:{activity_id}:{value}`` — handled by
-    :func:`bot.main.handle_rpe_callback`. Single-shot semantics: handler
+    :func:`bot.handlers.activity.handle_rpe_callback`. Single-shot semantics: handler
     edits the message to remove this keyboard after the first successful tap.
     """
 

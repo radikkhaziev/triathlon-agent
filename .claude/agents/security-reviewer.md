@@ -156,7 +156,7 @@ If asked for a full audit (not a diff review), scan these systematically:
 
 1. `data/db/*.py` — all CRUD
 2. `api/routers/*.py`, `api/deps.py`, `api/auth.py` — endpoints + auth
-3. `bot/main.py` — handlers
+3. `bot/handlers/` — handlers (registered in `bot/main.py`)
 4. `mcp_server/tools/` — all MCP tools
 5. `bot/agent.py`, `bot/prompts.py` — AI prompts and tool handlers
 6. `config.py`, `sentry_config.py` — secrets handling

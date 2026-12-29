@@ -1,4 +1,4 @@
-"""Tests for bot/main.py:start — focuses on the i18n contract.
+"""Tests for bot/handlers/account.py:start — focuses on the i18n contract.
 
 ``/start`` is the only handler not wrapped in ``@user_required`` /
 ``@athlete_required``, so it's the only one that has to call
@@ -50,14 +50,14 @@ class TestStartLanguageContract:
         """Existing user with ``language='en'`` must end up with the chat
         contextvar set to ``'en'`` — otherwise the welcome text falls back
         to the contextvar default ('ru')."""
-        from bot.main import start
+        from bot.handlers.account import start
 
         update = _make_update(chat_id=999)
         user = _make_user(language="en", athlete_id="i123")
 
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
-            patch("bot.main._set_lang") as mock_set_lang,
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
+            patch("bot.handlers.account._set_lang") as mock_set_lang,
         ):
             await start(update, MagicMock())
 
@@ -68,14 +68,14 @@ class TestStartLanguageContract:
         """A null ``user.language`` should pin contextvar to 'ru' explicitly,
         not leave it at whatever leaked from a previous task — contextvars
         in PTB tasks inherit from the parent dispatcher context."""
-        from bot.main import start
+        from bot.handlers.account import start
 
         update = _make_update(chat_id=999)
         user = _make_user(language=None, athlete_id="i123")
 
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
-            patch("bot.main._set_lang") as mock_set_lang,
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
+            patch("bot.handlers.account._set_lang") as mock_set_lang,
         ):
             await start(update, MagicMock())
 
@@ -89,10 +89,10 @@ class TestStartLanguageContract:
         of this test asserted ordering relative to ``reply_text``, which is
         too late — strings are translated when the message is built (one or
         more ``_()`` calls), and that happens before ``reply_text`` is
-        awaited. Patch ``bot.main._`` directly and assert ``_set_lang`` ran
+        awaited. Patch ``bot.handlers.account._`` directly and assert ``_set_lang`` ran
         first.
         """
-        from bot.main import start
+        from bot.handlers.account import start
 
         update = _make_update(chat_id=999)
         user = _make_user(language="en", athlete_id=None)  # new-user branch
@@ -107,9 +107,9 @@ class TestStartLanguageContract:
             return text
 
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
-            patch("bot.main._set_lang", side_effect=_record_set_lang),
-            patch("bot.main._", side_effect=_record_translate),
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
+            patch("bot.handlers.account._set_lang", side_effect=_record_set_lang),
+            patch("bot.handlers.account._", side_effect=_record_translate),
         ):
             await start(update, MagicMock())
 
@@ -129,15 +129,15 @@ class TestStartLanguageCodePropagation:
 
     @pytest.mark.asyncio
     async def test_passes_telegram_language_code_to_get_or_create(self):
-        from bot.main import start
+        from bot.handlers.account import start
 
         update = _make_update(chat_id=999, language_code="en-US")
         user = _make_user(language="en", athlete_id="i123")
 
         get_or_create = AsyncMock(return_value=user)
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=get_or_create),
-            patch("bot.main._set_lang"),
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=get_or_create),
+            patch("bot.handlers.account._set_lang"),
         ):
             await start(update, MagicMock())
 
@@ -149,15 +149,15 @@ class TestStartLanguageCodePropagation:
         """Telegram clients may omit ``language_code`` entirely (old clients,
         some Web app contexts). Forwarded as ``None`` — DB-side normaliser
         falls back to ``en`` (international default, not the owner's ``ru``)."""
-        from bot.main import start
+        from bot.handlers.account import start
 
         update = _make_update(chat_id=999, language_code=None)
         user = _make_user(language="ru", athlete_id="i123")
 
         get_or_create = AsyncMock(return_value=user)
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=get_or_create),
-            patch("bot.main._set_lang"),
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=get_or_create),
+            patch("bot.handlers.account._set_lang"),
         ):
             await start(update, MagicMock())
 
@@ -168,13 +168,13 @@ class TestStartLanguageCodePropagation:
 class TestNamesAfterDataDeletion:
     @pytest.mark.parametrize(("stored", "calls"), [(None, 1), ("Old Name", 0)])
     async def test_names_are_filled_only_when_empty(self, stored, calls):
-        from bot.main import start
+        from bot.handlers.account import start
 
         user = _make_user(language="en")
         user.display_name = stored
         with (
-            patch("bot.main.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
-            patch("bot.main.User.set_telegram_names", new=AsyncMock()) as set_names,
+            patch("bot.handlers.account.User.get_or_create_from_telegram", new=AsyncMock(return_value=user)),
+            patch("bot.handlers.account.User.set_telegram_names", new=AsyncMock()) as set_names,
         ):
             await start(_make_update(chat_id=999), MagicMock())
 

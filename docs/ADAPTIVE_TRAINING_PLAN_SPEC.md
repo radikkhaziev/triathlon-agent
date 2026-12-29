@@ -18,9 +18,9 @@
 | Workout DTOs | `data/intervals/dto.py` (`WorkoutStepDTO` / `PlannedWorkoutDTO.to_intervals_event`) |
 | AI workouts table | `data/db/workout.py:AiWorkout` |
 | MCP tools (workouts) | `mcp_server/tools/ai_workouts.py` (`suggest_workout` / `remove_ai_workout` / `list_ai_workouts`) |
-| Two-phase preview | `bot/main.py:_PREVIEWABLE_TOOLS` |
+| Two-phase preview | `bot/handlers/buttons.py:_PREVIEWABLE_TOOLS` |
 | Adaptation parser/detector | `data/workout_adapter.py`, `tasks/actors/reports.py:_actor_send_user_morning_report` |
-| Adapt callback | `bot/main.py:handle_adapt_callback` |
+| Adapt callback | `bot/handlers/workout.py:handle_adapt_callback` |
 | Training log | `data/db/workout.py`, `data/personal_patterns.py:compute_personal_patterns` |
 | Prompt enrichment | `bot/prompts.py:_render_personal_patterns`, `_ATHLETE_BLOCK_TEMPLATE.{personal_patterns_block}` |
 | Ramp tests | `data/ramp_tests.py`, `mcp_server/tools/ramp_tests.py` (протоколы — `RAMP_TEST_BIKE_SPEC`) |
@@ -84,7 +84,7 @@ HumanGo → Intervals.icu (оригинал, read-only)
 
 Авто-генерация по утреннему cron намеренно НЕ реализована — при отсутствии плана пользователь явно просит, либо тренировки нет вовсе. Отдельных флагов `AI_WORKOUT_ENABLED` / `AI_WORKOUT_AUTO_PUSH` нет.
 
-`suggest_workout` следует двухфазному dry-run паттерну: первый вызов с `dry_run=True` рендерит preview + inline-кнопку «Отправить»; `bot/main.py` сохраняет tool_use блок в `pending_workout` и при confirm повторяет его с `dry_run=False` без re-inference. Та же дисциплина для `/workout`. См. `_PREVIEWABLE_TOOLS`.
+`suggest_workout` следует двухфазному dry-run паттерну: первый вызов с `dry_run=True` рендерит preview + inline-кнопку «Отправить»; `bot/handlers/workout.py` сохраняет tool_use блок в `pending_workout` и при confirm повторяет его с `dry_run=False` без re-inference. Та же дисциплина для `/workout`. См. `_PREVIEWABLE_TOOLS`.
 
 ### Safety
 
@@ -161,7 +161,7 @@ Ra < -5%:
 - Если нет нужного порога или единица неизвестна, шаг не учитывается.
 - Лимиты 2 и 3 сравниваются с номером зоны атлета. Лимит 5 значит «без ограничений», поэтому Z6 и Z7 предупреждения не дают.
 
-**Stage 2 — Claude-генератор (по клику)** в `bot/main.py:handle_adapt_callback`. Передаёт промпт «адаптируй workout id={X}, оцени recovery, предложи через `suggest_workout(dry_run=True)`». Claude собирает контекст через MCP, формирует `steps` с понижёнными зонами, зовёт `suggest_workout`. Confirm-кнопка делает push без re-inference (`_PREVIEWABLE_TOOLS` паттерн), `suffix="adapted"`.
+**Stage 2 — Claude-генератор (по клику)** в `bot/handlers/workout.py:handle_adapt_callback`. Передаёт промпт «адаптируй workout id={X}, оцени recovery, предложи через `suggest_workout(dry_run=True)`». Claude собирает контекст через MCP, формирует `steps` с понижёнными зонами, зовёт `suggest_workout`. Confirm-кнопка делает push без re-inference (`_PREVIEWABLE_TOOLS` паттерн), `suffix="adapted"`.
 
 **Утренний cron не пушит адаптации сам.** Двухступенчатый opt-in: cron сигналит «оригинал не подходит» → атлет тапает кнопку → Claude формирует preview → confirm → push. Если атлет проигнорировал — оригинал HumanGo остаётся единственным event'ом на день.
 

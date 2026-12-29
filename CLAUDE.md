@@ -34,7 +34,7 @@ Personal AI agent for a triathlete: syncs wellness/HRV/training from Intervals.i
 ```
 triathlon-agent/
 ├── config.py / sentry_config.py / cli.py
-├── bot/          # Telegram bot: main.py (handlers), agent.py (ClaudeAgent), tools.py (MCPClient), prompts.py, scheduler.py
+├── bot/          # Telegram bot: main.py (app builder, handler registration), handlers/ (one module per area), agent.py (ClaudeAgent), tools.py (MCPClient), prompts.py, scheduler.py
 ├── tasks/        # Dramatiq actors: broker.py, actors/ (wellness, activities, training_log, reports, workout)
 ├── data/         # Domain: metrics.py, hrv_activity.py, workout_adapter.py, ramp_tests.py, crypto.py
 │   ├── intervals/  # Intervals.icu client + DTOs
@@ -160,7 +160,7 @@ Stateless. Each message: `agent.chat(text, mcp_token=user.mcp_token)` → Claude
 
 **Quick orientation:**
 
-- **Bot commands** (`bot/main.py`) — `/start`, `/dashboard`, `/workout`, `/race`, `/web`, `/donate`, `/lang`, `/silent`, `/whoami`, `/health` (owner), `/stick` (owner). Free-form `<text>`/`<photo>` go to AI chat. Decorators: `@athlete_required` vs `@user_required`.
+- **Bot commands** (`bot/handlers/`, registered in `bot/main.py:build_application`) — `/start`, `/dashboard`, `/workout`, `/race`, `/web`, `/donate`, `/lang`, `/silent`, `/whoami`, `/health` (owner), `/stick` (owner). Free-form `<text>`/`<photo>` go to AI chat. Decorators: `@athlete_required` vs `@user_required`.
 - **API** (`api/routers/`) — `/api/wellness-day`, `/api/scheduled-workouts`, `/api/scheduled-workout/{id}` (single workout + per-sport thresholds for `%`→absolute conversion, drives `/workout/:id` page), `/api/activities-week`, `/api/activity/{id}/details`, `/api/progress`, `/api/polarization`, `/api/taper-plan` (taper-budget overlay on LoadDetail; same envelope as `get_taper_plan` MCP tool via shared `data/taper_service.py`), `/api/race-plan` (GET/POST/inheritable-conditions — see `docs/RACE_PLAN_SPEC.md`), `/api/athlete/goals` (GET, list active future races, `require_viewer`) + `/api/athlete/goal/{id}` (PATCH `ctl_target`/`per_sport_targets`/`sport_type`, `require_athlete`) + `/api/athlete/profile` (PATCH `age`, `require_athlete`), `/api/training-strain`, `/api/account/delete-data` (POST, `require_viewer`, demo 403 — athlete data deletion, table lists in `data/account_deletion.py`), dashboard routes, `/widget.json` (public, no auth, `WIDGET_ENABLED` — iPhone widget, see `docs/OPERATIONS.md`), `/api/auth/*`, `/api/intervals/{auth,webhook}`, `/api/jobs/refresh-wellness`, `/health`, `/mcp`. Auth: Telegram initData or `Bearer <jwt>`; deps `require_viewer` / `require_athlete` / `require_owner`.
 - **Webapp** (`webapp/`) — React 18 SPA, routes `/wellness` (home + detail screens), `/calendar`, `/workout/:id` (structured steps + `%`→absolute target conversion), `/activity/:id`, `/trends`, `/weekly`, `/coach`, `/settings`, `/login`, `/privacy` (public); `/plan`, `/activities`, `/dashboard` are redirects (full list in `docs/OPERATIONS.md`). Global auth gate: no `athlete_id` → `<OnboardingPrompt/>`.
 - **CLI** (`cli.py`) — `shell`, `sync-{settings,wellness,activities,training-log}`, `import-garmin`, `backfill-races`, `bootstrap-sync`, `broadcast-migration`. Period formats: `2025Q4` / `2025-11` / `2025-01-01:2025-03-31`.
@@ -168,7 +168,7 @@ Stateless. Each message: `agent.chat(text, mcp_token=user.mcp_token)` → Claude
 - **Onboarding** — default path is automatic OAuth (user `/start` → connect Intervals.icu → fast-path + slow-path bootstrap). Manual CLI path exists for legacy/admin use.
 - **Docker** — `docker compose up -d` (full stack); `docker compose run --rm api python -m cli ...` for CLI in container.
 
-**Two-phase mutation flows:** `/workout` and free-form race creation use a **dry-run preview → inline-button confirm** pattern. The handler stores Claude's `tool_use` block from the first call and replays it directly via `MCPClient.call_tool` on confirm — no re-inference, bit-for-bit identical to preview, prevents prompt-injection on the state-mutating step. See `bot/main.py:_PREVIEWABLE_TOOLS` and the relevant section of `docs/OPERATIONS.md`.
+**Two-phase mutation flows:** `/workout` and free-form race creation use a **dry-run preview → inline-button confirm** pattern. The handler stores Claude's `tool_use` block from the first call and replays it directly via `MCPClient.call_tool` on confirm — no re-inference, bit-for-bit identical to preview, prevents prompt-injection on the state-mutating step. See `bot/handlers/buttons.py:_PREVIEWABLE_TOOLS` and the relevant section of `docs/OPERATIONS.md`.
 
 ---
 
@@ -243,7 +243,7 @@ Per-user Intervals.icu credentials are OAuth-only. The legacy `api_key` mode (HT
 
 **Webhook receiver** (`POST /api/intervals/webhook`): verifies `body.secret` via `hmac.compare_digest`, resolves tenant by `athlete_id`, parses records into typed DTOs for drift detection (errors go to app logs, not Sentry). 5 delivery patterns documented: `records[]`, `activity`, `sportSettings[]`, top-level fields, empty notification. See `docs/INTERVALS_WEBHOOKS_RESEARCH.md` for full payload samples (10/10 event types researched).
 
-**Onboarding routing:** `bot/main.py:start` branches on `user.athlete_id` — new users get "🔗 Подключить Intervals.icu" WebApp button → `/settings`. `webapp/src/pages/Login.tsx:routeAfterLogin` sends users without `athlete_id` to `/settings`. Global auth gate in `App.tsx` blocks all data routes for unauthenticated users or users without `athlete_id` (issue #185 fix).
+**Onboarding routing:** `bot/handlers/account.py:start` branches on `user.athlete_id` — new users get "🔗 Подключить Intervals.icu" WebApp button → `/settings`. `webapp/src/pages/Login.tsx:routeAfterLogin` sends users without `athlete_id` to `/settings`. Global auth gate in `App.tsx` blocks all data routes for unauthenticated users or users without `athlete_id` (issue #185 fix).
 
 ---
 
