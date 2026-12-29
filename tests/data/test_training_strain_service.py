@@ -1,12 +1,20 @@
 """Tests for data/training_strain_service.py — fetch on a real DB, then the pure payload builders."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from data.db import Activity, User, Wellness, get_session
-from data.training_strain import ACUTE_WINDOW_DAYS, STRAIN_HISTORY_DAYS, classify_strain, compute_training_strain
+from data.db import Activity, ScheduledWorkout, User, Wellness, get_session
+from data.training_strain import (
+    ACUTE_WINDOW_DAYS,
+    STRAIN_HISTORY_DAYS,
+    TrainingStrainPoint,
+    classify_strain,
+    compute_training_strain,
+    strain_series,
+)
 from data.training_strain_service import TrainingStrainSnapshot, load_training_strain, to_card_payload, to_compact_block
 
 TODAY = date(2026, 12, 18)
@@ -19,6 +27,17 @@ def _activity(activity_id: str, days_ago: int, tss: float | None, user_id: int =
         start_date_local=(TODAY - timedelta(days=days_ago)).isoformat(),
         type="Run",
         moving_time=3600,
+        icu_training_load=tss,
+    )
+
+
+def _planned(workout_id: int, days_ahead: int, tss: float | None, user_id: int = 1) -> ScheduledWorkout:
+    return ScheduledWorkout(
+        id=workout_id,
+        user_id=user_id,
+        start_date_local=(TODAY + timedelta(days=days_ahead)).isoformat(),
+        category="WORKOUT",
+        type="Run",
         icu_training_load=tss,
     )
 
@@ -112,10 +131,57 @@ class TestDailyTss:
         assert await load_training_strain(1, today=TODAY, trend_days=8) == before
 
 
+class TestForecast:
+    async def _load(self, **kwargs) -> TrainingStrainSnapshot:
+        return await load_training_strain(1, today=TODAY, trend_days=8, loads=(50.0, 60.0), **kwargs)
+
+    async def test_empty_without_a_plan(self):
+        await _seed(_activity("a", 1, 50.0))
+        assert (await self._load(with_forecast=True)).forecast == ()
+
+    async def test_runs_from_tomorrow_to_the_last_planned_day(self):
+        await _seed(
+            _activity("a", 3, 80.0),
+            _activity("b", 0, 40.0),
+            _planned(1, 2, 60.0),
+            _planned(2, 2, 15.0),
+            _planned(3, 9, 90.0),
+        )
+        snapshot = await self._load(with_forecast=True)
+        daily = {
+            TODAY - timedelta(days=3): 80.0,
+            TODAY: 40.0,
+            TODAY + timedelta(days=2): 75.0,
+            TODAY + timedelta(days=9): 90.0,
+        }
+        expected = strain_series(daily, start=TODAY + timedelta(days=1), end=TODAY + timedelta(days=9))
+        assert [(p.dt, p.strain, p.monotony, p.weekly_load) for p in snapshot.forecast] == expected
+        assert len(snapshot.forecast) == 9
+
+    async def test_plan_changes_only_the_forecast(self):
+        """The trend, the bands and the daily bars stay as without the flag."""
+        await _seed(_activity("a", 1, 50.0), _planned(1, 1, 300.0))
+        plain, with_forecast = await self._load(), await self._load(with_forecast=True)
+        assert plain.forecast == ()
+        assert with_forecast.result == plain.result
+        assert with_forecast.daily_tss == plain.daily_tss
+        assert to_compact_block(with_forecast) == to_compact_block(plain)
+
+    async def test_ignored_plan_rows(self):
+        """Today's plan, a workout without a TSS and another user's plan."""
+        await _seed(User(id=2, chat_id="other_user", role="athlete"))
+        await _seed(_activity("a", 1, 50.0), _planned(1, 3, 60.0))
+        before = await self._load(with_forecast=True)
+        await _seed(_planned(2, 0, 100.0), _planned(3, 5, None), _planned(4, 7, 100.0, user_id=2))
+        assert await self._load(with_forecast=True) == before
+        assert before.forecast[-1].dt == TODAY + timedelta(days=3)
+
+
 class TestCardPayload:
     def test_shape(self):
         payload = to_card_payload(_snapshot({0: 70.04, 2: 30.0, 8: 40.0}, trend_days=30))
-        assert set(payload) == {"current", "daily_load_7d", "trend"}
+        assert set(payload) == {"current", "daily_load_7d", "trend", "forecast"}
+        assert payload["forecast"] == []
         assert set(payload["current"]) == {
             "strain",
             "monotony",
@@ -143,6 +209,20 @@ class TestCardPayload:
         last = payload["trend"][-1]
         assert (last["monotony"], last["zone"]) == (2.0, "building")
         assert last["zone"] == payload["current"]["zone"]
+
+    def test_forecast_point_has_the_trend_shape_and_the_bands_of_the_past(self):
+        snapshot = _snapshot({ago: 30.0 + (ago * 37) % 90 for ago in range(0, 120) if ago % 6})
+        bands = snapshot.result.bands
+        assert bands.source == "percentile"
+        points = tuple(
+            TrainingStrainPoint(dt=TODAY + timedelta(days=i), strain=strain, monotony=1.0, weekly_load=strain)
+            for i, strain in enumerate([bands.calm_max - 1, bands.calm_max, bands.hard_min], start=1)
+        )
+        payload = to_card_payload(replace(snapshot, forecast=points))
+        assert [p["zone"] for p in payload["forecast"]] == ["calm", "building", "overload"]
+        assert payload["forecast"][0]["date"] == (TODAY + timedelta(days=1)).isoformat()
+        assert set(payload["forecast"][0]) == set(payload["trend"][0])
+        assert payload["trend"][-1]["date"] == TODAY.isoformat()
 
 
 class TestCompactBlock:
