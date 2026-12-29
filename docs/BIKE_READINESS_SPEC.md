@@ -1,6 +1,6 @@
 # Bike Readiness — durability-aware bike-leg readiness widget
 
-> Status: 🔵 **Draft** — single-phase webapp widget. No new MCP tool, no morning report, no schema changes.
+> Status: 🟢 **Phase 1 live**, Phase 1.5 (ML predicted power) cancelled 2026-12 — webapp widget. No MCP tool yet (Phase 2, [#594](https://github.com/radikkhaziev/triathlon-agent/issues/594)), no morning report, no schema changes.
 >
 > Companion to [`MARATHON_SHAPE_SPEC.md`](MARATHON_SHAPE_SPEC.md) — the bike side of «am I ready for the race-leg».
 
@@ -8,9 +8,9 @@
 
 ## 1. Problem
 
-Для бега у нас есть `Marathon Shape` — volume + longjog в одном проценте. На велике аналогичной готовности нет, и в индустрии **общепринятого «Bike Shape %» не существует** (Runalyze явно отказались — см. §13; TrainingPeaks / Intervals.icu / Xert также не выпускают единого процента). Причина методологическая: distance на велике плохой прокси для базовой выносливости (60 км по горам ≠ 60 км в парке, indoor — distance фиктивна), поэтому индустрия меряет bike-готовность через **kJ/TSS + duration + decoupling**, а не через distance.
+Для бега у нас есть `Marathon Shape` — volume + longjog в одном проценте. На велике аналогичной готовности нет, и в индустрии **общепринятого «Bike Shape %» не существует** (Runalyze явно отказались — см. §14; TrainingPeaks / Intervals.icu / Xert также не выпускают единого процента). Причина методологическая: distance на велике плохой прокси для базовой выносливости (60 км по горам ≠ 60 км в парке, indoor — distance фиктивна), поэтому индустрия меряет bike-готовность через **kJ/TSS + duration + decoupling**, а не через distance.
 
-При этом у Радика конкретный продуктовый вопрос «хватит ли мне ножек на 90 км bike-leg в Кальяри 28 июня» — и текущий стек метрик (CTL_bike, Pa:Hr, EF) хорошо отвечает на него **по отдельности**, но не собран в одну карточку с явным verdict'ом. Виджет на `/progress` решает именно эту сборку, не вводя новой синтетической математики.
+При этом у Радика конкретный продуктовый вопрос «хватит ли мне ножек на 90 км bike-leg в Кальяри 28 июня» — и текущий стек метрик (CTL_bike, Pa:Hr, EF) хорошо отвечает на него **по отдельности**, но не собран в одну карточку с явным verdict'ом. Виджет на `/trends` решает именно эту сборку, не вводя новой синтетической математики.
 
 ### Declarative stance
 
@@ -26,18 +26,18 @@ Decision rule для будущих изменений: «если найдём 
 
 ## 2. Solution overview
 
-Виджет `BikeReadinessWidget` на `webapp/src/pages/Progress.tsx` при `sport='bike'`, разместить **после `ProgressionWidget`** (см. `Progress.tsx:77`). Виджет показывает:
+Виджет `BikeReadinessCard` в `webapp/src/pages/DashboardLoadTab.tsx` — на `/trends` при `sport='bike'`, **после `ZoneDistributionCard`** (см. §6). Виджет показывает:
 
 1. **Distance picker** — `Olympic / 70.3 / IM` (3 опции, default `70.3`).
 2. **Header verdict** — «Ready / Almost ready / Building for {distance}» по логике 3-сигнальной оценки.
-3. **Volume chart** — CTL_bike trend за 12 недель + horizontal annotation line на `target_ctl_for_distance`.
-4. **Components-блок** — три карточки: Volume (CTL_bike actual/target), Long ride (max ride duration за 4 нед / target), Durability (avg decoupling за 4 нед).
+3. **Volume chart** — CTL_bike trend за 12 недель + горизонтальная пунктирная линия на `target_ctl_for_distance`.
+4. **Components-блок** — три строки: Volume (CTL_bike actual/target), Long ride (max ride duration за 4 нед / target), Durability (median decoupling последних 5 валидных rides за 84 дня).
 
 Backend: один endpoint `GET /api/bike-readiness?weeks=12` отдаёт time-series для CTL chart'а + текущие значения трёх сигналов. Distance-specific targets — табличные (см. §3), вычисляются на клиенте.
 
 Никаких изменений схемы — читаем `wellness.sport_info` (CTL_bike), `activities` (longest ride), `activity_details.decoupling` (+ `is_valid_for_decoupling` filter).
 
-**Принципиальное решение:** виджет **не считает синтетический Bike Shape %**. Three signals + traffic-light verdict, без weighted-combo формулы. Обоснование см. §12 Considered alternatives — там же зафиксированы два отвергнутых варианта.
+**Принципиальное решение:** виджет **не считает синтетический Bike Shape %**. Three signals + traffic-light verdict, без weighted-combo формулы. Обоснование см. §14 Considered alternatives — там же зафиксированы два отвергнутых варианта.
 
 ---
 
@@ -47,7 +47,7 @@ Backend: один endpoint `GET /api/bike-readiness?weeks=12` отдаёт time-
 
 ### 3.1 Volume — CTL_bike
 
-Источник: `Wellness.sport_info` (JSON, заполняется из Intervals.icu pipeline) → `extract_sport_ctl(sport_info)["ride"]` из `data/utils.py:81`.
+Источник: `Wellness.sport_info` (JSON) → `extract_sport_ctl(sport_info)["ride"]` из `data/utils.py`. Per-sport CTL Intervals.icu не отдаёт: его считает `actor_recalc_sport_load` из сохранённых активностей, см. [`PER_SPORT_LOAD_SPEC.md`](PER_SPORT_LOAD_SPEC.md).
 
 ```python
 # За newest week_end в окне:
@@ -117,7 +117,7 @@ long_ride_ratio = longest_ride_hours / target_long_ride_hours(distance)
 
 **Olympic — informational only.** Threshold 1.5h осознанно низкий: bike-leg Olympic короткая, любой consistent rider (4+ часов в неделю) набирает 1.5h ride без специальных усилий. Signal **не дискриминирует** Olympic-ready vs не-готов — для коротких дистанций Volume и Durability сигналы информативнее. Снижать дальше (e.g. 1.2h = race duration) не имеет смысла — атлет на race-leg 1ч должен иметь long ride хотя бы 1.5x race. Олимпийку оставили в picker'е для completeness виджета (другие атлеты могут гоняться Olympic); если будет feedback что эта дистанция misleading — drop из picker'а в Phase 2.
 
-**Filter for «ride»:** `Activity.type IN ('Ride', 'VirtualRide')`, `is_race=False`. Race-effort исключаем — race это пиковая нагрузка, не индикатор тренировочной готовности (consistent с MS §7).
+**Filter for «ride»:** `Activity.type == "Ride"`, `is_race=False`. Тип нормализован при импорте (`normalize_sport`): `VirtualRide`, `GravelRide` и другие велотипы уже записаны как `Ride`. Race-effort исключаем — race это пиковая нагрузка, не индикатор тренировочной готовности. Marathon Shape с Phase 1.6 гонки включает (mirror Runalyze, решение D1.A); для bike upstream'а нет, поэтому здесь правило другое — см. B8 в §15.
 
 **Traffic light:**
 - 🟢 long_ride_ratio ≥ 1.00
@@ -126,7 +126,7 @@ long_ride_ratio = longest_ride_hours / target_long_ride_hours(distance)
 
 ### 3.3 Durability — median decoupling из последних 5 валидных rides
 
-**Переиспользуем** `compute_efficiency_trend(user_id, sport='bike', days_back=84, strict_filter=True)` из `mcp_server/tools/progress.py:99`. Эта функция уже возвращает `decoupling_trend` с фиксированной агрегацией:
+**Переиспользуем** `compute_efficiency_trend(user_id, sport='bike', days_back=84, strict_filter=True)` из `mcp_server/tools/progress.py`. Эта функция уже возвращает `decoupling_trend` с фиксированной агрегацией:
 
 ```python
 # Из существующего output:
@@ -139,14 +139,14 @@ decoupling_trend = {
 }
 ```
 
-`strict_filter=True` применяет `is_valid_for_decoupling` (VI ≤ 1.10, >70% Z1+Z2, ride ≥ 60 min, decoupling not NULL — `data/metrics.py:594`). `days_back=84` (12 недель) даёт окно для накопления как минимум 5 валидных rides — у атлета бывает sparse-неделя без long ride'а, 28-дневное окно слишком жёсткое.
+`strict_filter=True` применяет `is_valid_for_decoupling` (VI ≤ 1.10, >70% Z1+Z2, ride ≥ 60 min, decoupling not NULL — `data/metrics.py`). `days_back=84` (12 недель) даёт окно для накопления как минимум 5 валидных rides — у атлета бывает sparse-неделя без long ride'а, 28-дневное окно слишком жёсткое.
 
 **Не пишем свой SQL/Python pipeline для decoupling.** Переиспользуем existing helper, иначе разъедутся definitions «valid ride» в проекте.
 
 **Traffic light** — берём прямо `decoupling_trend.status` (already computed via `decoupling_status()` helper, thresholds 5% / 10% — consistent across project, см. `docs/knowledge/decoupling.md`):
-- 🟢 median ≤ 5.0
-- 🟡 5.0 < median ≤ 10.0
-- 🔴 median > 10.0
+- 🟢 |median| < 5.0
+- 🟡 5.0 ≤ |median| ≤ 10.0
+- 🔴 |median| > 10.0
 - ⚪ `decoupling_trend` отсутствует или `last_n=0` → «insufficient data», не учитывается в verdict'е
 
 ### 3.4 Header verdict logic
@@ -170,7 +170,7 @@ elif reds >= 1:
 elif greens == available:
     verdict = "ready"
     label = "Ready for {distance}"
-    subtext = "All signals on track ✓"
+    subtext = "All signals on track"
 else:
     verdict = "almost"
     label = "Almost ready for {distance}"
@@ -181,7 +181,7 @@ else:
 
 **Subtext под verdict'ом** — gradient information без extra verdict state (YYY и GGY оба «almost», но subtext различает «1 of 3» vs «2 of 3»). Это снимает claim что «almost — too broad»: верхняя категория одна, но точная диспозиция читается субтекстом.
 
-Цвет header'а — те же три (green / yellow / red), что у CTL-delta в `Dashboard.tsx:506-512` (consistent palette across the app).
+Цвет header'а — `VERDICT_COLOR` в `DashboardLoadTab.tsx`: общие токены `--color-status-green` / `-yellow` / `-red`, для `insufficient_data` — серый `--color-ink-dim`.
 
 ---
 
@@ -191,8 +191,8 @@ else:
 
 | Поле | Таблица | Колонка | Notes |
 |---|---|---|---|
-| CTL_bike per day | `wellness` | `sport_info` (JSON) | extracted via `extract_sport_ctl(sport_info)["ride"]`. **Sport key normalisation:** Intervals.icu может писать `"type": "Ride"`/`"Bike"`/`"bike"` в JSON entry — `extract_sport_ctl` нормализует через `SPORT_MAP.get(raw_type)` → всегда возвращает под ключом `"ride"`. Edge: missing field → `None` (handled). |
-| Bike activity | `activities` | `type`, `is_race`, `moving_time`, `start_date_local` | filter `type IN ('Ride','VirtualRide') AND is_race=False` |
+| CTL_bike per day | `wellness` | `sport_info` (JSON) | written by `actor_recalc_sport_load`, extracted via `extract_sport_ctl(sport_info)["ride"]`. **Sport key normalisation:** Intervals.icu может писать `"type": "Ride"`/`"Bike"`/`"bike"` в JSON entry — `extract_sport_ctl` нормализует через `SPORT_MAP.get(raw_type)` → всегда возвращает под ключом `"ride"`. Edge: missing field → `None` (handled). |
+| Bike activity | `activities` | `type`, `is_race`, `moving_time`, `start_date_local` | filter `type = 'Ride' AND is_race=False` (тип нормализован при импорте) |
 | Ride details for decoupling | `activity_details` | `decoupling`, `variability_index`, `hr_zone_times` | JOIN by `activity_id`. Filter via `is_valid_for_decoupling` |
 
 **Windows** (разные по rationale):
@@ -256,7 +256,7 @@ Newest first (consistent с `weekly_recap` и `marathon-shape`).
 
 **Реализация подсказок:**
 - CTL_bike per week — single query на `wellness` за `weeks` Sundays, parse JSON через `extract_sport_ctl`.
-- Longest ride — single query на `activities` `WHERE type IN ('Ride','VirtualRide') AND is_race=False AND start_date_local >= today-28d ORDER BY moving_time DESC LIMIT 1`.
+- Longest ride — single query на `activities` `WHERE type = 'Ride' AND is_race=False AND start_date_local >= today-28d ORDER BY moving_time DESC LIMIT 1`.
 - Decoupling **и** EF trend — **один вызов** `compute_efficiency_trend(user_id, sport='bike', days_back=84, group_by='week', strict_filter=True)`. Берём из его output'а: `decoupling_trend.{median, status, last_n}` для durability сигнала + `trend` (percentage) для `ef_trend_pct` supplementary. Не дублируем pipeline.
 
 Three signals → один endpoint, два запроса (wellness + activities) + один helper call (`compute_efficiency_trend`). Linear, без N+1.
@@ -265,59 +265,60 @@ Three signals → один endpoint, два запроса (wellness + activitie
 
 ## 6. Webapp widget
 
+`BikeReadinessCard` в `webapp/src/pages/DashboardLoadTab.tsx` — Halo-карточка на `/trends`. Данные — один запрос `GET /api/bike-readiness?weeks=12` при монтировании.
+
 ### Placement
 
-В `webapp/src/pages/Progress.tsx:77` после `<ProgressionWidget />` добавить:
+`BikeRunTrends`, после `ZoneDistributionCard`. Для бега на том же месте стоит Marathon Shape:
 
 ```tsx
-{sport === 'bike' && <BikeReadinessWidget />}
+<DecouplingCard data={data} />
+<ZoneDistributionCard sport={sport} />
+{sport === 'bike' ? <BikeReadinessCard /> : <MarathonShapeCard />}
+<EfDriftBlock sport={sport} />
 ```
 
 ### Layout
 
 ```
 ┌────────────────────────────────────────────────────┐
-│ Bike Readiness                                      │
-│ ┌──────────────────────────────────┐               │
-│ │  Olympic  |  70.3  |  IM         │               │
-│ └──────────────────────────────────┘               │
-│                                                     │
-│ Building for 70.3                                   │
-│ 2 of 3 signals on track                             │
-│                                                     │
-│ Predicted (70.3 bike):                              │
-│   Power   240W   (CI 230 – 250W)                    │
-│                                                     │
-│ ┌─ chart: CTL_bike, 12 weeks ─────────┐            │
-│ │ ───────────── target (50) ──────────│            │
+│ Bike Readiness (i)                                 │
+│                                                    │
+│ [ Olympic ]  [ 70.3 ]  [ IM ]                      │
+│                                                    │
+│ Building for 70.3                                  │
+│ 2 of 3 signals on track                            │
+│                                                    │
+│ ┌─ CTL Bike — 12 weeks ───────────────┐            │
+│ │ ─ ─ ─ ─ ─ ─ ─ ─ ─ [70.3 target 50] ─│            │
 │ │                          ▆▇▇        │            │
 │ │           ▃▄▅▅▆▆▆                   │            │
 │ └─────────────────────────────────────┘            │
-│                                                     │
-│ ┌─────────────────────────────────────┐            │
-│ │ 🟡 Volume      CTL 45 / 50   (90%)  │            │
-│ │ 🔴 Long ride   2:15 / 3:00   (75%)  │            │
-│ │ 🟢 Durability  Pa:Hr 4.2% (5 rides) │            │
-│ │    📈 EF trend +2.3% (12w)          │            │
-│ └─────────────────────────────────────┘            │
-└─────────────────────────────────────────────────────┘
+│ ────────────────────────────────────────────────── │
+│ 🟡 Volume                      CTL 45 / 50  (90%)  │
+│ 🔴 Long ride                  2:15 / 3:00  (75%)   │
+│ 🟢 Durability                Pa:Hr 4.2% (5 rides)  │
+│      EF trend +2.3% (12w)                          │
+└────────────────────────────────────────────────────┘
 ```
 
-Three signals → один red ⇒ verdict «Building for 70.3», subtext «2 of 3 signals on track» (volume + durability green/yellow, long ride red). Атлет видит, что именно подтянуть — long ride. Volume почти на месте, durability ок. EF trend supplementary sub-line под Durability — долгосрочное улучшение aerobic fitness (positive = improving). Predicted Power block — Phase 1.5 (см. §13).
+Three signals → один red ⇒ verdict «Building for 70.3», subtext «2 of 3 signals on track» (volume + durability green/yellow, long ride red). Атлет видит, что именно подтянуть — long ride.
 
 ### Components
 
-- **Distance picker** — `TabSwitcher` с тремя опциями (`Olympic` / `70.3` / `IM`), default `70.3`. State в виджете, не в роутинге.
-- **Header badge + subtext** — verdict text (Ready/Almost/Building/Insufficient) + соответствующий цвет (зелёный/жёлтый/красный/серый) + sub-line «N of M signals on track». При переключении дистанции пересчитывается клиентом без re-fetch'а.
-- **Predicted block** (Phase 1.5) — рядом с verdict'ом, под header'ом, перед chart'ом. Watts + CI для выбранной distance. Cold-start / below-acceptance — block скрывается. См. §13.
-- **Chart** — Chart.js line (как `EFChart`/`MarathonShapeWidget chart`). X = week_end (12 точек), Y = CTL_bike. Annotation plugin (уже импортирован в `Progress.tsx:24`) для horizontal `target_ctl` линии. Null-points (нет sport_info) — gap в линии. Annotation двигается при переключении дистанции — кривая не дрожит.
-- **Components-блок** — три строки, каждая с traffic-light dot, label, actual/target, и процентом-в-скобках. Цвет dot'а — current traffic light per signal. **Durability row** дополняется sub-line `📈 EF trend ±X.X% (12w)` — supplementary, не влияет на signal status, но complement к decoupling: decoupling = durability сегодня, EF trend = долгосрочное улучшение aerobic fitness через `compute_efficiency_trend.trend` (positive % = improving). Если `ef_trend_pct` null — sub-line скрыта.
+- **Info-подсказка** — `InfoIcon` у заголовка открывает `InfoPanel` с текстом `load.tip.bike_readiness` (i18n ru/en). Остальные подписи карточки — английские строки в коде.
+- **Distance picker** — три кнопки (`Olympic` / `70.3` / `IM`), активная залита зелёным, default `70.3`. State в карточке, не в роутинге.
+- **Verdict + subtext** — логика §3.4. Цели (`BR_TARGETS`), пороги (`BR_RATIO_GREEN` / `BR_RATIO_YELLOW`) и вердикт считает клиент, поэтому переключение дистанции не делает re-fetch.
+- **Chart** — `TargetLineChart`, inline SVG, общий с Marathon Shape. X = `week_end` (12 недель), Y = CTL_bike от нуля. Пунктирная линия с подписью «{distance} target {ctl}». Недели без CTL остаются без точки, линия соединяет соседние точки. Scrubber показывает дату и значение. Верх шкалы Y зависит от цели, поэтому при смене дистанции масштаб кривой может измениться.
+- **Три строки сигналов** — `SignalRow`: цветная точка, label, actual / target, процент в скобках (у Durability процента нет). Под Durability — sub-line «EF trend ±X.X% (12w)»: supplementary, не влияет на статус сигнала. Decoupling = durability сегодня, EF trend = долгосрочное улучшение aerobic fitness (`compute_efficiency_trend` → `trend`, positive % = improving). Если `ef_trend_pct` null — sub-line скрыта.
 
 ### Empty/edge states
 
-- **No bike activities за 28 дней** → Long ride card: «No bike rides last 28 days», Durability: «No valid rides». Volume может оставаться валидным (CTL обновляется в wellness даже без новых активностей через decay).
-- **No CTL_bike** (sport_info не заполнен, например, бэкфилл атлета) → chart показывает gap, Volume card: «CTL unavailable», verdict идёт по двум оставшимся сигналам.
-- **Все 3 сигнала insufficient** → header «Not enough data for {distance}», без цвета.
+- **Ответ ещё не пришёл или запрос упал** → карточка не рендерится.
+- **Нет поездок за 28 дней** → Long ride: «No rides last 28 days», сигнал `insufficient`. Durability смотрит на 84 дня и может оставаться валидной.
+- **Нет валидных поездок за 84 дня** → Durability: «No valid rides», сигнал `insufficient`.
+- **Нет CTL_bike на последнюю неделю** → Volume: «CTL unavailable», verdict идёт по двум оставшимся сигналам. Если CTL нет ни за одну из 12 недель — график скрыт.
+- **Два или три сигнала `insufficient`** → header «Not enough data for {distance}», серый, без subtext.
 
 ---
 
@@ -326,10 +327,10 @@ Three signals → один red ⇒ verdict «Building for 70.3», subtext «2 of
 | Случай | Поведение |
 |---|---|
 | `wellness.sport_info` NULL на week_end | Walk back до 7 дней, взять последнее значение. CTL медленно меняется (τ=42d), 7-дневный fallback безопасен. Если за 7d тоже нет — `ctl_bike: null` для этой недели. |
-| Бэкфилл атлета — sport_info неполный | Те же fallback'и. Chart покажет gap'ы, viewer-friendly. |
+| Бэкфилл атлета — sport_info неполный | Те же fallback'и. Недели без CTL остаются на графике без точки, линия соединяет соседние. |
 | Indoor ride (VirtualRide) без power — попадёт в `is_valid_for_decoupling`? | Да, если есть HR + decoupling рассчитан. Если decoupling NULL — отфильтруется. Existing contract. |
-| Race-effort `is_race=True` | **Исключаем** из всех компонентов (consistent c MS §7). Race ≠ training base. |
-| Athlete с CTL_bike=0 (после длинного перерыва) | Volume → 🔴, остальные сигналы могут быть insufficient (нет recent rides) → verdict «Building». |
+| Race-effort `is_race=True` | **Исключаем** из всех компонентов: race ≠ training base (B8 в §15). |
+| Athlete с CTL_bike=0 (после длинного перерыва) | Volume → 🔴. Есть данные хотя бы по одному из двух других сигналов → verdict «Building»; оба insufficient (нет recent rides) → «Not enough data» (§3.4). |
 | Outlier — одна 6-часовая туристическая поездка повышает long_ride | Не фильтруем. Это и есть нужное — атлет реально может проехать длинно. Если ровно один outlier и далее ничего — durability card покажет «1 ride» и atlete увидит контекст. |
 | FTP не задан → power-based durability невалидна? | Decoupling рассчитывается из HR drift (Pa:Hr), не требует FTP. Работает на HR-only rides. |
 
@@ -361,8 +362,11 @@ async def test_race_rides_excluded(client):
 async def test_decoupling_median_from_compute_efficiency_trend(client):
     """decoupling_median_pct === compute_efficiency_trend(...)['decoupling_trend']['median']."""
 
-async def test_decoupling_status_thresholds(client):
-    """status: green ≤5, yellow ≤10, red >10 — consistent с decoupling_status() helper."""
+async def test_decoupling_status_yellow_threshold(client):
+    """Yellow band follows the decoupling_status() helper (5–10%)."""
+
+async def test_decoupling_status_red_threshold(client):
+    """Median > 10 → red."""
 
 async def test_indoor_ride_counts_if_decoupling_present(client):
     """VirtualRide with valid decoupling included; without — excluded (via strict_filter)."""
@@ -375,6 +379,9 @@ async def test_per_user_scoping(client):
 
 async def test_ef_trend_pct_field_populated(client):
     """ef_trend_pct — number (percentage), не enum."""
+
+async def test_ef_trend_pct_null_when_insufficient(client):
+    """A single weekly EF sample → ef_trend_pct: null."""
 ```
 
 Pure-формул в этой спеке нет (всё распадается на DB-запросы + filter helpers), поэтому unit-тесты идут на API integration layer. Если в Phase 2 появится `data/bike_readiness.py` модуль — добавятся unit-тесты на pure helpers (target_ctl_for_distance, verdict logic).
@@ -385,11 +392,11 @@ Pure-формул в этой спеке нет (всё распадается �
 
 - **MCP tool `get_bike_readiness`** — viewer-only widget, AI не использует. Если в Phase 2 захочется отвечать «хватит ли мне ножек на 70.3» в чате — обёртка над тем же endpoint'ом, copy-paste из marathon_shape MCP wrapper.
 - **Интеграция в утренний отчёт / prompt enrichment** — после валидации виджета.
-- **Bike Shape % (single synthetic number)** — отвергнут, см. §12.
+- **Bike Shape % (single synthetic number)** — отвергнут, см. §14.
 - **5K bike / 100mi / Sprint** — picker сужен до Olympic/70.3/IM. Sprint bike-leg = 20 км, Olympic покрывает с запасом. 100mi gravel — out of scope для триатлета.
 - **FTP-derived target_ctl** — попытка параметризовать target_ctl от FTP не подкреплена литературой. Табличные значения проще и достаточны для три trifecta distances.
 - **Per-rider position adjustment (TT vs road vs MTB)** — too granular. Decoupling уже учитывает «как тело держит мощность», независимо от позиции.
-- **Calories / kJ as alternative volume metric** — CTL_bike сам по себе включает kJ-derived TSS через Intervals.icu pipeline, дублировать нет смысла.
+- **Calories / kJ as alternative volume metric** — CTL_bike считается из TSS поездок, который приходит из Intervals.icu; дублировать нет смысла.
 
 ---
 
@@ -397,7 +404,7 @@ Pure-формул в этой спеке нет (всё распадается �
 
 | Phase | Scope | Status |
 |---|---|---|
-| **1** | `GET /api/bike-readiness` endpoint + `BikeReadinessWidget` (verdict + chart + 3 signal cards + EF trend sub-line) + integration-тесты | ✅ done — BR-1…BR-4 landed 2026-05-15 |
+| **1** | `GET /api/bike-readiness` endpoint + `BikeReadinessCard` (verdict + chart + 3 signal rows + EF trend sub-line) + integration-тесты | ✅ done — BR-1…BR-4 landed 2026-05-15 |
 | **1.5** | ML Predicted Power block (`predict_splits_with_ci(sport='ride')` integration + Redis cache + uncertainty-aware UI) | ❌ cancelled 2026-12 — ML race projection removed |
 
 **Ordering:** Phase 1 ships first (core 3-signal readiness widget). Phase 1.5 добавляет Predicted Power block поверх — mirror MS Phase 1 → 1.5 history. Если 1.5 запустить до 1.5 — predicted без verdict не имеет actionable context.
@@ -405,7 +412,7 @@ Pure-формул в этой спеке нет (всё распадается �
 Phase 2 — только если явный запрос:
 - MCP tool wrapper для chat-/morning-доступа.
 - FTP-parameterised target_ctl (если table drift'ит на elite/beginner brackets).
-- Synthetic Bike Shape % (если виджет провалидируется и появится явная потребность в одной цифре для chart-trend'а — see §12, currently rejected).
+- Synthetic Bike Shape % (если виджет провалидируется и появится явная потребность в одной цифре для chart-trend'а — see §14, currently rejected).
 - Sport-Specific Readiness combo на одной странице (`BikeReadiness` + `MarathonShape` + (потенциально) `SwimReadiness` рядом).
 
 ---
@@ -415,13 +422,13 @@ Phase 2 — только если явный запрос:
 ### Phase 1 — core readiness ✅
 
 - [x] `GET /api/bike-readiness?weeks=12` возвращает 12 weekly buckets с `ctl_bike` + `current_components` (longest_ride, decoupling_median, decoupling_status, decoupling_n, ef_trend_pct).
-- [x] `BikeReadinessWidget` рендерится на `/progress` при `sport='bike'` после `ProgressionWidget`.
-- [x] Distance picker (`Olympic`/`70.3`/`IM`) переключает target для chart annotation и пересчитывает verdict в header без re-fetch'а.
+- [x] `BikeReadinessCard` рендерится на `/trends` при `sport='bike'` после `ZoneDistributionCard`.
+- [x] Distance picker (`Olympic`/`70.3`/`IM`) переключает target-линию графика и пересчитывает verdict в header без re-fetch'а.
 - [x] Header verdict следует логике §3.4: ≥1 red → Building, all green (из доступных) → Ready, иначе Almost ready. Subtext «N of M signals on track» под verdict'ом.
-- [x] Three components carry traffic-light dots: Volume / Long ride / Durability. Durability card имеет sub-line «📈 EF trend ±X.X% (12w)» если `ef_trend_pct` non-null.
-- [x] Chart показывает 12 точек с gap'ами для weeks без `sport_info.ride`.
+- [x] Three components carry traffic-light dots: Volume / Long ride / Durability. Durability имеет sub-line «EF trend ±X.X% (12w)» если `ef_trend_pct` non-null.
+- [x] Chart показывает 12 недель; weeks без `sport_info.ride` остаются без точки, линия соединяет соседние.
 - [x] При полном отсутствии bike-rides виджет рендерит «Not enough data» без crash'а.
-- [x] Race rides (`is_race=True`) НЕ входят в long_ride и avg_decoupling. Регрессионный `test_race_rides_excluded` (+ helper-level fix in `compute_efficiency_trend` — раньше races leaked through Durability, fixed 2026-05-15).
+- [x] Race rides (`is_race=True`) НЕ входят в long_ride и decoupling median. Регрессионный `test_race_rides_excluded` (+ helper-level fix in `compute_efficiency_trend` — раньше races leaked through Durability, fixed 2026-05-15).
 - [x] Tenant isolation: `user_id` фильтр на activities + activity_details + wellness, регрессионный `test_per_user_scoping`.
 - [x] Durability сигнал считается через `compute_efficiency_trend(sport='bike', strict_filter=True)` — `is_valid_for_decoupling` НЕ дублируется в `dashboard.py`, переиспользуется existing pipeline.
 
@@ -443,10 +450,10 @@ Phase 2 — только если явный запрос:
 
 ### Phase 1 punch-list ✅ (landed 2026-05-15)
 
-- [x] **BR-1 — `GET /api/bike-readiness` endpoint.** Single SQL query на `wellness` за 12 weeks (extract `sport_info.ride` per Sunday + 7d back-walk) + single query на `activities` за 28d (longest Ride, no race — `type == "Ride"` post-normalisation, see `data/intervals/dto.py:_normalize_type` for VirtualRide → Ride mapping) + single helper call `compute_efficiency_trend(sport='bike', days_back=84, strict_filter=True)`. Response shape per §5. `api/routers/dashboard.py:747-881`.
-- [x] **BR-2 — `BikeReadinessWidget` на Progress.tsx.** Distance picker + verdict badge + chart + 3 component cards + EF trend sub-line. Client-side computes traffic-light status + verdict + subtext «N of M signals on track» при переключении picker'а. Two-effect chart pattern (lifecycle + annotation patch) mirrors MarathonShapeWidget. `webapp/src/pages/Progress.tsx:886-1188`.
-- [x] **BR-3 — Integration tests.** 12 тестов в `tests/api/test_dashboard.py::TestBikeReadiness` + 3 helper-level regression tests в `tests/mcp/test_efficiency_trend.py` (race-exclusion in `compute_efficiency_trend`, since `strict_filter=True` alone wasn't dropping `is_race=True` activities — affects BR-1, `/api/progress`, and the AI MCP tool).
-- [x] **BR-4 — Empty/edge states.** «Not enough data» при insufficient signals, «No bike rides last 28 days» при пустом окне, «No valid rides» при NULL decoupling, chart hidden при полностью пустом `sport_info.ride`. Verified by `test_no_sport_info_returns_null_ctl` + `test_no_valid_rides_returns_null_decoupling`.
+- [x] **BR-1 — `GET /api/bike-readiness` endpoint.** Single SQL query на `wellness` за 12 weeks (extract `sport_info.ride` per Sunday + 7d back-walk) + single query на `activities` за 28d (longest Ride, no race — `type == "Ride"` post-normalisation, see `data/intervals/dto.py:_normalize_type` for VirtualRide → Ride mapping) + single helper call `compute_efficiency_trend(sport='bike', days_back=84, strict_filter=True)`. Response shape per §5. `api/routers/dashboard.py`, функция `bike_readiness`.
+- [x] **BR-2 — `BikeReadinessCard` в `webapp/src/pages/DashboardLoadTab.tsx`.** Distance picker + verdict headline + chart + 3 signal rows + EF trend sub-line. Client-side computes traffic-light status + verdict + subtext «N of M signals on track» при переключении picker'а. График — общий с `MarathonShapeCard` компонент `TargetLineChart` (inline SVG). После Halo-редизайна карточка собрана заново, расчёт сигналов перенесён без изменений.
+- [x] **BR-3 — Integration tests.** 14 тестов в `tests/api/test_dashboard.py::TestBikeReadiness` + 3 helper-level regression tests в `tests/mcp/test_efficiency_trend.py` (race-exclusion in `compute_efficiency_trend`, since `strict_filter=True` alone wasn't dropping `is_race=True` activities — affects BR-1, `/api/progress`, and the AI MCP tool).
+- [x] **BR-4 — Empty/edge states.** «Not enough data» при insufficient signals, «No rides last 28 days» при пустом окне, «No valid rides» при NULL decoupling, chart hidden при полностью пустом `sport_info.ride`. Verified by `test_no_sport_info_returns_null_ctl` + `test_no_valid_rides_returns_null_decoupling`.
 
 ### Phase 1.5 punch-list (отменена)
 
@@ -553,7 +560,7 @@ Wide-CI footnote (spread > 20% от center) — «model uncertainty high, limite
 
 Три подхода были рассмотрены. Этот раздел — audit trail для будущих контрибьюторов, чтобы не было соблазна «давайте лучше Bike Shape %».
 
-### 12.1 ✅ Combo-widget (chosen)
+### 14.1 ✅ Combo-widget (chosen)
 
 3 независимых сигнала (Volume / Long ride / Durability), verdict по traffic-light logic. Без synthetic %.
 
@@ -563,7 +570,7 @@ Wide-CI footnote (spread > 20% от center) — «model uncertainty high, limite
 - ✅ Низкий риск: не ввели новую формулу, которую нужно валидировать.
 - ❌ Нет single trend-line «насколько я в форме» как у Marathon Shape. Chart ограничен volume-метрикой (CTL_bike).
 
-### 12.2 ❌ Bike Shape % (single synthetic number) — rejected
+### 14.2 ❌ Bike Shape % (single synthetic number) — rejected
 
 ```
 shape_pct = 100 * (0.45 * ctl_ratio + 0.30 * long_ride_ratio + 0.25 * durability_score)
@@ -581,13 +588,13 @@ shape_pct = 100 * (0.45 * ctl_ratio + 0.30 * long_ride_ratio + 0.25 * durability
 
 **Почему отвергнут:** низкая валидируемость + риск дать атлету misleading цифру, которая снижается на таперинге.
 
-### 12.3 ❌ Hybrid (combo + synthetic %) — rejected
+### 14.3 ❌ Hybrid (combo + synthetic %) — rejected
 
-Combo-widget из 12.1 плюс одна цифра Bike Shape % из 12.2 наверху, chart по Shape %.
+Combo-widget из 14.1 плюс одна цифра Bike Shape % из 14.2 наверху, chart по Shape %.
 
 **Trade-offs:**
 - ✅ Best of both: видно и общую цифру, и breakdown.
-- ❌ Все минусы 12.2 остаются (синтетика, веса с потолка).
+- ❌ Все минусы 14.2 остаются (синтетика, веса с потолка).
 - ❌ UX-сложность: «у меня CTL ок и long ride ок, durability ок, а Bike Shape 78% — почему?» — расходящиеся подписи путают атлета.
 - ❌ Двойное обслуживание: и cards, и %. Любая доработка метрики — пересмотр обоих представлений.
 
@@ -610,7 +617,7 @@ Combo-widget из 12.1 плюс одна цифра Bike Shape % из 12.2 на�
 | **B5** | **Olympic distance kept (informational only)** | 2026-05-14 | Threshold 1.5h не дискриминирует (любой consistent rider clearит). Оставляем в picker'е для completeness виджета — другие атлеты могут гоняться Olympic. Если feedback что misleading — drop в Phase 2 (см. §3.2 disclaimer). |
 | **B6** | **Verdict subtext «N of M signals on track»** | 2026-05-14 | 4-state verdict (Ready/Almost/Building/Insufficient) огрубляет YYY vs GGY (оба → almost). Subtext gradient information без extra verdict state — UX simplicity сохранена. |
 | **B7** | **EF trend surface as supplementary, not signal** | 2026-05-14 | EF trend (от `compute_efficiency_trend`) — долгосрочное aerobic improvement. **Не** включать в traffic-light decision (durability — durability сегодня, EF — несколько месяцев). Render как sub-line под Durability card, не дублирует pipeline. |
-| **B8** | **Race-effort excluded from all signals** | 2026-05-14 | Race ≠ training base (consistent c MS §7 до Phase 1.6). Bike-races редкие, инфлюенс на 28d/84d медиану марginal. **Note:** если в Phase 2 MS-style alignment придёт идея «mirror Runalyze includes races» — для bike нет upstream, decision stays. Можем пересмотреть если найдём industry argument. |
+| **B8** | **Race-effort excluded from all signals** | 2026-05-14 | Race ≠ training base. Осознанное расхождение с Marathon Shape, который с Phase 1.6 гонки включает (D1.A). Bike-races редкие, инфлюенс на 28d/84d медиану марginal. Причина D1.A — mirror Runalyze, а для bike upstream'а нет, поэтому decision stays. Можем пересмотреть если найдём industry argument. |
 | **B9** | **Phase 1.5 ML Predicted Power** | 2026-05-14 | Symmetric MS Phase 1.5. `predict_splits_with_ci(sport='ride')` уже в pipeline, copy pattern. Actionable: race-day pacing band «target watts CI». Single value-add над industry baseline. |
 
 **Когда возвращаться к этому разделу:**
@@ -624,9 +631,9 @@ Combo-widget из 12.1 плюс одна цифра Bike Shape % из 12.2 на�
 
 - [`MARATHON_SHAPE_SPEC.md`](MARATHON_SHAPE_SPEC.md) — run-side parallel, similar layout pattern, тот же подход «pure helpers + REST + widget».
 - [Runalyze docs — нет аналога для bike](https://runalyze.com/help/article/marathon-shape) — Runalyze явно ограничен бегом.
-- `webapp/src/pages/Progress.tsx:77` — placement target (после `ProgressionWidget`).
-- `data/utils.py:81` — `extract_sport_ctl(sport_info)` per-sport CTL extractor.
-- `data/metrics.py:594` — `is_valid_for_decoupling(...)` filter contract.
-- `mcp_server/tools/progress.py:99` — `compute_efficiency_trend(user_id, sport, ...)` reusable helper для `ef_trend`.
-- `api/routers/dashboard.py:468` — `/api/marathon-shape` endpoint как референс для week-bucket pattern.
-- `data/db/activity.py:542-545` — `ActivityDetail.variability_index`, `efficiency_factor`, `decoupling`, `hr_zone_times`.
+- `webapp/src/pages/DashboardLoadTab.tsx` — `BikeReadinessCard`, таблица целей `BR_TARGETS`, `TargetLineChart`, `SignalRow`.
+- `data/utils.py` — `extract_sport_ctl(sport_info)` per-sport CTL extractor.
+- `data/metrics.py` — `is_valid_for_decoupling(...)` filter contract.
+- `mcp_server/tools/progress.py` — `compute_efficiency_trend(user_id, sport, ...)` reusable helper для `ef_trend`.
+- `api/routers/dashboard.py` — `bike_readiness` (`/api/bike-readiness`) и `marathon_shape` (`/api/marathon-shape`, референс для week-bucket pattern).
+- `data/db/activity.py` — `ActivityDetail.variability_index`, `efficiency_factor`, `decoupling`, `hr_zone_times`.
