@@ -365,9 +365,9 @@ function ZoneDistributionCard({ sport }: { sport: 'bike' | 'run' }) {
 
 // ---------------------------------------------------------------------------
 // 3c. Bike Readiness — 3-signal model (Volume / Long ride / Durability) with
-//     a distance-aware CTL target. Computation ported from Progress.tsx's
-//     `BikeReadinessWidget`; rendering rebuilt as a Halo card with an inline
-//     SVG CTL-trend chart.
+//     a distance-aware CTL target. Halo card with an inline SVG CTL-trend
+//     chart. Targets, thresholds and verdict have a Python mirror for the chat:
+//     `data/bike_readiness.py`. Change both together.
 // ---------------------------------------------------------------------------
 type BRDistance = 'Olympic' | '70.3' | 'IM'
 const BR_DISTANCES: BRDistance[] = ['Olympic', '70.3', 'IM']

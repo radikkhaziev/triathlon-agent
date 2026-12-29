@@ -62,6 +62,7 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "delete_race_goal",
         "generate_race_plan",
         "get_taper_plan",
+        "get_bike_readiness",
         "get_weekly_summary",
         "get_polarization_index",
     ],

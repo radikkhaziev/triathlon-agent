@@ -67,7 +67,7 @@ GET  /api/training-strain?period=3m     — Foster strain/monotony + ACWR (1m/3m
 GET  /api/endurance-score?period=3m     — Endurance Score (0..8000) + daily trend (1m/3m/6m/1y). Computed on the fly if today's snapshot is missing. See `docs/ENDURANCE_SCORE_SPEC.md`
 GET  /api/taper-plan                    — deterministic taper plan for the LoadDetail overlay, same envelope as the `get_taper_plan` MCP tool; `{available: false, reason}` without a future race or data
 GET  /api/marathon-shape?weeks=12       — weekly Marathon Shape %, Trends → Load (1-24 weeks)
-GET  /api/bike-readiness?weeks=12       — weekly bike CTL + current readiness signals: longest ride, decoupling, EF trend (1-24 weeks)
+GET  /api/bike-readiness?weeks=12       — weekly bike CTL + current readiness signals: longest ride, decoupling, EF trend (1-24 weeks). Same service as the `get_bike_readiness` MCP tool, which adds targets and a verdict
 GET  /api/sleep-trend?days=90           — sleep duration + score trend (1-365 days)
 GET  /api/body-trend?days=90            — weight / body fat / VO2max / steps trend (1-365 days)
 GET  /api/race-plan?goal_id=            — latest race execution plan of the goal, 404 if none. See `docs/RACE_PLAN_SPEC.md`

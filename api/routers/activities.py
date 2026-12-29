@@ -16,6 +16,7 @@ from data.db import (
     get_session,
 )
 from data.polarization_service import get_polarization_multi_window
+from data.progress_service import compute_activity_comparison, compute_efficiency_trend
 from data.utils import (
     format_duration,
     hrv_analysis_status,
@@ -23,7 +24,6 @@ from data.utils import (
     serialize_activity_hrv,
     training_load_source,
 )
-from mcp_server.tools.progress import compute_activity_comparison, compute_efficiency_trend
 from tasks.dto import local_today
 
 router = APIRouter()

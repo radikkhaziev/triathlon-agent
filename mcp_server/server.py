@@ -10,6 +10,7 @@ import mcp_server.tools.activities  # noqa: F401
 import mcp_server.tools.activity_details  # noqa: F401
 import mcp_server.tools.activity_hrv  # noqa: F401
 import mcp_server.tools.ai_workouts  # noqa: F401
+import mcp_server.tools.bike_readiness  # noqa: F401
 import mcp_server.tools.compliance  # noqa: F401
 import mcp_server.tools.ctl_prediction  # noqa: F401
 import mcp_server.tools.exercise_guidelines  # noqa: F401
