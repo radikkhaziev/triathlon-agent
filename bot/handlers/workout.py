@@ -72,7 +72,6 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
     await query.edit_message_reply_markup(reply_markup=None)
 
     context.user_data["workout_sport"] = sport
-    context.user_data["workout_messages"] = []
 
     now_local = local_now()
     target_date = now_local.date() + timedelta(days=1) if now_local.hour >= 19 else now_local.date()
@@ -110,7 +109,6 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
             )
         response_text = result.text
         tool_calls = result.tool_calls
-        context.user_data["workout_messages"].append({"role": "assistant", "content": response_text})
     except Exception:
         logger.exception("Workout generation failed")
         response_text = "Ошибка при генерации. Попробуй ещё раз или /cancel."
@@ -146,10 +144,13 @@ async def workout_sport_chosen(update: Update, context: ContextTypes.DEFAULT_TYP
 async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> int:
     """User sends text to refine the workout."""
     user_text = update.message.text
-    context.user_data.setdefault("workout_messages", [])
 
     sport = context.user_data.get("workout_sport", "Run")
-    prompt = f"[Контекст: создаём тренировку {sport}]\n\n{user_text}"
+    # The preview is requested in each message: without the flag ``suggest_workout`` writes to the calendar.
+    prompt = (
+        f"[Контекст: создаём тренировку {sport}. Только превью: suggest_workout с dry_run=True "
+        f"или compose_workout с push_to_intervals=False]\n\n{user_text}"
+    )
 
     response_text = ""
     tool_calls: list[dict] = []
@@ -164,7 +165,6 @@ async def workout_dialog_text(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
         response_text = result.text
         tool_calls = result.tool_calls
-        context.user_data["workout_messages"].append({"role": "assistant", "content": response_text})
     except Exception:
         logger.exception("Workout dialog error")
         response_text = "Ошибка. Попробуй ещё раз или /cancel."
@@ -221,7 +221,6 @@ async def workout_push(update: Update, context: ContextTypes.DEFAULT_TYPE, user:
     if not pending:
         await query.message.reply_text("Не нашёл черновик тренировки — сгенерируй её заново через /workout.")
         context.user_data.pop("workout_sport", None)
-        context.user_data.pop("workout_messages", None)
         return ConversationHandler.END
 
     tool_name = pending["name"]
@@ -233,7 +232,6 @@ async def workout_push(update: Update, context: ContextTypes.DEFAULT_TYPE, user:
             "Не могу отправить: внутренняя ошибка (неизвестный тип тренировки). " "Сгенерируй заново через /workout."
         )
         context.user_data.pop("workout_sport", None)
-        context.user_data.pop("workout_messages", None)
         return ConversationHandler.END
 
     try:
@@ -260,7 +258,6 @@ async def workout_push(update: Update, context: ContextTypes.DEFAULT_TYPE, user:
     await query.message.reply_text(response)
 
     context.user_data.pop("workout_sport", None)
-    context.user_data.pop("workout_messages", None)
     return ConversationHandler.END
 
 
@@ -277,7 +274,6 @@ async def workout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, use
     await query.message.reply_text(_("Отменено."))
 
     context.user_data.pop("workout_sport", None)
-    context.user_data.pop("workout_messages", None)
     return ConversationHandler.END
 
 
@@ -285,7 +281,6 @@ async def workout_cancel_command(update: Update, context: ContextTypes.DEFAULT_T
     """Cancel via /cancel command."""
     await update.message.reply_text(_("Создание тренировки отменено."))
     context.user_data.pop("workout_sport", None)
-    context.user_data.pop("workout_messages", None)
     context.user_data.pop("pending_workout", None)
     return ConversationHandler.END
 

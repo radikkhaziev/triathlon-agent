@@ -440,7 +440,7 @@
       "button": "Delete my data",
       "confirm_title": "Delete my data?",
       "erased_label": "We erase:",
-      "erased": "workouts and FIT files, wellness data, your plan and races, reports, mood check-ins, remembered facts, your name, username and profile photo. Intervals.icu is disconnected, the data there stays.",
+      "erased": "workouts and FIT files, wellness data, your plan and races, reports, the conversation with the bot, mood check-ins, remembered facts, your name, username and profile photo. Intervals.icu is disconnected, the data there stays.",
       "kept_label": "What stays:",
       "kept": "the account record with your Telegram ID, the donation history, the counters of AI requests, GitHub issues, server logs, and photos that you sent to the chat.",
       "irreversible": "You cannot undo this.",
@@ -635,7 +635,7 @@
   },
   "privacy": {
     "title": "Privacy policy",
-    "updated": "Updated December 28, 2026",
+    "updated": "Updated January 1, 2027",
     "back": "Home",
     "link": "Privacy policy",
     "contact_label": "Contact:",
@@ -652,7 +652,7 @@
         "items": [
           "Account: your Telegram ID, name, username, profile photo, language, and your age and sports if you set them.",
           "From Intervals.icu: workouts with their FIT files, your plan, races and goals, zones and thresholds, the time zone of your profile, and wellness data: HRV, resting heart rate, sleep, weight.",
-          "From the bot chat: mood check-ins, facts that the bot remembers about you (for example an injury or a schedule), race notes, and the photos that you send.",
+          "From the bot chat: the conversation (your messages and the answers of the bot), mood check-ins, facts that the bot remembers about you (for example an injury or a schedule), race notes, and the photos that you send.",
           "What we calculate: recovery and fitness scores, reports, recommendations, race plans.",
           "Service data: the time of your last action, counters of AI requests, and server logs. The logs include notifications from Intervals.icu with workout and wellness data."
         ]
@@ -660,7 +660,7 @@
       {
         "title": "Why we need it",
         "items": [
-          "To send reports, assess recovery, suggest and adapt workouts, and show charts.",
+          "To send reports, assess recovery, suggest and adapt workouts, show charts, and remember the last messages of the conversation.",
           "With your permission we also write to Intervals.icu: we add and change workouts in the calendar, update thresholds and zones, and can change the name and description of an activity."
         ]
       },
@@ -693,7 +693,7 @@
       {
         "title": "How to delete your data",
         "items": [
-          "Open Settings and press “Delete my data”. We disconnect Intervals.icu and erase your workouts, wellness data, plans, reports, mood check-ins, remembered facts, FIT files, profile photo, name, username and time zone.",
+          "Open Settings and press “Delete my data”. We disconnect Intervals.icu and erase your workouts, wellness data, plans, reports, the conversation with the bot, mood check-ins, remembered facts, FIT files, profile photo, name, username and time zone.",
           "What stays: the account record with your Telegram ID, language and dates, the donation history, the counters of AI requests, and GitHub issues.",
           "The button does not delete photos that you sent to the chat. These files are not linked to your account and open by a random link. To delete them, write to us with the date and time when you sent them.",
           "The button also does not erase server logs, error records in Sentry, data already sent to Anthropic, or data that Intervals.icu and Telegram store themselves."

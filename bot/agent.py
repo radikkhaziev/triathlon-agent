@@ -10,10 +10,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import anthropic
 import sentry_sdk
 
+from bot.chat_history import HISTORY_LIMIT, HISTORY_WINDOW, build_history
 from bot.prompts import get_static_system_prompt, render_athlete_block
 from bot.tool_filter import filter_tools, select_tool_groups
 from bot.tools import MCPClient
@@ -158,11 +160,25 @@ class ClaudeAgent:
         return "\n".join(text_blocks), total_usage, tool_calls, response.stop_reason
 
     @staticmethod
+    async def _load_history(user_id: int) -> tuple[list[dict], str | None]:
+        """Read the recent exchanges. Best-effort: without them the chat answers as before.
+
+        The log line carries no traceback, same as in ``_record_turn``.
+        """
+        try:
+            since = datetime.now(timezone.utc) - HISTORY_WINDOW
+            return build_history(await ChatTurn.get_recent(user_id, since=since, limit=HISTORY_LIMIT))
+        except Exception as exc:
+            logger.warning("Failed to load chat history for user %s: %s", user_id, type(exc).__name__)
+            return [], None
+
+    @staticmethod
     async def _record_turn(user_id: int, turn: dict, messages: list[dict], started: float, **outcome) -> None:
         """Save the exchange to ``chat_turns``. Best-effort: never breaks the chat.
 
         Tool calls are read from ``messages`` (the loop appends every assistant
         turn there), so a call that fails midway still keeps the tools it asked for.
+        Pass only the messages of this exchange, without the history.
         The log line carries no traceback: the Postgres ``DETAIL`` quotes the failing
         row, and that row holds the athlete's messages.
         """
@@ -198,7 +214,9 @@ class ClaudeAgent:
         tool_calls_filter: set[str] | None = None,
         source: str = "text",
     ) -> ChatResult:
-        """Handle a free-form chat message. Stateless: no conversation history.
+        """Handle a free-form chat message.
+
+        The recent exchanges of the athlete go before the message (``bot/chat_history.py``).
 
         Returns `ChatResult`. Tool calls are accumulated internally and exposed
         via `ChatResult.tool_calls` (replaces the previous `tool_calls_out`
@@ -227,8 +245,11 @@ class ClaudeAgent:
         tools = filter_tools(all_tools, groups)
         logger.info("Tool filtering: %d/%d tools, groups=%s", len(tools), len(all_tools), sorted(groups))
 
+        history, drafts_note = await self._load_history(user_id)
+
         if image_data:
-            content_blocks: list[dict] = [
+            content_blocks: list[dict] = [{"type": "text", "text": drafts_note}] if drafts_note else []
+            content_blocks.append(
                 {
                     "type": "image",
                     "source": {
@@ -236,8 +257,8 @@ class ClaudeAgent:
                         "media_type": image_media_type,
                         "data": base64.standard_b64encode(image_data).decode("ascii"),
                     },
-                },
-            ]
+                }
+            )
             text_part = user_message or ""
             if image_url:
                 text_part += f"\n\n[Uploaded screenshot]({image_url})"
@@ -247,13 +268,14 @@ class ClaudeAgent:
                 content_blocks.append(
                     {"type": "text", "text": "Пользователь отправил скриншот. Опиши что видишь и спроси чем помочь."}
                 )
-            messages: list[dict] = [{"role": "user", "content": content_blocks}]
+            content: str | list[dict] = content_blocks
         else:
-            messages = [{"role": "user", "content": user_message}]
+            content = f"{drafts_note}\n\n{user_message}" if drafts_note else user_message
+        messages = [*history, {"role": "user", "content": content}]
 
         turn = {
             "source": source,
-            "user_text": user_message,
+            "user_text": user_message,  # without the drafts note, or the notes would nest in the next history
             "has_image": image_data is not None,
             "tool_groups": sorted(groups),
             "model": self.model,
@@ -270,10 +292,11 @@ class ClaudeAgent:
                 tool_calls_filter=tool_calls_filter,
             )
         except Exception as exc:
-            await self._record_turn(user_id, turn, messages, started, error=f"{type(exc).__name__}: {exc}"[:500])
+            exchange = messages[len(history) :]
+            await self._record_turn(user_id, turn, exchange, started, error=f"{type(exc).__name__}: {exc}"[:500])
             raise
         outcome = {"bot_text": text or None, "stop_reason": stop_reason, **usage}
-        await self._record_turn(user_id, turn, messages, started, **outcome)
+        await self._record_turn(user_id, turn, messages[len(history) :], started, **outcome)
 
         nudge_boundary = False
         request_count = 0
