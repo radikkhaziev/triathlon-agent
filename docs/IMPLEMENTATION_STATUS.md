@@ -11,6 +11,25 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 
 ---
 
+## Short conversation history in the chat (#591, 2027-01-01)
+
+- **What changed** — before the new message, `ClaudeAgent.chat` sends up to 3 exchanges that are not older than 15 minutes, as `user` / `assistant` pairs. All five callers get the history: text, photo, `workout`, `workout_dialog`, `adapt`.
+- **Why 3 and 15** — production, 2026-12-22 to 2026-12-30: 68 exchanges of 6 users. The next message came within 15 minutes in 37 of them, and 26 of these 37 were not replies, so they had no context. The sample is small.
+- **Source** — `ChatTurn.get_recent` reads `chat_turns`. Exchanges with an `error` or without a `bot_text` are left out. No migration.
+- **Drafts** — the steps of a workout are in the tool input, not in the answer. The inputs of `suggest_workout`, `compose_workout` and `suggest_race` go as one service note in the new user message; the last call wins for the same calendar event: day and sport for `suggest_workout`, day and name for `compose_workout`, day and category for `suggest_race`.
+- **Limits** — 2000 characters for each text. The answer keeps its start, the message keeps its end, because a reply quote comes first. The JSON of a draft is not cut.
+- **Preview flags** — `dry_run=True` and `push_to_intervals=False` of a workout are not in the note (`push_to_intervals=True` stays: the workout is in the calendar), and a message from `/workout` or from the adapt button has a mark that its preview request applies only to that message. The free chat has no «Отправить» button for a workout, so a repeated flag would leave the calendar unchanged. The `/workout` dialog now asks for a preview in each message.
+- **Photo** — the history has a note instead of the photo: `chat_turns` has no image.
+- **Log** — `chat_turns.user_text` and the keyword filter get the raw message. `_record_turn` gets only the messages of the current exchange.
+- **Failure** — if the history cannot be read, the chat answers without it and logs one line without the error text.
+- **Cost** — the history is not cached and goes with each API call of the tool loop. Compare `input_tokens` in `chat_turns` before and after the deploy.
+- **Known limits** — a reply to the previous answer sends that answer twice. The note shows inputs, not results: a rejected, sent or cancelled draft looks the same. Two messages sent at the same time do not see each other. The keyword filter reads only the new message: after «создай ramp тест» the answer «на завтра» has no `admin` tools.
+- **Removed** — `context.user_data["workout_messages"]`: it was written and never read.
+- **Texts** — the welcome message after the onboarding said that the context is not kept; now it names the 15 minutes. The privacy policy names the conversation in three places: what we store, why, and what the deletion erases. The delete button in the settings and the summary before the Intervals.icu connection name it too.
+- **Tests** — `tests/db/test_chat_turn.py`, `tests/bot/test_chat_history.py`, `tests/ai/test_chat.py::TestChatHistory`, `tests/bot/test_undo_button.py::TestHandlersShowTurnUndo::test_workout_dialog_asks_for_a_preview`.
+
+---
+
 ## MCP tool `get_bike_readiness` (#594, 2026-12-29)
 
 - **Tool** — `get_bike_readiness(distance)` answers «am I ready for the bike leg» in the chat. `distance` is `Olympic`, `70.3` (default) or `IM`. The answer has the current numbers, the targets, the status of each signal and the verdict.
@@ -503,14 +522,14 @@ If `final_min - report_min` is about the same as the time from `report_at` to `l
 
 ## Chat exchanges are stored for analysis (2026-12-22)
 
-Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Приложение таблицу не читает, анализ — через `psql`.
+Каждый обмен в чате пишется в `chat_turns`: что прислал атлет, что ответил бот, какие инструменты вызвала модель. Анализ — через `psql`; с #591 чат читает последние обмены как историю.
 
-- **`ChatTurn`** (`data/db/tracking.py`, миграция `d1e2f3a4b5c6`) — строка на обмен, а не на сообщение: чат без истории. `tool_calls` хранит имена и входные параметры, без результатов. `prompt_hash` — первые 12 символов SHA-256 статического промпта, чтобы сравнивать ответы до и после правки.
+- **`ChatTurn`** (`data/db/tracking.py`, миграция `d1e2f3a4b5c6`) — строка на обмен, а не на сообщение. `tool_calls` хранит имена и входные параметры, без результатов. `prompt_hash` — первые 12 символов SHA-256 статического промпта, чтобы сравнивать ответы до и после правки.
 - **Запись** — `ClaudeAgent._record_turn` из `ClaudeAgent.chat`, после цикла tool-use и при его падении (`error`, `bot_text IS NULL`, токены `NULL`). Сбой до цикла (`render_athlete_block`, `list_tools`) строки не оставляет, `latency_ms` считает только цикл. Сбой записи логируется одной строкой без traceback: `DETAIL` от Postgres содержит значения строки, а это текст переписки. Инструменты берутся из `messages`, поэтому `tool_calls_filter` вызывающего на лог не влияет.
 - **`source`** — `text`, `photo` и `workout_dialog` написал атлет; `workout` и `adapt` — промпт собрал хендлер. `user_text` — текст, как он ушёл в модель, вместе с префиксами `[В ответ на: …]` и `[Контекст: …]`.
 - **Фото** — только флаг `has_image`, без ссылки: политика приватности говорит, что файлы фото не связаны с аккаунтом.
 - **Срок хранения** не ограничен. Таблица в `ERASED_BY_USER`: запрос на удаление данных стирает и её.
-- **Не сделано:** текст политики приватности (`privacy` в `webapp/src/i18n/*.json`) про хранение переписки не говорит — решение владельца.
+- **Политика приватности** — про хранение переписки говорит с #591.
 - **Tests:** `tests/ai/test_chat.py::TestChatTurnLog`, `tests/db/test_account_deletion.py`.
 
 ---

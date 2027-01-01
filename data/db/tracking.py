@@ -96,7 +96,8 @@ class MoodCheckin(Base):
 class ChatTurn(Base):
     """One chat exchange: what the athlete sent and what the bot answered.
 
-    Written by ``ClaudeAgent.chat`` for offline analysis, never read by the app.
+    Written by ``ClaudeAgent.chat`` for offline analysis. The chat itself reads only the
+    last few exchanges (``get_recent``) as the conversation history.
     No retention limit; the rows go with the athlete's data deletion request.
     """
 
@@ -110,7 +111,7 @@ class ChatTurn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     # Typed by the athlete: "text", "photo", "workout_dialog". Prompt built by a handler: "workout", "adapt".
     source: Mapped[str] = mapped_column(String, nullable=False)
-    user_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # as sent to the model, with reply context
+    user_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # with reply context, without the drafts note
     has_image: Mapped[bool] = mapped_column(Boolean, nullable=False)  # no link: photos stay unlinked
     bot_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # NULL: no text blocks or the call failed
     tool_calls: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)  # [{"name", "input"}], no results
@@ -131,6 +132,18 @@ class ChatTurn(Base):
     async def record(cls, user_id: int, *, session: AsyncSession, **fields) -> None:
         session.add(cls(user_id=user_id, **fields))
         await session.commit()
+
+    @classmethod
+    @with_session
+    async def get_recent(cls, user_id: int, since: datetime, limit: int, *, session: AsyncSession) -> list[ChatTurn]:
+        """Return the last ``limit`` answered exchanges not older than ``since``, oldest first."""
+        result = await session.execute(
+            select(cls)
+            .where(cls.user_id == user_id, cls.created_at >= since, cls.bot_text.is_not(None), cls.error.is_(None))
+            .order_by(cls.created_at.desc(), cls.id.desc())
+            .limit(limit)
+        )
+        return list(reversed(result.scalars().all()))
 
 
 class ApiUsageDaily(Base):

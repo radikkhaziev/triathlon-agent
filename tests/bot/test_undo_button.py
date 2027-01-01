@@ -546,6 +546,16 @@ class TestHandlersShowTurnUndo:
         assert _callbacks(message.reply_text.await_args.kwargs["reply_markup"]) == [_UNDO_CALLBACK_DATA]
         assert "pending_race" not in ctx.user_data
 
+    async def test_workout_dialog_asks_for_a_preview(self, monkeypatch, tmp_path):
+        """``suggest_workout`` writes to the calendar by default, and the dialog confirms with a button."""
+        ctx = MagicMock(user_data={"workout_sport": "Run"})
+
+        chat, _ = await self._run_turn(workout_dialog_text, ctx, [], monkeypatch, tmp_path)
+
+        prompt = chat.await_args.args[0]
+        assert "dry_run=True" in prompt and "push_to_intervals=False" in prompt
+        assert prompt.endswith("\n\nhi")
+
     async def test_photo_lands_in_project_static(self, monkeypatch, tmp_path):
         """The upload directory is ``static/uploads`` at the project root: the API serves it from there."""
         await self._run_turn(handle_photo_message, MagicMock(user_data={}), [], monkeypatch, tmp_path)

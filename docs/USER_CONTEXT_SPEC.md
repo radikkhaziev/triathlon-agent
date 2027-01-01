@@ -27,6 +27,8 @@
 
 ## 1. Мотивация
 
+> С #591 (2027-01-01) чат видит до 3 последних обменов за 15 минут (`bot/chat_history.py`). Ниже — состояние до фактов; на срок в дни и недели короткая история не влияет.
+
 Сейчас чат stateless: Claude каждое сообщение начинает «с чистого листа» + reply-context. Если атлет пишет «опять колено болит» — бот не знает, что неделю назад обсуждали ту же жалобу, и начинает диалог заново. Цели из `athlete_goals` подгружаются через MCP resource `athlete://goal`, но остальной контекст (травмы, работа, ограничения по времени, стиль тренировок, семья) нигде не хранится.
 
 `data/db/mood_checkins.py` — не подходит: это структурированные 1–5 шкалы, а нужны свободно-текстовые факты с темой.
@@ -384,7 +386,7 @@ cached_system = [
 | `cap_evictions_per_week` | count `deactivated_reason IN ('topic_cap', 'hard_cap')` | Высокий rate на одном topic → увеличить N с 3 до 5, или это спам от Claude. |
 | `expired_per_week` | count `deactivated_reason='expired'`, `deactivated_at >= now()-7d` (поле `expired_7d`) | Сколько фактов ушло по TTL. Отдельно от `cap_evictions`: истечение — норма, а не давление на cap. |
 | `fact_citation_rate` ⚠ best-effort | heuristic: count сообщений, где в ответе Claude встречается substring любого активного факта / total chat messages | Proxy для «факты реально используются». **Подводные камни:** Claude парафразит («болит колено» → «травма ноги») — substring match промахнётся. Метрика low-signal, **не используется** для gating-решений (вроде «выключить facts-блок»), только как лёгкий sanity check. Альтернатива (структурный `cited_fact_ids` в ответе) меняет chat-protocol — откладываем. |
-| `cache_hit_rate_chat` | `api_usage_daily.cache_read_tokens / input_tokens` по чат-вызовам | Хотим ≥70% на активных диалогах. Падение после релиза = facts-блок ломает кэш (порядок блоков кривой). |
+| `cache_hit_rate_chat` | `api_usage_daily.cache_read_tokens / input_tokens` по чат-вызовам | Хотим ≥70% на активных диалогах. Падение после релиза = facts-блок ломает кэш (порядок блоков кривой). С #591 история чата добавляет некэшируемые токены, поэтому метрика ниже и без поломки кэша. |
 | `tool_facts_per_100_msgs` | `facts_written / chat_messages * 100` за 30 дней, **только если `chat_messages >= 100`** | **Триггер Phase 2**: если ratio <3 при достаточной выборке — Claude не зовёт tool, пора включать extractor (см. §11.3). |
 
 ### Где хранить
