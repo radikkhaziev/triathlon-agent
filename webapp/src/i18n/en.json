@@ -473,7 +473,7 @@
     "scope_wellness": "Read HRV, RHR, sleep, weight",
     "scope_calendar": "Schedule races and plan blocks",
     "scope_settings": "Update FTP / LTHR / CSS when they change",
-    "privacy": "We store a copy of your data: workouts with their files, wellness data and facts from the chat. The AI model Claude prepares reports and answers, so we send data to Anthropic. We keep your data until you delete it in Settings. Donations are optional.",
+    "privacy": "We store a copy of your data: workouts with their files, wellness data, the conversation with the bot and facts from it. The AI model Claude prepares reports and answers, so we send data to Anthropic. We keep your data until you delete it in Settings. Donations are optional.",
     "signup_prefix": "Don't have an account?",
     "signup_link": "Sign up at intervals.icu · free"
   },
