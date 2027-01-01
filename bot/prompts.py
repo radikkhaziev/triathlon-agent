@@ -361,6 +361,19 @@ the bike leg of a triathlon), or offer `generate_race_plan`.
 """.strip()
 
 
+# Chat history notes (bot/chat_history.py). They go to ``messages``, not to the cached system prompt.
+HISTORY_PHOTO_NOTE = "[The athlete sent a photo with this message. The photo is no longer available.]"
+
+HISTORY_PREVIEW_NOTE = "[The bot asked for the preview in this message. The request applies only to this message.]"
+
+HISTORY_DRAFTS_NOTE = """\
+[Service note, not written by the athlete. These are the inputs of your recent workout and race tool calls,
+without the results and the workout preview flags: a call may have failed, and the athlete may have confirmed
+or cancelled a draft with a button.
+If the athlete asks to change one of them, start from its input.
+{drafts}]"""
+
+
 _ATHLETE_BLOCK_TEMPLATE = """\
 Today's date: {today}
 

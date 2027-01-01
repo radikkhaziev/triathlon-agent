@@ -1,5 +1,6 @@
 """Tests for MCP Phase 3: Free-form Telegram chat."""
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -182,6 +183,146 @@ class TestChatTurnLog:
             result = await agent.chat("Вопрос", user_id=1)
 
         assert result.text == "Ответ"
+
+
+# ---------------------------------------------------------------------------
+# Conversation history — recent chat_turns go before the new message
+# ---------------------------------------------------------------------------
+
+
+async def _add_turn(minutes_ago, user_text, bot_text="Ответ", **fields):
+    row = {
+        "source": "text",
+        "user_text": user_text,
+        "has_image": False,
+        "bot_text": bot_text,
+        "tool_calls": [],
+        "tool_groups": [],
+        "model": "m",
+        "prompt_hash": "h",
+        "latency_ms": 1,
+        "created_at": datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+    }
+    await ChatTurn.record(1, **(row | fields))
+
+
+def _capture_first_messages(agent) -> list:
+    """The tool loop appends to the same list, so copy it at the first API call."""
+    captured: list = []
+    responses = agent.client.messages.create.side_effect
+
+    async def _create(**kwargs):
+        if not captured:
+            captured.extend(kwargs["messages"])
+        return next(responses)
+
+    agent.client.messages.create = AsyncMock(side_effect=_create)
+    return captured
+
+
+_DRAFT = {
+    "name": "suggest_workout",
+    "input": {"sport": "Run", "target_date": "2027-01-02", "steps": [{"text": "Tempo", "duration": 1234}]},
+}
+
+
+class TestChatHistory:
+    async def test_recent_exchanges_go_before_the_message(self):
+        await _add_turn(10, "первый", "ответ 1")
+        await _add_turn(5, "второй", "ответ 2")
+        agent = _make_agent(_make_text_response("Ок"))
+        messages = _capture_first_messages(agent)
+
+        with _mcp_patch():
+            await agent.chat("а если полегче?", user_id=1)
+
+        assert [(m["role"], m["content"]) for m in messages] == [
+            ("user", "первый"),
+            ("assistant", "ответ 1"),
+            ("user", "второй"),
+            ("assistant", "ответ 2"),
+            ("user", "а если полегче?"),
+        ]
+
+    async def test_old_failed_and_unanswered_exchanges_are_left_out(self):
+        await _add_turn(16, "старый")
+        await _add_turn(3, "ошибка", None, error="RuntimeError: overloaded")
+        await _add_turn(2, "без ответа", None)
+        agent = _make_agent(_make_text_response("Ок"))
+        messages = _capture_first_messages(agent)
+
+        with _mcp_patch():
+            await agent.chat("Вопрос", user_id=1)
+
+        assert messages == [{"role": "user", "content": "Вопрос"}]
+
+    @pytest.mark.parametrize("source", ["text", "workout_dialog"])
+    async def test_message_carries_the_steps_of_the_last_draft(self, source):
+        await _add_turn(1, "дай бег", tool_calls=[_DRAFT])
+        agent = _make_agent(_make_text_response("Ок"))
+        messages = _capture_first_messages(agent)
+
+        with _mcp_patch():
+            await agent.chat("сделай полегче", user_id=1, source=source)
+
+        assert '"duration": 1234' in messages[-1]["content"]
+        assert messages[-1]["content"].endswith("\n\nсделай полегче")
+
+    async def test_exchange_with_history_is_stored_without_it(self):
+        """The log keeps the raw message and only the tools of this exchange."""
+        await _add_turn(1, "дай бег", tool_calls=[_DRAFT])
+        tool_use = SimpleNamespace(type="tool_use", id="t1", name="get_recovery", input={})
+        first = _make_text_response("")
+        first.stop_reason, first.content = "tool_use", [tool_use]
+        agent = _make_agent(first, _make_text_response("Готово"))
+
+        with _mcp_patch(), patch("bot.agent.select_tool_groups", return_value={"core"}) as select_groups:
+            await agent.chat("сделай полегче", user_id=1)
+
+        _, turn = await _turns()
+        assert (turn.user_text, turn.bot_text) == ("сделай полегче", "Готово")
+        assert turn.tool_calls == [{"name": "get_recovery", "input": {}}]
+        select_groups.assert_called_once_with("сделай полегче")
+
+    async def test_failed_exchange_with_history_is_stored(self):
+        await _add_turn(1, "первый")
+        agent = _make_agent(RuntimeError("overloaded"))
+
+        with _mcp_patch(), pytest.raises(RuntimeError):
+            await agent.chat("второй", user_id=1)
+
+        _, turn = await _turns()
+        assert (turn.user_text, turn.tool_calls, turn.error) == ("второй", [], "RuntimeError: overloaded")
+
+    async def test_photo_message_keeps_the_draft_in_its_own_block(self):
+        await _add_turn(1, "дай бег", tool_calls=[_DRAFT])
+        agent = _make_agent(_make_text_response("Ок"))
+        messages = _capture_first_messages(agent)
+
+        with _mcp_patch():
+            await agent.chat("вот так", user_id=1, image_data=b"jpg")
+
+        note, image, text = messages[-1]["content"]
+        assert (note["type"], image["type"], text["text"]) == ("text", "image", "вот так")
+        assert '"duration": 1234' in note["text"]
+
+    async def test_history_failure_does_not_break_the_chat(self):
+        """The log line has no error text: a database error can quote the messages."""
+        agent = _make_agent(_make_text_response("Ответ"))
+        messages = _capture_first_messages(agent)
+        failure = AsyncMock(side_effect=RuntimeError("private text"))
+
+        with (
+            _mcp_patch(),
+            patch("bot.agent.ChatTurn.get_recent", new=failure),
+            patch("bot.agent.logger.warning") as warning,
+        ):
+            result = await agent.chat("Вопрос", user_id=1)
+
+        assert result.text == "Ответ"
+        assert messages == [{"role": "user", "content": "Вопрос"}]
+        warning.assert_called_once()
+        assert "private text" not in str(warning.call_args)
 
 
 # ---------------------------------------------------------------------------

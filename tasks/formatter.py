@@ -1070,15 +1070,16 @@ def build_onboarding_hey_message() -> str:
     sent a single chat message in 24-48h (issue #258). i18n via the active
     contextvar — caller must ``set_language(user.language)`` first.
 
-    The body deliberately spells out the chat mental model (stateless per
-    message + Reply continues + long-term facts) since it's non-obvious and
-    affects how the athlete writes their first message.
+    The body deliberately spells out the chat mental model (short history,
+    see ``HISTORY_WINDOW`` in ``bot/chat_history.py`` + Reply goes back to a
+    message + long-term facts) since it's non-obvious and affects how the
+    athlete writes their first message.
     """
     return _(
         "👋 Привет! Готов помочь с тренировками и восстановлением.\n\n"
         "⚙️ Как со мной работать:\n"
-        "• каждое сообщение — отдельный диалог (контекст не тянется)\n"
-        "• Reply на моё сообщение — продолжает разговор\n"
+        "• помню последние сообщения, если пауза не больше 15 минут\n"
+        "• Reply на моё сообщение — вернёт к нему разговор\n"
         "• важные факты (травмы, график) я запоминаю\n\n"
         "Пробуй!"
     )

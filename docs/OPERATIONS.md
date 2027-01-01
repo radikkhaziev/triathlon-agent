@@ -36,7 +36,7 @@ Commands use `@athlete_required` (needs `athlete_id`) or `@user_required` (any e
 /silent     — toggle silent mode (@user_required — works for viewers too)
 /whoami     — show current user info (chat_id, role)
 /donate     — voluntary support via Telegram Stars (XTR), 3 tiers (50/200/500)
-<text>      — free-form AI chat (stateless, tool-use via MCP, per-user token). Triggers `suggest_race` preview+confirm for race-creation requests.
+<text>      — free-form AI chat (history of up to 3 exchanges from the last 15 minutes, tool-use via MCP, per-user token). Triggers `suggest_race` preview+confirm for race-creation requests.
 <photo>     — AI chat with vision (base64 image + caption). Same `suggest_race` preview+confirm flow as `<text>`.
 <reply>     — reply context included as "[В ответ на: ...]"
 ```
