@@ -25,7 +25,7 @@ All core modules done. Multi-tenant Phase 1.3 complete (per-user MCP auth, conte
 - **Cost** — the history is not cached and goes with each API call of the tool loop. Compare `input_tokens` in `chat_turns` before and after the deploy.
 - **Known limits** — a reply to the previous answer sends that answer twice. The note shows inputs, not results: a rejected, sent or cancelled draft looks the same. Two messages sent at the same time do not see each other. The keyword filter reads only the new message: after «создай ramp тест» the answer «на завтра» has no `admin` tools.
 - **Removed** — `context.user_data["workout_messages"]`: it was written and never read.
-- **Texts** — the welcome message after the onboarding said that the context is not kept; now it names the 15 minutes. The privacy policy names the conversation in three places: what we store, why, and what the deletion erases. The delete button in the settings names it too.
+- **Texts** — the welcome message after the onboarding said that the context is not kept; now it names the 15 minutes. The privacy policy names the conversation in three places: what we store, why, and what the deletion erases. The delete button in the settings and the summary before the Intervals.icu connection name it too.
 - **Tests** — `tests/db/test_chat_turn.py`, `tests/bot/test_chat_history.py`, `tests/ai/test_chat.py::TestChatHistory`, `tests/bot/test_undo_button.py::TestHandlersShowTurnUndo::test_workout_dialog_asks_for_a_preview`.
 
 ---
