@@ -73,12 +73,14 @@ def test_draft_note_has_the_whole_input():
     ("tool", "flag", "kept"),
     [
         ("suggest_workout", {"dry_run": True}, False),
+        ("suggest_workout", {"dry_run": False}, True),
         ("compose_workout", {"push_to_intervals": False}, False),
+        ("compose_workout", {"push_to_intervals": True}, True),
         ("suggest_race", {"dry_run": True}, True),
     ],
 )
 def test_workout_preview_flag_is_left_out(tool, flag, kept):
-    """The free chat has no "send" button for a workout preview, only for a race."""
+    """The free chat has no "send" button for a workout preview, only for a race. A pushed workout keeps its flag."""
     call = {"name": tool, "input": {"name": "Easy", **flag}}
     _, note = build_history([_turn(tool_calls=[call])])
 
@@ -100,6 +102,29 @@ def test_later_draft_replaces_the_same_day_and_sport():
 
     assert "Hard" not in note
     assert note.index("Bike") < note.index("Easier")
+
+
+def test_composed_workouts_of_one_day_differ_by_name():
+    """The calendar event of ``compose_workout`` is found by the day and the name."""
+    first = _turn(tool_calls=[_workout(name="Core", tool="compose_workout", sport="Other")])
+    second = _turn(tool_calls=[_workout(name="Mobility", tool="compose_workout", sport="Other")])
+    _, note = build_history([first, second, first])
+
+    assert note.count("- compose_workout: ") == 2
+    assert note.index("Mobility") < note.index("Core")
+
+
+def test_suggested_sport_ignores_the_case():
+    turns = [_turn(tool_calls=[_workout(name="Hard", sport="Run"), _workout(name="Easier", sport="run")])]
+    assert "Hard" not in build_history(turns)[1]
+
+
+def test_races_of_one_day_differ_by_category():
+    races = [
+        {"name": "suggest_race", "input": {"name": "Relay", "dt": "2027-05-01", "sport": "Run", "category": category}}
+        for category in ("RACE_A", "RACE_B", "RACE_B")
+    ]
+    assert build_history([_turn(tool_calls=races)])[1].count("- suggest_race: ") == 2
 
 
 def test_week_plan_stays_whole():

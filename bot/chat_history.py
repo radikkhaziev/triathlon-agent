@@ -15,7 +15,8 @@ DRAFT_TOOLS = frozenset({"suggest_workout", "compose_workout", "suggest_race"})
 
 # Only the /workout dialog has the "send" button of a workout preview. In the free chat a repeated
 # preview flag would leave the calendar unchanged. A race preview has its button there, so its flag stays.
-WORKOUT_PREVIEW_FLAGS = {"suggest_workout": "dry_run", "compose_workout": "push_to_intervals"}
+# Only the preview value is left out: ``push_to_intervals=True`` says that the workout is in the calendar.
+WORKOUT_PREVIEW_FLAGS = {"suggest_workout": ("dry_run", True), "compose_workout": ("push_to_intervals", False)}
 PREVIEW_SOURCES = frozenset({"workout", "workout_dialog", "adapt"})
 
 
@@ -40,14 +41,23 @@ def build_history(turns: list[ChatTurn]) -> tuple[list[dict], str | None]:
             if call["name"] not in DRAFT_TOOLS:
                 continue
             flag = WORKOUT_PREVIEW_FLAGS.get(call["name"])
-            args = {name: value for name, value in call["input"].items() if name != flag}
-            # A new call for the same day and sport replaces the earlier draft.
-            key = (call["name"], args.get("target_date") or args.get("dt"), args.get("sport"))
+            args = {name: value for name, value in call["input"].items() if (name, value) != flag}
+            # A new call for the same calendar event replaces the earlier draft.
+            key = _draft_key(call["name"], args)
             drafts.pop(key, None)
             drafts[key] = f"- {call['name']}: {json.dumps(args, ensure_ascii=False)}"
 
     note = HISTORY_DRAFTS_NOTE.format(drafts="\n".join(drafts.values())) if drafts else None
     return messages, note
+
+
+def _draft_key(tool: str, args: dict) -> tuple:
+    """Tell drafts apart by the fields with which each tool finds its calendar event, plus the day of a race."""
+    if tool == "suggest_race":
+        return tool, args.get("dt"), args.get("category")
+    if tool == "compose_workout":
+        return tool, args.get("target_date"), args.get("name")
+    return tool, args.get("target_date"), str(args.get("sport")).lower()
 
 
 def _user_text(turn: ChatTurn) -> str:
