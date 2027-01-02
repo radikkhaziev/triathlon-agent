@@ -24,6 +24,9 @@ from data.db import ApiUsageDaily, ChatTurn
 
 logger = logging.getLogger(__name__)
 
+# Top-level ``cache_control``: the API puts the breakpoint on the last block of ``messages``.
+_TAIL_CACHE = {"type": "ephemeral"}
+
 
 @dataclass
 class ChatResult:
@@ -77,6 +80,11 @@ class ClaudeAgent:
         live chat path passes in so the static prompt and the per-user athlete
         block each get their own cache marker (USER_CONTEXT_SPEC §6).
 
+        A third, automatic breakpoint follows the end of ``messages``: the first
+        call writes the tail (history and the new message) to the cache at 1.25x,
+        each later call of the loop reads it and writes only the new blocks (the
+        assistant turn and its tool results).
+
         Tool calls are proxied to MCP server via HTTP. Every ``tool_use`` block
         is recorded (deep-copied) into the returned list so callers can replay
         a dry-run as a real push without re-inference — e.g. ``/workout``
@@ -100,6 +108,7 @@ class ClaudeAgent:
             system=cached_system,
             messages=messages,
             tools=tools,
+            cache_control=_TAIL_CACHE,
         )
         self._accumulate_usage(total_usage, response)
 
@@ -148,6 +157,7 @@ class ClaudeAgent:
                 system=cached_system,
                 messages=messages,
                 tools=tools,
+                cache_control=_TAIL_CACHE,
             )
             self._accumulate_usage(total_usage, response)
             iterations += 1

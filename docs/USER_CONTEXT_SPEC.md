@@ -299,7 +299,7 @@ cached_system = [
 
 **Порядок внутри `dynamic_tail`:** athlete profile (редко) → goal (реже) → facts (чаще). После второго маркера порядок значения не имеет — всё одним хэшем. Оставляем читабельный порядок.
 
-**Лимит — 4 cache_control маркера на запрос**, у нас 2 — запас есть на будущие сегменты.
+**Лимит — 4 cache_control маркера на запрос**, в чате их 3: два на system и автоматический в конце `messages` (верхнеуровневый `cache_control`) — один в запасе.
 
 ---
 
@@ -386,7 +386,7 @@ cached_system = [
 | `cap_evictions_per_week` | count `deactivated_reason IN ('topic_cap', 'hard_cap')` | Высокий rate на одном topic → увеличить N с 3 до 5, или это спам от Claude. |
 | `expired_per_week` | count `deactivated_reason='expired'`, `deactivated_at >= now()-7d` (поле `expired_7d`) | Сколько фактов ушло по TTL. Отдельно от `cap_evictions`: истечение — норма, а не давление на cap. |
 | `fact_citation_rate` ⚠ best-effort | heuristic: count сообщений, где в ответе Claude встречается substring любого активного факта / total chat messages | Proxy для «факты реально используются». **Подводные камни:** Claude парафразит («болит колено» → «травма ноги») — substring match промахнётся. Метрика low-signal, **не используется** для gating-решений (вроде «выключить facts-блок»), только как лёгкий sanity check. Альтернатива (структурный `cited_fact_ids` в ответе) меняет chat-protocol — откладываем. |
-| `cache_hit_rate_chat` | `api_usage_daily.cache_read_tokens / input_tokens` по чат-вызовам | Хотим ≥70% на активных диалогах. Падение после релиза = facts-блок ломает кэш (порядок блоков кривой). С #591 история чата добавляет некэшируемые токены, поэтому метрика ниже и без поломки кэша. |
+| `cache_hit_rate_chat` | `api_usage_daily`: `cache_read_tokens / (input_tokens + cache_read_tokens + cache_creation_tokens)` — доля прочитанных из кэша токенов во всём входе | Хотим ≥70% на активных диалогах. Падение после релиза = facts-блок ломает кэш (порядок блоков кривой). История чата и результаты тулов кэшируются внутри одного хода: первый вызов их записывает (`cache_creation_tokens`), следующие читают. |
 | `tool_facts_per_100_msgs` | `facts_written / chat_messages * 100` за 30 дней, **только если `chat_messages >= 100`** | **Триггер Phase 2**: если ratio <3 при достаточной выборке — Claude не зовёт tool, пора включать extractor (см. §11.3). |
 
 ### Где хранить
