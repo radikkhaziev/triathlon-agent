@@ -105,9 +105,10 @@ async def health(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User)
                 await session.execute(
                     text(
                         "SELECT u.username, u.role, a.input_tokens, a.output_tokens, "
-                        "a.cache_read_tokens, a.request_count "
+                        "a.cache_read_tokens, a.request_count, a.cache_creation_tokens "
                         "FROM api_usage_daily a JOIN users u ON u.id = a.user_id "
-                        "WHERE a.date = :dt ORDER BY (a.input_tokens + a.output_tokens) DESC"
+                        "WHERE a.date = :dt "
+                        "ORDER BY (a.input_tokens + a.output_tokens + a.cache_creation_tokens) DESC"
                     ),
                     {"dt": today_str},
                 )
@@ -127,7 +128,8 @@ async def health(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User)
                 out = row[3] or 0
                 cache = row[4] or 0
                 reqs = row[5] or 0
-                total = inp + out
+                # Cache writes are billed above the input price; cache reads stay apart as "cached".
+                total = inp + out + (row[6] or 0)
                 lines.append(f"  @{username} ({role}): {total:,}t ({reqs} reqs, {cache:,} cached)")
         else:
             lines.append("📊 <b>Tokens today</b>: no usage")

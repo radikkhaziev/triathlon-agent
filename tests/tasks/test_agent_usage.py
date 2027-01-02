@@ -234,6 +234,31 @@ class TestRunToolUseLoop:
         assert usage_dict["input_tokens"] == 300  # 100 + 200
         assert usage_dict["output_tokens"] == 90  # 30 + 60
 
+    async def test_every_call_of_the_loop_caches_the_tail(self):
+        """Both API calls carry the top-level breakpoint, so the second one reads the first from the cache."""
+        agent = _make_agent()
+
+        first_response = MagicMock()
+        first_response.stop_reason = "tool_use"
+        first_response.usage = _make_usage(input_tokens=50, output_tokens=20)
+        first_response.content = [_make_tool_block(name="get_wellness", tool_id="tool1")]
+        second_response = _make_response(stop_reason="end_turn", text="done", usage=_make_usage())
+        agent.client.messages.create = AsyncMock(side_effect=[first_response, second_response])
+
+        mcp = AsyncMock()
+        mcp.call_tool.return_value = {}
+
+        await agent._run_tool_use_loop(
+            mcp=mcp,
+            system="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+        )
+
+        calls = agent.client.messages.create.call_args_list
+        assert len(calls) == 2
+        assert [call.kwargs["cache_control"] for call in calls] == [{"type": "ephemeral"}] * 2
+
     async def test_calls_mcp_call_tool_for_each_tool_use_block(self):
         """Each tool_use block in a response triggers one mcp.call_tool call."""
         agent = _make_agent()

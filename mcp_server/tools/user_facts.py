@@ -269,12 +269,14 @@ async def get_fact_metrics() -> dict:
                 select(
                     func.coalesce(func.sum(ApiUsageDaily.input_tokens), 0),
                     func.coalesce(func.sum(ApiUsageDaily.cache_read_tokens), 0),
+                    func.coalesce(func.sum(ApiUsageDaily.cache_creation_tokens), 0),
                 ).where(ApiUsageDaily.user_id == user_id, ApiUsageDaily.date >= cutoff_7d_iso)
             )
         ).one()
-        input_7d = int(usage_7d[0] or 0)
         cache_read_7d = int(usage_7d[1] or 0)
-        cache_hit_rate_chat_7d = round(cache_read_7d / input_7d, 3) if input_7d else None
+        # Share of all prompt tokens: ``input_tokens`` alone is only the uncached rest.
+        prompt_7d = int(usage_7d[0] or 0) + cache_read_7d + int(usage_7d[2] or 0)
+        cache_hit_rate_chat_7d = round(cache_read_7d / prompt_7d, 3) if prompt_7d else None
 
     return {
         "active_total": active_total,

@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from data.db import User, UserFact, get_session
+from data.db import ApiUsageDaily, User, UserFact, get_session
 from mcp_server.tools.user_facts import get_fact_metrics
 
 NOW = datetime.now(timezone.utc)
@@ -64,3 +64,26 @@ async def test_expired_and_cap_evictions_are_counted_apart():
 
     assert metrics["expired_7d"] == 2
     assert metrics["cap_evictions_7d"] == 2
+
+
+async def test_cache_hit_rate_is_a_share_of_all_prompt_tokens():
+    """Cached tail leaves almost no ``input_tokens``; the rate must stay within 0..1."""
+    await _seed(
+        ApiUsageDaily(
+            user_id=1,
+            date=NOW.date().isoformat(),
+            input_tokens=8,
+            output_tokens=500,
+            cache_read_tokens=60_000,
+            cache_creation_tokens=20_000,
+            request_count=3,
+        )
+    )
+
+    metrics = await _metrics()
+
+    assert metrics["cache_hit_rate_chat_7d"] == round(60_000 / 80_008, 3)
+
+
+async def test_cache_hit_rate_is_none_without_usage():
+    assert (await _metrics())["cache_hit_rate_chat_7d"] is None
